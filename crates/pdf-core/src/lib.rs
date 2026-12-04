@@ -40,8 +40,8 @@ pub mod text;
 pub use document::{DocumentInfo, open_and_validate};
 pub use error::Error;
 pub use pages::{
-    MergeInput, MergeOptions, MergeOutcome, PageSelection, SplitMode, extract_pages, merge_pdfs,
-    merge_pdfs_with_options, split_plan,
+    MergeInput, MergeOptions, MergeOutcome, PageSelection, RotateOutcome, Rotation, SplitMode,
+    extract_pages, merge_pdfs, merge_pdfs_with_options, rotate_pdf, split_plan,
 };
 
 /// Crate version (matches the workspace version).

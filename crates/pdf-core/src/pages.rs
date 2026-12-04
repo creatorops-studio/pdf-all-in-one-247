@@ -526,6 +526,101 @@ pub fn extract_pages(
     Ok(count)
 }
 
+/// A manual quarter-turn rotation amount (T-ORG-09 manual mode, M8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rotation {
+    /// 90° clockwise.
+    Cw90,
+    /// 90° counter-clockwise.
+    Ccw90,
+    /// 180° (half turn).
+    HalfTurn,
+}
+
+impl Rotation {
+    /// The amount in degrees clockwise (90 / 270 / 180).
+    pub fn degrees_cw(&self) -> u16 {
+        match self {
+            Rotation::Cw90 => 90,
+            Rotation::Ccw90 => 270,
+            Rotation::HalfTurn => 180,
+        }
+    }
+}
+
+/// Outcome of a manual rotation run (T-ORG-09, M8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RotateOutcome {
+    /// Number of pages in the output (= input page count).
+    pub page_count: usize,
+    /// Selected pages that were actually rotated, in page order.
+    pub rotated: Vec<u32>,
+    /// Selected pages left unchanged because their stored `/Rotate`
+    /// is not a multiple of 90 (organize-manage.md §T-ORG-09 edge
+    /// cases; U-04 still open — the tool never invents a quarter-turn
+    /// result for them).
+    pub skipped_non_quarter_turn: Vec<u32>,
+}
+
+/// Rotate the selected pages of one PDF by a quarter-turn amount
+/// (T-ORG-09 manual mode, rules 1–4, M8).
+///
+/// - A selected page's stored `/Rotate` becomes
+///   `(stored + amount) mod 360`; unselected pages are copied
+///   unchanged. A page with no stored `/Rotate` counts as 0.
+/// - Only the `/Rotate` entry changes: page content is never
+///   re-encoded and no page is re-rendered, so the page count is
+///   unchanged and the file size barely moves.
+/// - A selected page whose stored `/Rotate` is not a multiple of 90 is
+///   left unchanged and listed in
+///   [`RotateOutcome::skipped_non_quarter_turn`] (U-04 is still open;
+///   the spec's manual-mode edge case leaves the choice to the
+///   implementation, and leaving the page untouched is the safe one).
+/// - `progress(done, total)` is called after each page is processed.
+/// - `cancel` is checked before each page; a cancelled run writes
+///   nothing.
+pub fn rotate_pdf(
+    input: &Path,
+    output: &Path,
+    amount: Rotation,
+    selection: &PageSelection,
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<RotateOutcome, Error> {
+    let info = open_and_validate(input)?;
+    let page_count = info.page_count as u32;
+    // Fail fast on a bad selection (empty, or a page past the end).
+    let _ = selection.resolve(page_count, input)?;
+    let mut doc = load_validated_document(input)?;
+    let pages = doc.get_pages();
+    let step = amount.degrees_cw() as i64;
+    let mut rotated: Vec<u32> = Vec::new();
+    let mut skipped: Vec<u32> = Vec::new();
+    for (number, page_id) in &pages {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
+        if selection.contains(*number) {
+            let stored = crate::document::page_stored_rotation(&doc, *page_id);
+            let stored = stored.rem_euclid(360);
+            if stored % 90 != 0 {
+                skipped.push(*number);
+            } else {
+                let new = (stored + step) % 360;
+                crate::document::set_page_rotation(&mut doc, *page_id, new)?;
+                rotated.push(*number);
+            }
+        }
+        progress(*number as usize, page_count as usize);
+    }
+    doc.save(output).map_err(Error::Io)?;
+    Ok(RotateOutcome {
+        page_count: page_count as usize,
+        rotated,
+        skipped_non_quarter_turn: skipped,
+    })
+}
+
 /// Append one validated input document's wanted pages to the merged
 /// document under construction (spike B `assemble`, per-part step):
 /// materialise inherited page attributes, renumber the part's objects

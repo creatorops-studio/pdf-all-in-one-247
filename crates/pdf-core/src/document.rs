@@ -213,6 +213,34 @@ fn validate_page(
     Ok(())
 }
 
+/// Stored `/Rotate` of one page, resolving the inherited value up the
+/// page tree (M8, T-ORG-09). Absent means 0 (the PDF default). The
+/// value is returned as stored; callers normalise it (mod 360) as
+/// needed.
+pub(crate) fn page_stored_rotation(doc: &Document, page_id: ObjectId) -> i64 {
+    let Some(raw) = inherited_attr(doc, page_id, b"Rotate") else {
+        return 0;
+    };
+    let Ok((_, obj)) = doc.dereference(&raw) else {
+        return 0;
+    };
+    obj.as_i64().unwrap_or(0)
+}
+
+/// Set a page dictionary's own `/Rotate` entry (M8, T-ORG-09).
+/// Writing it on the page dictionary overrides any value inherited
+/// from the page tree, and touches nothing else: the content stream is
+/// never rewritten (spec §1.2 rule 4).
+pub(crate) fn set_page_rotation(
+    doc: &mut Document,
+    page_id: ObjectId,
+    rotation: i64,
+) -> std::result::Result<(), Error> {
+    let dict = doc.get_dictionary_mut(page_id).map_err(Error::Lopdf)?;
+    dict.set(b"Rotate", Object::Integer(rotation));
+    Ok(())
+}
+
 /// Resolve an inheritable page attribute (`/MediaBox`, `/CropBox`,
 /// `/Resources`, `/Rotate`) by walking up the page tree via `/Parent`.
 ///
