@@ -30,6 +30,7 @@
 //! - `error`: typed errors — damaged, truncated, encrypted-without-password
 //!   input is an error value, never a panic.
 
+pub mod auto_rotate;
 pub mod document;
 pub mod error;
 pub mod pages;
@@ -42,6 +43,12 @@ pub use error::Error;
 pub use pages::{
     MergeInput, MergeOptions, MergeOutcome, PageSelection, RotateOutcome, Rotation, SplitMode,
     extract_pages, merge_pdfs, merge_pdfs_with_options, rotate_pdf, split_plan,
+};
+
+/// M8 public API: Auto-Rotate (T-ORG-09 rules 5–13).
+pub use auto_rotate::{
+    DetectionMethod, OcrAdapter, PageRotationResult, TesseractCli, auto_rotate,
+    auto_rotate_with_ocr,
 };
 
 /// Crate version (matches the workspace version).
