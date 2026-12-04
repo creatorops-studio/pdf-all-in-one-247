@@ -333,3 +333,52 @@ fn command_palette_ctrl_k_filter_enter_escape() {
     assert!(!harness.state().palette_open());
     assert_eq!(harness.state().screen(), Screen::Tool("T-CMP-01"));
 }
+
+#[test]
+fn command_palette_category_name_shows_group() {
+    let mut harness = harness_1280x800();
+    harness.step();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    harness.step();
+    assert!(harness.state().palette_open());
+
+    // Typing a category name shows the category as a group heading
+    // with its tools beneath it (§3.2, §3.3 rank 5), after the plain
+    // ranked matches: for "organize pages" the plain matches are
+    // PDF Multi Tool then Duplicate & Organize, and the category
+    // group follows with Merge, Split, Rotate.
+    //
+    // Home's browse section shows the same names behind the
+    // palette, so presence alone proves nothing — the proof is
+    // keyboard order: Enter opens the first (plain) result, and
+    // three Downs then Enter opens Split PDF, the second tool of
+    // the category group. (A flat search would only have the two
+    // plain matches, so three Downs would clamp to Duplicate &
+    // Organize instead.)
+    harness.event(egui::Event::Text("organize pages".into()));
+    harness.step();
+    assert!(
+        harness.query_all_by_label_contains("Organize Pages").count() >= 1,
+        "typing 'organize pages' should show the Organize Pages group heading"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    harness.step();
+    assert_eq!(harness.state().screen(), Screen::Tool("T-ORG-03"));
+    assert!(!harness.state().palette_open());
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    harness.step();
+    harness.step();
+    harness.event(egui::Event::Text("organize pages".into()));
+    harness.step();
+    for _ in 0..3 {
+        harness.key_press(egui::Key::ArrowDown);
+        harness.step();
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    harness.step();
+    assert_eq!(harness.state().screen(), Screen::Tool("T-ORG-02"));
+}

@@ -37,7 +37,7 @@ use crate::dialogs;
 use crate::i18n::{self, Language};
 use crate::job::{self, JobHandle, JobMsg, JobRequest};
 use crate::registry::{
-    self, CATEGORIES, MOST_POPULAR, TOOLS, empty_query_groups, search_tools_boosted, tool_by_id,
+    self, CATEGORIES, MOST_POPULAR, TOOLS, empty_query_groups, search_tools_grouped, tool_by_id,
 };
 use crate::storage;
 
@@ -1120,7 +1120,11 @@ impl PdfApp {
     /// Palette rows plus the flat tool list keyboard navigation walks.
     /// Empty query: grouped Favourites / Recently used / Most Popular
     /// (§3.6), with empty groups omitted entirely. Query typed:
-    /// boosted search (§3.5) over the stored usage lists.
+    /// grouped search (§3.2–§3.3) over the stored usage lists —
+    /// format direction groups, then the plain ranked list, then
+    /// category groups. Headings are rows for display only: they
+    /// never enter the flat tool list, so Up/Down/Enter walk tools
+    /// and the first tool stays selected by default (§3.2).
     fn palette_rows(&self) -> (Vec<PaletteRow>, Vec<&'static registry::Tool>) {
         let favs: Vec<&str> = self.usage.favourites.iter().map(String::as_str).collect();
         let used = self.usage.recently_used_ids();
@@ -1138,12 +1142,17 @@ impl PdfApp {
             }
             (rows, tools)
         } else {
-            let found = search_tools_boosted(query, 8, &used, &favs);
+            let groups = search_tools_grouped(query, 8, &used, &favs);
             let mut rows = Vec::new();
             let mut tools = Vec::new();
-            for tool in found {
-                rows.push(PaletteRow::Tool(tool));
-                tools.push(tool);
+            for group in groups {
+                if !group.heading.is_empty() {
+                    rows.push(PaletteRow::Heading(group.heading));
+                }
+                for tool in group.tools {
+                    rows.push(PaletteRow::Tool(tool));
+                    tools.push(tool);
+                }
             }
             (rows, tools)
         }

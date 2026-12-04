@@ -1016,6 +1016,208 @@ pub fn search_tools_boosted(
     search_ranked(query, max, used, favourites)
 }
 
+// ---------------------------------------------------------------------------
+// Grouped search (ui-spec §3.2–§3.3)
+// ---------------------------------------------------------------------------
+
+/// One group of palette results: a heading plus the tools shown
+/// beneath it (ui-spec §3.2). The heading is never a selectable row —
+/// Enter opens a tool, never a heading. An empty heading means the
+/// group is the plain ranked list, shown without a heading.
+#[derive(Debug, Clone)]
+pub struct SearchGroup {
+    pub heading: &'static str,
+    pub tools: Vec<&'static Tool>,
+}
+
+/// Categories whose name the (folded) query names, in `CATEGORIES`
+/// order, or an empty vec.
+///
+/// A query names a category when it matches the full category name
+/// from the start: exactly ("organize pages"), as a prefix
+/// ("organize", "convert to"), or with one typo per word
+/// ("organize pagse", "orgnize pages") — the §3.4 rules applied to
+/// the name's words in order, so a query must cover the name from
+/// its first word. A lone later word ("pages", "pdf", "to") does NOT
+/// name a category: it is a substring of a name, not the name.
+/// "convert" therefore names both "Convert to PDF" and
+/// "Convert from PDF", in that order.
+fn matching_categories(folded_query: &str) -> Vec<&'static str> {
+    let query_words = words(folded_query);
+    if query_words.is_empty() {
+        return Vec::new();
+    }
+    CATEGORIES
+        .iter()
+        .copied()
+        .filter(|cat| {
+            let folded = fold(cat);
+            if folded == folded_query || folded.starts_with(folded_query) {
+                return true;
+            }
+            let cat_words = words(&folded);
+            query_words.len() <= cat_words.len()
+                && query_words
+                    .iter()
+                    .zip(cat_words.iter())
+                    .all(|(qw, cw)| cw == qw || cw.starts_with(qw) || one_typo(qw, cw))
+        })
+        .collect()
+}
+
+/// Extension set for one format token in a query (§3.3 rank 4).
+/// "word" is a format name (§3.3 lists it beside extensions);
+/// jpg/jpeg and docx/doc are one format each. Returns `None` for
+/// words that are not a format — including fuzzy near-misses, so
+/// format grouping needs an exact format token in the query.
+fn format_extensions(token: &str) -> Option<&'static [&'static str]> {
+    match token {
+        "pdf" => Some(&["pdf"]),
+        "jpg" | "jpeg" => Some(&["jpg", "jpeg"]),
+        "png" => Some(&["png"]),
+        "webp" => Some(&["webp"]),
+        "bmp" => Some(&["bmp"]),
+        "tiff" => Some(&["tiff"]),
+        "heic" => Some(&["heic"]),
+        "gif" => Some(&["gif"]),
+        "docx" | "doc" | "word" => Some(&["docx", "doc"]),
+        "txt" | "text" => Some(&["txt"]),
+        "svg" => Some(&["svg"]),
+        _ => None,
+    }
+}
+
+/// Append a group, taking at most `*remaining` tools from `tools`.
+/// Groups that would be empty are skipped, so a category group is
+/// omitted entirely when the display cap is already spent. `shown`
+/// records every tool id placed, so a tool never appears twice in
+/// one palette (same dedupe principle as `empty_query_groups`).
+fn push_group(
+    groups: &mut Vec<SearchGroup>,
+    heading: &'static str,
+    tools: Vec<&'static Tool>,
+    remaining: &mut usize,
+    shown: &mut Vec<&'static str>,
+) {
+    let take = (*remaining).min(tools.len());
+    if take == 0 {
+        return;
+    }
+    let picked: Vec<&'static Tool> = tools.into_iter().take(take).collect();
+    for tool in &picked {
+        shown.push(tool.id);
+    }
+    *remaining -= take;
+    groups.push(SearchGroup {
+        heading,
+        tools: picked,
+    });
+}
+
+/// Grouped palette search for a typed query (ui-spec §3.2–§3.3).
+/// An empty query returns no groups — use [`empty_query_groups`]
+/// for the empty-query palette (§3.6).
+///
+/// Group order follows the §3.3 ranks, lowest last:
+///
+/// 1. Format groups (rank 4): when the query contains a format
+///    token and the ranked tools convert in both directions, the
+///    results are the two direction groups, "to PDF" first, then
+///    "from PDF" (§3.2). Ranked tools that convert in neither
+///    direction (e.g. Merge for the query "pdf") are not shown in
+///    that case — the palette is presenting the two directions.
+///    When only one direction matches, there is no grouping: the
+///    plain ranked list is shown instead.
+/// 2. Plain ranked results (ranks 1–3 plus the format tier when it
+///    does not group): one unheaded group, in the order of
+///    [`search_tools_boosted`].
+/// 3. Category groups (rank 5, lowest): each matching category as
+///    a heading with ALL its tools beneath it, in registry order,
+///    minus tools already shown above. A category group only gets
+///    the display slots the higher ranks did not spend, so it is
+///    omitted when the cap is already full.
+///
+/// At most `max` tools are returned across all groups (§3.2: at
+/// most 8 results shown at once). The full ranked pool is used
+/// internally: for "pdf", eight from-PDF name matches outrank every
+/// to-PDF tool, so a capped pool would never show both directions.
+pub fn search_tools_grouped(
+    query: &str,
+    max: usize,
+    used: &[&str],
+    favourites: &[&str],
+) -> Vec<SearchGroup> {
+    let folded = fold(query.trim());
+    if folded.is_empty() {
+        return Vec::new();
+    }
+    let ranked = search_ranked(query, TOOLS.len(), used, favourites);
+    let mut groups: Vec<SearchGroup> = Vec::new();
+    let mut remaining = max;
+    let mut shown: Vec<&'static str> = Vec::new();
+
+    // Format grouping (§3.2, rank 4): the first format token in the
+    // query splits the ranked tools into the two convert directions.
+    let query_words = words(&folded);
+    let mut format_grouped = false;
+    for word in &query_words {
+        if let Some(exts) = format_extensions(word) {
+            let is_pdf = exts.len() == 1 && exts[0] == "pdf";
+            let to_pdf: Vec<&'static Tool> = ranked
+                .iter()
+                .copied()
+                .filter(|t| {
+                    t.output_types.contains(&"pdf")
+                        && if is_pdf {
+                            !t.input_types.contains(&"pdf")
+                        } else {
+                            t.input_types.iter().any(|e| exts.contains(e))
+                        }
+                })
+                .collect();
+            let from_pdf: Vec<&'static Tool> = ranked
+                .iter()
+                .copied()
+                .filter(|t| {
+                    t.input_types.contains(&"pdf")
+                        && if is_pdf {
+                            !t.output_types.contains(&"pdf")
+                        } else {
+                            t.output_types.iter().any(|e| exts.contains(e))
+                        }
+                })
+                .collect();
+            if !to_pdf.is_empty() && !from_pdf.is_empty() {
+                format_grouped = true;
+                push_group(&mut groups, "to PDF", to_pdf, &mut remaining, &mut shown);
+                push_group(
+                    &mut groups,
+                    "from PDF",
+                    from_pdf,
+                    &mut remaining,
+                    &mut shown,
+                );
+            }
+            break;
+        }
+    }
+    if !format_grouped {
+        push_group(&mut groups, "", ranked, &mut remaining, &mut shown);
+    }
+    // Category groups (§3.3 rank 5, lowest).
+    for category in matching_categories(&folded) {
+        let cat_tools: Vec<&'static Tool> = TOOLS
+            .iter()
+            .filter(|t| t.category == category && !shown.contains(&t.id))
+            .collect();
+        push_group(&mut groups, category, cat_tools, &mut remaining, &mut shown);
+        if remaining == 0 {
+            break;
+        }
+    }
+    groups
+}
+
 /// Empty-query palette groups (ui-spec §3.6), in order: Favourites (up
 /// to 6, omitted if none), Recently used (up to 6, omitted if none),
 /// Most Popular (the fixed six). Unknown ids in the input slices are
@@ -1409,6 +1611,156 @@ mod tests {
         );
         assert_eq!(ids(&groups[0].1), vec!["T-ORG-01"]);
         assert_eq!(ids(&groups[1].1), vec!["T-ORG-02"]);
+    }
+
+    #[test]
+    fn grouped_category_search_exact_prefix_typo() {
+        // Exact category name: the group lists the whole category,
+        // in registry order, minus the tools already in the plain
+        // ranked group (PDF Multi Tool, Duplicate & Organize).
+        let groups = search_tools_grouped("organize pages", 8, &[], &[]);
+        let cat = groups
+            .iter()
+            .find(|g| g.heading == "Organize Pages")
+            .expect("Organize Pages group missing");
+        assert_eq!(ids(&cat.tools), vec!["T-ORG-01", "T-ORG-02", "T-ORG-09"]);
+        // Prefix of the name.
+        let groups = search_tools_grouped("organize", 8, &[], &[]);
+        let cat = groups
+            .iter()
+            .find(|g| g.heading == "Organize Pages")
+            .expect("prefix 'organize' should name the category");
+        assert_eq!(ids(&cat.tools), vec!["T-ORG-01", "T-ORG-02", "T-ORG-09"]);
+        // One typo in a word of the name.
+        for query in ["organize pagse", "orgnize pages"] {
+            let groups = search_tools_grouped(query, 8, &[], &[]);
+            assert!(
+                groups.iter().any(|g| g.heading == "Organize Pages"),
+                "typo query {query:?} should still name the category"
+            );
+        }
+    }
+
+    #[test]
+    fn grouped_category_ranks_below_tool_matches() {
+        // §3.3 rank 5 is lowest: plain tool matches first, the
+        // category group last — and no tool appears twice.
+        let groups = search_tools_grouped("organize", 8, &[], &[]);
+        assert_eq!(groups[0].heading, "");
+        assert_eq!(ids(&groups[0].tools), vec!["T-ORG-04", "T-ORG-03"]);
+        assert_eq!(groups.last().unwrap().heading, "Organize Pages");
+        let all: Vec<&str> = groups
+            .iter()
+            .flat_map(|g| g.tools.iter().map(|t| t.id))
+            .collect();
+        let mut dedup = all.clone();
+        dedup.sort();
+        dedup.dedup();
+        assert_eq!(all.len(), dedup.len(), "tool shown twice: {all:?}");
+        // A query that matches no tool directly still surfaces the
+        // category: "optimize" names Optimize & Repair.
+        let groups = search_tools_grouped("optimize", 8, &[], &[]);
+        let cat = groups
+            .iter()
+            .find(|g| g.heading == "Optimize & Repair")
+            .expect("Optimize & Repair group missing");
+        assert_eq!(ids(&cat.tools), vec!["T-CMP-01", "T-OCR-01"]);
+    }
+
+    #[test]
+    fn grouped_no_category_without_category_match() {
+        // A plain tool query names no category.
+        let groups = search_tools_grouped("merge", 8, &[], &[]);
+        assert!(
+            groups.iter().all(|g| !CATEGORIES.contains(&g.heading)),
+            "unexpected category group: {groups:?}"
+        );
+        // A lone later word of a name is not the name (§3.3 rank 5
+        // is about typing a category name, not a word inside one).
+        for query in ["pages", "pdf", "to"] {
+            let groups = search_tools_grouped(query, 8, &[], &[]);
+            assert!(
+                groups.iter().all(|g| !CATEGORIES.contains(&g.heading)),
+                "query {query:?} must not name a category: {groups:?}"
+            );
+        }
+        // "convert" names both Convert categories — but the plain
+        // ranked results spend all 8 display slots first, so both
+        // groups are omitted (rank 5, lowest, cap spent).
+        assert_eq!(matching_categories("convert").len(), 2);
+        let groups = search_tools_grouped("convert", 8, &[], &[]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].heading, "");
+        assert_eq!(groups[0].tools.len(), 8);
+    }
+
+    #[test]
+    fn grouped_format_query_both_directions() {
+        // "jpg": to-PDF group first, then from-PDF (§3.2).
+        let groups = search_tools_grouped("jpg", 8, &[], &[]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].heading, "to PDF");
+        assert_eq!(ids(&groups[0].tools), vec!["T-C2P-04", "T-C2P-11"]);
+        assert_eq!(groups[1].heading, "from PDF");
+        assert_eq!(ids(&groups[1].tools), vec!["T-CFP-01"]);
+        // "word" is a format name (§3.3): docx in both directions.
+        let groups = search_tools_grouped("word", 8, &[], &[]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(ids(&groups[0].tools), vec!["T-C2P-01"]);
+        assert_eq!(ids(&groups[1].tools), vec!["T-CFP-07"]);
+        // "pdf": eight from-PDF name matches outrank the to-PDF
+        // tools, but grouping still shows both directions within
+        // the 8-result cap (to-PDF 3, from-PDF 5).
+        let groups = search_tools_grouped("pdf", 8, &[], &[]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].heading, "to PDF");
+        assert_eq!(
+            ids(&groups[0].tools),
+            vec!["T-C2P-04", "T-C2P-01", "T-C2P-11"]
+        );
+        assert_eq!(groups[1].heading, "from PDF");
+        assert_eq!(
+            ids(&groups[1].tools),
+            vec!["T-CFP-07", "T-CFP-01", "T-CFP-12", "T-CFP-02", "T-CFP-03"]
+        );
+        let total: usize = groups.iter().map(|g| g.tools.len()).sum();
+        assert_eq!(total, 8);
+    }
+
+    #[test]
+    fn grouped_format_single_direction_no_grouping() {
+        // "svg" converts in one direction only: no headings, just
+        // the plain ranked list.
+        let groups = search_tools_grouped("svg", 8, &[], &[]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].heading, "");
+        assert_eq!(ids(&groups[0].tools), vec!["T-CFP-06"]);
+        // Empty query: no groups here (empty_query_groups owns §3.6).
+        assert!(search_tools_grouped("", 8, &[], &[]).is_empty());
+        assert!(search_tools_grouped("   ", 8, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn format_extensions_cover_registry_types() {
+        // Drift guard: every file type the registry knows must be a
+        // recognised format token, or format grouping silently
+        // stops working for it.
+        for tool in TOOLS {
+            for ty in tool.input_types.iter().chain(tool.output_types.iter()) {
+                assert!(
+                    format_extensions(ty).is_some(),
+                    "format {ty} (tool {}) not recognised",
+                    tool.id
+                );
+            }
+        }
+        // Aliases resolve to the same set.
+        assert_eq!(format_extensions("jpg"), format_extensions("jpeg"));
+        assert_eq!(format_extensions("word"), format_extensions("docx"));
+        assert_eq!(format_extensions("text"), format_extensions("txt"));
+        // A fuzzy near-miss is not a format token (grouping needs
+        // an exact token).
+        assert_eq!(format_extensions("jgp"), None);
     }
 
     #[test]
