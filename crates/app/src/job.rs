@@ -72,6 +72,11 @@ pub struct JobOutput {
     /// Pages manual Rotate left unchanged because their stored
     /// /Rotate is not a multiple of 90° (U-04). Empty otherwise.
     pub skipped_pages: Vec<u32>,
+    /// Files that failed inside an otherwise successful run, plus
+    /// notes the result panel should state (Images to PDF: corrupt
+    /// or unsupported files, "first frame only" notes). `None` when
+    /// there is nothing to report.
+    pub note: Option<String>,
 }
 
 impl JobOutput {
@@ -84,6 +89,7 @@ impl JobOutput {
             pages,
             rotation_results: None,
             skipped_pages: Vec::new(),
+            note: None,
         }
     }
 }
@@ -147,14 +153,85 @@ pub struct JobHandle {
     _thread: JoinHandle<()>,
 }
 
+/// Images to PDF (T-C2P-04/11, M9b): one PDF from the input images,
+/// in listed order. A corrupt or unsupported file does not abort the
+/// run — the engine reports it and converts the rest; the failures
+/// and notes ride on the output's `note` for the result panel.
+fn run_images_to_pdf(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let input_refs: Vec<&Path> = req.inputs.iter().map(|p| p.as_path()).collect();
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::images_to_pdf(&input_refs, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.page_count),
+            );
+            let mut parts: Vec<String> = Vec::new();
+            for failure in &outcome.failed {
+                parts.push(format!(
+                    "{} could not be converted ({}).",
+                    display_name(&failure.path),
+                    failure.reason
+                ));
+            }
+            for note in &outcome.notes {
+                parts.push(note.clone());
+            }
+            if !parts.is_empty() {
+                output.note = Some(parts.join(" "));
+            }
+            Ok(vec![output])
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+                Err(RunEnd::Cancelled)
+            } else {
+                // The engine's Unparseable detail already carries the
+                // per-file reasons ("no image could be converted — …");
+                // the generic mapping would wrongly call the output
+                // "not a PDF".
+                let message = match &e {
+                    pdf_core::Error::Unparseable { detail, .. } => detail.clone(),
+                    _ => map_error(&e),
+                };
+                Err(RunEnd::Failed(message))
+            }
+        }
+    }
+}
+
+/// Whether the tool's inputs are PDFs that `start_job` must validate
+/// with `open_and_validate` before dispatch. Image tools take image
+/// files instead — existence is checked, content is the engine's job
+/// (a corrupt image is a per-file failure, not a rejected run).
+fn inputs_are_pdfs(tool_id: &str) -> bool {
+    !matches!(tool_id, "T-C2P-04" | "T-C2P-11")
+}
 /// Whether the tool has a real job runner in this milestone.
 /// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
-/// (T-ORG-09). M9 adds Organize (T-ORG-03/04). All other tools arrive
-/// later in M9.
+/// (T-ORG-09). M9a added Organize (T-ORG-03/04). M9b adds Images to
+/// PDF (T-C2P-04/11). The remaining M9 tools arrive in later M9
+/// milestones.
 pub fn is_implemented(tool_id: &str) -> bool {
     matches!(
         tool_id,
-        "T-ORG-01" | "T-ORG-02" | "T-ORG-09" | "T-ORG-03" | "T-ORG-04"
+        "T-ORG-01" | "T-ORG-02" | "T-ORG-09" | "T-ORG-03" | "T-ORG-04" | "T-C2P-04" | "T-C2P-11"
     )
 }
 
@@ -189,7 +266,7 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-SEC-01" => ("-protected", "pdf"),  // Protect
         "T-SEC-02" => ("-unlocked", "pdf"),   // Unlock
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
-        "T-C2P-04" => ("-images", "pdf"),     // Images to PDF
+        "T-C2P-04" | "T-C2P-11" => ("-images", "pdf"), // Images to PDF
         "T-CFP-01" => ("-page", "jpg"),       // PDF to Images
         _ => ("-output", "pdf"),
     };
@@ -784,15 +861,21 @@ pub fn start_job(req: JobRequest) -> JobHandle {
                 });
                 return;
             }
-            if let Err(e) = pdf_core::open_and_validate(input) {
-                if matches!(e, pdf_core::Error::Cancelled) {
-                    let _ = tx.send(JobMsg::Cancelled);
+            // Image tools (T-C2P-04/11) skip PDF validation: their
+            // inputs are image files, checked for existence above and
+            // for content by the engine (a corrupt image is a per-file
+            // failure, not a rejected run).
+            if inputs_are_pdfs(req.tool_id) {
+                if let Err(e) = pdf_core::open_and_validate(input) {
+                    if matches!(e, pdf_core::Error::Cancelled) {
+                        let _ = tx.send(JobMsg::Cancelled);
+                        return;
+                    }
+                    let _ = tx.send(JobMsg::Failed {
+                        message: map_error_for_input(&e, input),
+                    });
                     return;
                 }
-                let _ = tx.send(JobMsg::Failed {
-                    message: map_error_for_input(&e, input),
-                });
-                return;
             }
             if cancel_worker.load(Ordering::SeqCst) {
                 let _ = tx.send(JobMsg::Cancelled);
@@ -807,6 +890,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
             "T-ORG-02" => run_split(&req, &tx, &cancel_worker),
             "T-ORG-09" => run_rotate(&req, &tx, &cancel_worker),
             "T-ORG-03" | "T-ORG-04" => run_organize(&req, &tx, &cancel_worker),
+            "T-C2P-04" | "T-C2P-11" => run_images_to_pdf(&req, &tx, &cancel_worker),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -854,6 +938,7 @@ mod tests {
             ("T-SEC-02", "unlocked", "pdf"),
             ("T-CFP-12", "text", "txt"),
             ("T-C2P-04", "images", "pdf"),
+            ("T-C2P-11", "images", "pdf"),
             ("T-CFP-01", "page", "jpg"),
         ];
         for (tool_id, suffix, ext) in cases {
@@ -969,14 +1054,16 @@ mod tests {
     }
 
     #[test]
-    fn is_implemented_merge_split_rotate_organize_in_m9() {
-        for done in ["T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-03", "T-ORG-04"] {
+    fn is_implemented_merge_split_rotate_organize_images_in_m9() {
+        for done in [
+            "T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-03", "T-ORG-04", "T-C2P-04", "T-C2P-11",
+        ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
         for other in ["T-CMP-01", "T-SEC-01", "T-CFP-07", "T-EDT-01"] {
             assert!(
                 !is_implemented(other),
-                "{} must not be implemented in M9a",
+                "{} must not be implemented in M9b",
                 other
             );
         }
@@ -1216,6 +1303,72 @@ mod tests {
                 }
             }
             other => panic!("rotate batch should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_images_to_pdf_with_corrupt_file() {
+        // Two images plus one corrupt file: one PDF with 2 pages, and
+        // the corrupt file is named in the output note.
+        let dir = unique_temp_dir("images-job");
+        let a = dir.join("a.jpg");
+        image::DynamicImage::ImageRgb8(image::ImageBuffer::from_pixel(
+            100,
+            100,
+            image::Rgb([200u8, 0, 0]),
+        ))
+        .save_with_format(&a, image::ImageFormat::Jpeg)
+        .unwrap();
+        let b = dir.join("b.png");
+        image::DynamicImage::ImageRgb8(image::ImageBuffer::from_pixel(
+            200,
+            100,
+            image::Rgb([0u8, 200, 0]),
+        ))
+        .save_with_format(&b, image::ImageFormat::Png)
+        .unwrap();
+        let corrupt = dir.join("bad.jpg");
+        std::fs::write(&corrupt, b"not an image").unwrap();
+        let req = base_request(
+            "T-C2P-11",
+            vec![a, b, corrupt.clone()],
+            &dir,
+        );
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].pages, Some(2));
+                assert_eq!(outputs[0].name, "in-images.pdf");
+                let note = outputs[0]
+                    .note
+                    .as_ref()
+                    .expect("corrupt file must be noted");
+                assert!(note.contains("bad.jpg"), "note: {note}");
+                let info = pdf_core::open_and_validate(&outputs[0].path).unwrap();
+                assert_eq!(info.page_count, 2);
+            }
+            other => panic!("images job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_images_to_pdf_all_failed() {
+        // Every file corrupt: the run fails and writes nothing.
+        let dir = unique_temp_dir("images-job-fail");
+        let bad = dir.join("bad.jpg");
+        std::fs::write(&bad, b"not an image").unwrap();
+        let req = base_request("T-C2P-04", vec![bad], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Failed { message } => {
+                assert!(message.contains("no image could be converted"), "message: {message}");
+                assert!(
+                    !dir.join("in-images.pdf").exists(),
+                    "failed run must write nothing"
+                );
+            }
+            other => panic!("images job should fail, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -13,6 +13,7 @@ printpdf.workspace = true
 krilla.workspace = true
 pdf-writer.workspace = true
 image.workspace = true
+tiff.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 serde.workspace = true

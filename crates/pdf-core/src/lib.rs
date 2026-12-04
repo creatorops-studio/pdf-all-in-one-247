@@ -31,6 +31,7 @@
 //!   input is an error value, never a panic.
 
 pub mod auto_rotate;
+pub mod create;
 pub mod document;
 pub mod error;
 pub mod organize;
@@ -56,6 +57,9 @@ pub use auto_rotate::{
 pub use organize::{
     OrganizeEntry, OrganizeExtract, OrganizeOutcome, OrganizePlan, organize_pages,
 };
+
+/// M9 public API: Images to PDF (T-C2P-04..11).
+pub use create::{ImageFailure, ImagesToPdfOutcome, images_to_pdf};
 
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

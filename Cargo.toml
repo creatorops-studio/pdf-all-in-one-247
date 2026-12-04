@@ -22,6 +22,7 @@ rfd = "0.17"
 # OCR binding choice is a Phase 0 spike decision (U9): tesseract-rs 0.4.0 vs
 # kreuzberg-tesseract. Do NOT pin one here until the spike verdict lands.
 image = "0.25"
+tiff = "0.11.3"
 thiserror = "2"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

@@ -17,6 +17,44 @@ first.
 
 ---
 
+## 2026-12-04 — M9b: Images to PDF (T-C2P-04..11)
+
+- **Engine (`pdf-core` `create.rs`, `images_to_pdf`).** One image
+  becomes one PDF page; a multi-page TIFF contributes one page per
+  frame (via the `tiff` crate's frame iteration — the `image`
+  crate's TIFF decoder exposes only the first frame; `tiff` 0.11.3
+  was already a transitive dependency and is now also direct).
+  Format is detected by content, not extension (team decision for
+  the UNDETERMINED point in convert-to-pdf.md §6: converting by
+  detected content is the safer of the two allowed behaviours).
+  JPEG is embedded as-is (DCTDecode passthrough) when the EXIF
+  orientation is upright, otherwise decoded + rotated per EXIF +
+  re-encoded. PNG is stored lossless (FlateDecode, alpha flattened
+  onto white — team decision for the UNDETERMINED transparency
+  point); WebP/BMP/GIF/TIFF frames are re-encoded as JPEG quality
+  90. GIF and animated WebP contribute their first frame only, and
+  the run says so. Page size follows the image's aspect ratio (1 px
+  = 1 pt at 72 dpi), scaled down only to fit the 14,400 pt PDF page
+  limit (team decision for the UNDETERMINED page-size point). A
+  corrupt or unsupported file fails by itself and is reported; the
+  other files still convert (S-2); a run in which every file fails
+  is an error and writes nothing. Tests: `images_to_pdf_m9.rs`
+  (13 tests — T-C2P-04/05/06/08/10/11 vectors, EXIF orientation,
+  extension mismatch, cancel, all-failed).
+- **HEIC / SVG (U6/U7) — still open, reported plainly.** No HEIC
+  decoder or SVG renderer is in the stack (architecture-spec §10
+  U6/U7 are still UNDETERMINED — no Phase 0 spike resolved them).
+  Such files are detected by their magic bytes and reported as
+  unsupported with a plain reason (the arch §3.5 E6 fallback for
+  HEIC), never silently dropped and never a blank page. The
+  T-C2P-07 and T-C2P-09 normal vectors therefore cannot pass yet;
+  this needs a spike/boss decision on the HEIC decoder and the SVG
+  path — flagged to the coordinator, not filled in by the team.
+- **Runner.** `T-C2P-04/11` are `is_implemented`; failures and
+  notes ride on `JobOutput.note` for the result panel. `start_job`
+  no longer PDF-validates image-tool inputs (existence only).
+  Default output name `-images.pdf` (also for T-C2P-11).
+
 ## 2026-12-04 — M9a: Organize Pages engine + Rotate batch + RTL screenshot fix
 
 - **Organize engine (T-ORG-03/04/05/06/07/08).** New `pdf-core`
