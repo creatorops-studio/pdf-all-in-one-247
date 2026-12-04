@@ -196,6 +196,34 @@ pub struct PdfApp {
     merge_blank_separator: bool,
     /// Compress option: prefer a smaller file over quality. Default off.
     compress_smaller: bool,
+    /// Protect (T-SEC-01) option state (M9g). The passwords live
+    /// here only while the user types them: `start_run` moves them
+    /// into the job request and clears these fields, and
+    /// `open_tool` clears them when the page changes — they are
+    /// never stored, logged, or written to disk.
+    protect_password: String,
+    protect_confirm: String,
+    protect_owner_password: String,
+    protect_current_password: String,
+    protect_strength: pdf_core::EncryptionStrength,
+    /// Unlock (T-SEC-02) option state (M9g): the input's current
+    /// password. Cleared like the Protect passwords above.
+    unlock_password: String,
+    /// OCR (T-OCR-01) option state (M9g): languages with installed
+    /// data (offered as checkboxes) and the picked ones. Default
+    /// pick is English.
+    ocr_available_languages: Vec<String>,
+    ocr_selected_languages: Vec<String>,
+    /// PDF to Images (T-CFP-01..05) option state (M9g): render
+    /// resolution and JPEG quality. Defaults are the spec defaults
+    /// (150 dpi, quality 85).
+    pdf_images_dpi: f32,
+    pdf_images_quality: u8,
+    /// Rotate (T-ORG-09) option state (M9g): Auto-Rotate, or a
+    /// manual quarter-turn. Default is the M8 behaviour: manual
+    /// 90° clockwise, all pages.
+    rotate_auto: bool,
+    rotate_amount: pdf_core::Rotation,
     /// Output file name field, pre-filled with a sensible default (§5.3).
     output_name: String,
     /// Whether the user has typed a custom output name. A user-edited
@@ -262,6 +290,18 @@ impl Default for PdfApp {
             home_search: String::new(),
             merge_blank_separator: false,
             compress_smaller: false,
+            protect_password: String::new(),
+            protect_confirm: String::new(),
+            protect_owner_password: String::new(),
+            protect_current_password: String::new(),
+            protect_strength: pdf_core::EncryptionStrength::default(),
+            unlock_password: String::new(),
+            ocr_available_languages: Vec::new(),
+            ocr_selected_languages: vec!["eng".to_string()],
+            pdf_images_dpi: 150.0,
+            pdf_images_quality: 85,
+            rotate_auto: false,
+            rotate_amount: pdf_core::Rotation::Cw90,
             output_name: String::new(),
             output_name_edited: false,
             output_dir: None,
@@ -473,6 +513,51 @@ impl PdfApp {
         self.output_dir = Some(dir);
     }
 
+    /// Test hooks (M9g, tests only): set the M9 options-panel state
+    /// the way typing in the panels would, so kittest can drive a
+    /// run end to end without simulating keystrokes.
+    pub fn set_protect_options_for_test(
+        &mut self,
+        password: &str,
+        confirm: &str,
+        owner_password: &str,
+        current_password: &str,
+        strength: pdf_core::EncryptionStrength,
+    ) {
+        self.protect_password = password.to_string();
+        self.protect_confirm = confirm.to_string();
+        self.protect_owner_password = owner_password.to_string();
+        self.protect_current_password = current_password.to_string();
+        self.protect_strength = strength;
+    }
+
+    /// Test hook (M9g): set the Unlock password field.
+    pub fn set_unlock_password_for_test(&mut self, password: &str) {
+        self.unlock_password = password.to_string();
+    }
+
+    /// Test hook (M9g): set the picked OCR languages.
+    pub fn set_ocr_languages_for_test(&mut self, languages: Vec<String>) {
+        self.ocr_selected_languages = languages;
+    }
+
+    /// Test hook (M9g): set the PDF-to-Images resolution and JPEG quality.
+    pub fn set_pdf_images_options_for_test(&mut self, dpi: f32, jpeg_quality: u8) {
+        self.pdf_images_dpi = dpi;
+        self.pdf_images_quality = jpeg_quality;
+    }
+
+    /// Test hook (M9g): set the Rotate mode and manual amount.
+    pub fn set_rotate_options_for_test(&mut self, auto: bool, amount: pdf_core::Rotation) {
+        self.rotate_auto = auto;
+        self.rotate_amount = amount;
+    }
+
+    /// Test hook (M9g): set the Compress "smaller file" option.
+    pub fn set_compress_smaller_for_test(&mut self, smaller: bool) {
+        self.compress_smaller = smaller;
+    }
+
     /// Test hook (M7, tests only): store usage data at `path` instead
     /// of the real location, and reset in-memory usage to empty, so
     /// tests are hermetic and never touch the user's real usage file.
@@ -601,6 +686,30 @@ impl PdfApp {
         self.thumb_texture = None;
         self.thumb_status.clear();
         self.thumb_for = None;
+        // Passwords never leak across tool pages (M9g): clear the
+        // Protect/Unlock fields whenever the page changes.
+        self.protect_password.clear();
+        self.protect_confirm.clear();
+        self.protect_owner_password.clear();
+        self.protect_current_password.clear();
+        self.unlock_password.clear();
+        // The OCR panel offers exactly the languages with installed
+        // data; refresh the list when the page opens (cheap:
+        // `tesseract --list-langs`, ~50 ms). An empty list means
+        // tesseract is not installed — the panel says so.
+        if tool_id == "T-OCR-01" {
+            self.ocr_available_languages =
+                pdf_core::available_languages(std::path::Path::new("tesseract"));
+            if !self.ocr_available_languages.is_empty()
+                && !self
+                    .ocr_selected_languages
+                    .iter()
+                    .any(|l| self.ocr_available_languages.contains(l))
+            {
+                self.ocr_selected_languages =
+                    vec![self.ocr_available_languages[0].clone()];
+            }
+        }
     }
 
     /// Back to Home (ui-spec §5.1). The job, if running, keeps running in
@@ -660,6 +769,66 @@ impl PdfApp {
         } else {
             self.output_name.trim().to_string()
         };
+        // M9g: the options panels feed the runner now. Passwords
+        // move into the request and are cleared from the UI state
+        // immediately (security.md cross-cutting rules 1–3); the
+        // runner refuses Protect/Unlock without one, and Run is
+        // already disabled until the password state is valid (see
+        // `options_ready`) — these checks are the second line of
+        // defence for callers that bypass the button.
+        if tool_id == "T-SEC-01" {
+            if self.protect_password.is_empty() {
+                self.notice = "Enter a password to protect this file.".to_string();
+                return false;
+            }
+            if self.protect_password != self.protect_confirm {
+                self.notice = "The two passwords do not match.".to_string();
+                return false;
+            }
+        }
+        if tool_id == "T-SEC-02" && self.unlock_password.is_empty() {
+            self.notice = "Enter the current password to unlock this file.".to_string();
+            return false;
+        }
+        let protect = if tool_id == "T-SEC-01" {
+            Some(job::ProtectRequest {
+                password: std::mem::take(&mut self.protect_password),
+                owner_password: if self.protect_owner_password.is_empty() {
+                    None
+                } else {
+                    Some(std::mem::take(&mut self.protect_owner_password))
+                },
+                strength: self.protect_strength,
+                current_password: if self.protect_current_password.is_empty() {
+                    None
+                } else {
+                    Some(std::mem::take(&mut self.protect_current_password))
+                },
+            })
+        } else {
+            None
+        };
+        // The confirmation is not part of the request — clear it
+        // with the password.
+        self.protect_confirm.clear();
+        let unlock_password = if tool_id == "T-SEC-02" {
+            Some(std::mem::take(&mut self.unlock_password))
+        } else {
+            None
+        };
+        let ocr = if tool_id == "T-OCR-01" {
+            let languages = if self.ocr_selected_languages.is_empty() {
+                vec!["eng".to_string()]
+            } else {
+                self.ocr_selected_languages.clone()
+            };
+            Some(pdf_core::OcrOptions {
+                languages,
+                ..Default::default()
+            })
+        } else {
+            None
+        };
         let req = JobRequest {
             tool_id,
             inputs,
@@ -668,30 +837,58 @@ impl PdfApp {
             blank_separator: self.merge_blank_separator,
             // M8: the runner owns the per-tool options until the M9
             // options panels exist. An empty range list means "all
-            // pages" for every merge input; `None` split/rotate means
-            // the spec defaults (Split: one range, all pages; Rotate:
-            // manual 90° clockwise, all pages).
+            // pages" for every merge input; `None` split means the
+            // spec default (one range, all pages). Split ranges and
+            // the Organize plan editor are still panel-less in M9g
+            // (see CHANGELOG) — the tools run on their defaults.
             merge_ranges: Vec::new(),
             split_mode: None,
-            rotate: None,
+            rotate: if tool_id == "T-ORG-09" {
+                Some(if self.rotate_auto {
+                    job::RotateRequest::Auto
+                } else {
+                    job::RotateRequest::Manual {
+                        amount: self.rotate_amount,
+                        selection: pdf_core::PageSelection::All,
+                    }
+                })
+            } else {
+                None
+            },
             organize: None,
-            // M9c: the runner owns the per-tool options until the M9
-            // options panels exist. `None` PDF-to-Images/Text means
-            // the spec defaults (150 dpi, JPEG quality 85, all pages).
-            pdf_to_images: None,
+            // M9g: the PDF-to-Images panel supplies resolution (and
+            // JPEG quality for JPG); PDF to Text has no panel and
+            // runs on all pages.
+            pdf_to_images: if matches!(
+                tool_id,
+                "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05"
+            ) {
+                Some(pdf_core::PdfToImagesOptions {
+                    dpi: self.pdf_images_dpi,
+                    jpeg_quality: self.pdf_images_quality,
+                    selection: pdf_core::PageSelection::All,
+                })
+            } else {
+                None
+            },
             pdf_to_text_selection: None,
-            // M9d: `None` Compress means the spec defaults (Medium,
-            // 150 dpi, remove unused objects, keep metadata and
-            // attachments).
-            compress: None,
-            // M9e: no password is known until the M9 options panel
-            // supplies one — the runner refuses Protect/Unlock with
-            // `None` rather than running without a password.
-            protect: None,
-            unlock_password: None,
-            // M9f: `None` OCR means the spec defaults (English,
-            // 300 dpi, all pages).
-            ocr: None,
+            // M9g: the Compress checkbox picks the quality level
+            // (smaller file = Low, otherwise Medium).
+            compress: if tool_id == "T-CMP-01" {
+                Some(pdf_core::CompressOptions {
+                    quality: if self.compress_smaller {
+                        pdf_core::CompressQuality::Low
+                    } else {
+                        pdf_core::CompressQuality::Medium
+                    },
+                    ..Default::default()
+                })
+            } else {
+                None
+            },
+            protect,
+            unlock_password,
+            ocr,
         };
         self.job = Some(RunningJob {
             tool_id,
@@ -701,6 +898,33 @@ impl PdfApp {
         self.last_error = None;
         self.notice.clear();
         true
+    }
+
+    /// Whether the current options-panel state allows a run for
+    /// `tool_id` (M9g): `None` means ready, `Some(reason)` is the
+    /// plain-language reason Run stays disabled. Only the password
+    /// tools can block here — every other panel always has a valid
+    /// state (its controls only offer valid values).
+    fn options_ready(&self, tool_id: &str) -> Option<String> {
+        match tool_id {
+            "T-SEC-01" => {
+                if self.protect_password.is_empty() {
+                    Some("Enter a password to protect this file.".to_string())
+                } else if self.protect_password != self.protect_confirm {
+                    Some("The two passwords do not match.".to_string())
+                } else {
+                    None
+                }
+            }
+            "T-SEC-02" => {
+                if self.unlock_password.is_empty() {
+                    Some("Enter the current password to unlock this file.".to_string())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Cancel the running job. The worker stops at its next step and the
@@ -1622,6 +1846,129 @@ impl PdfApp {
                     ui.checkbox(&mut self.compress_smaller, t.compress_smaller);
                     aligned_label(ui, rtl, t.compress_smaller_expl);
                 }
+                "T-ORG-09" => {
+                    // M9g: Auto-Rotate, or a manual quarter-turn.
+                    ui.radio_value(&mut self.rotate_auto, true, "Auto-Rotate (detect each page)");
+                    ui.radio_value(&mut self.rotate_auto, false, "Manual turn");
+                    if !self.rotate_auto {
+                        ui.add_space(4.0);
+                        ui.radio_value(
+                            &mut self.rotate_amount,
+                            pdf_core::Rotation::Cw90,
+                            "90° clockwise",
+                        );
+                        ui.radio_value(
+                            &mut self.rotate_amount,
+                            pdf_core::Rotation::Ccw90,
+                            "90° counter-clockwise",
+                        );
+                        ui.radio_value(
+                            &mut self.rotate_amount,
+                            pdf_core::Rotation::HalfTurn,
+                            "180°",
+                        );
+                    }
+                }
+                "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05" => {
+                    // M9g: render resolution for every image format;
+                    // JPEG quality for JPG only.
+                    aligned_label(ui, rtl, "Resolution:");
+                    ui.add(
+                        egui::Slider::new(&mut self.pdf_images_dpi, 36.0..=600.0)
+                            .suffix(" dpi")
+                            .step_by(1.0),
+                    );
+                    if tool_id == "T-CFP-01" {
+                        aligned_label(ui, rtl, "JPEG quality:");
+                        ui.add(
+                            egui::Slider::new(&mut self.pdf_images_quality, 10..=100)
+                                .suffix("%"),
+                        );
+                    }
+                }
+                "T-SEC-01" => {
+                    // M9g: the password gates the run — Run stays
+                    // disabled until it is set and confirmed (see
+                    // `options_ready`). Password fields never show
+                    // their contents.
+                    aligned_label(ui, rtl, "New password:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.protect_password).password(true),
+                    );
+                    aligned_label(ui, rtl, "Confirm password:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.protect_confirm).password(true),
+                    );
+                    if !self.protect_confirm.is_empty()
+                        && self.protect_password != self.protect_confirm
+                    {
+                        aligned_label(ui, rtl, "The two passwords do not match.");
+                    }
+                    aligned_label(ui, rtl, "Permissions password (optional):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.protect_owner_password)
+                            .password(true),
+                    );
+                    aligned_label(ui, rtl, "Current password (if the file is already protected):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.protect_current_password)
+                            .password(true),
+                    );
+                    ui.radio_value(
+                        &mut self.protect_strength,
+                        pdf_core::EncryptionStrength::Aes256,
+                        "AES-256 (recommended)",
+                    );
+                    ui.radio_value(
+                        &mut self.protect_strength,
+                        pdf_core::EncryptionStrength::Aes128,
+                        "AES-128",
+                    );
+                }
+                "T-SEC-02" => {
+                    // M9g: the password gates the run (see
+                    // `options_ready`).
+                    aligned_label(ui, rtl, "Current password:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.unlock_password).password(true),
+                    );
+                }
+                "T-OCR-01" => {
+                    // M9g: only languages with installed data are
+                    // offered (the list is refreshed in `open_tool`).
+                    // At least one must stay picked; unpicking the
+                    // last one re-picks English when available.
+                    if self.ocr_available_languages.is_empty() {
+                        aligned_label(
+                            ui,
+                            rtl,
+                            "Tesseract is not installed, so OCR cannot run on this machine.",
+                        );
+                    } else {
+                        aligned_label(ui, rtl, "Document languages:");
+                        let mut changed = false;
+                        for lang in self.ocr_available_languages.clone() {
+                            let mut picked =
+                                self.ocr_selected_languages.contains(&lang);
+                            if ui.checkbox(&mut picked, &lang).changed() {
+                                changed = true;
+                                if picked {
+                                    self.ocr_selected_languages.push(lang);
+                                } else {
+                                    self.ocr_selected_languages.retain(|l| l != &lang);
+                                }
+                            }
+                        }
+                        if changed && self.ocr_selected_languages.is_empty() {
+                            if self.ocr_available_languages.contains(&"eng".to_string()) {
+                                self.ocr_selected_languages = vec!["eng".to_string()];
+                            } else {
+                                self.ocr_selected_languages =
+                                    vec![self.ocr_available_languages[0].clone()];
+                            }
+                        }
+                    }
+                }
                 _ => {
                     aligned_label(ui, rtl, t.no_options);
                 }
@@ -1669,11 +2016,14 @@ impl PdfApp {
         // does not mirror a row automatically.
         let files_count = self.files_for(tool_id).len();
         let min = tool.min_files;
-        let ready = files_count >= min && self.job.is_none();
+        let options_reason = self.options_ready(tool_id);
+        let ready = files_count >= min && self.job.is_none() && options_reason.is_none();
         let reason = if self.job.is_some() {
             i18n::working_text(lang, (self.job_progress().unwrap_or(0.0) * 100.0) as u32)
         } else if files_count < min {
             i18n::run_disabled_reason(lang, min - files_count, &tool_name, min)
+        } else if let Some(reason) = &options_reason {
+            reason.clone()
         } else {
             String::new()
         };

@@ -17,6 +17,55 @@ first.
 
 ---
 
+## 2026-12-04 — M9g: Options panels for the M9 tools (UI wiring)
+
+- **Panels (`app` `app.rs`, `show_tool_page`).** Every M9 tool
+  whose options were previously runner-only now has a panel, and
+  `start_run` feeds the panel state into the job request:
+  - Protect (T-SEC-01): new password + confirmation, optional
+    permissions (owner) password, current password when the input
+    is already protected, AES-256 (recommended) / AES-128 radios.
+    Run stays disabled until a password is set and confirmed
+    (`options_ready`); a mismatch refuses the run with a plain
+    notice. Passwords move into the request and are cleared from
+    UI state the moment the run starts, and again whenever the
+    tool page changes — they are never stored, logged, or written
+    to disk (security.md cross-cutting rules 1–3).
+  - Unlock (T-SEC-02): current-password field; Run disabled
+    until it is non-empty.
+  - OCR (T-OCR-01): checkboxes for exactly the languages with
+    installed data (new engine helper
+    `pdf_core::available_languages`, from `tesseract
+    --list-langs`, refreshed in `open_tool`; `osd` excluded —
+    it is orientation data, not a document language). At least
+    one language stays picked. When tesseract is missing the
+    panel says OCR cannot run on this machine.
+  - PDF to Images (T-CFP-01..05): resolution slider (36–600
+    dpi, default 150); JPEG quality slider (10–100%, default
+    85) for JPG only.
+  - Rotate (T-ORG-09): Auto-Rotate vs manual turn, with the
+    manual amount (90° clockwise / 90° counter-clockwise /
+    180°). Default is the M8 behaviour (manual 90° clockwise).
+  - Compress (T-CMP-01): the existing "smaller file" checkbox
+    is now wired — it picks quality Low, otherwise Medium
+    (previously the checkbox toggled state the runner ignored).
+- **Still panel-less in M9g (recorded as remaining Phase 1
+  work, not hidden):** Split ranges (T-ORG-02), Merge ranges
+  (T-ORG-01), the Organize plan editor (T-ORG-03/04 — the tool
+  runs the identity plan from the UI, i.e. a copy), and PDF to
+  Text page scope (T-CFP-12). All four run on their spec
+  defaults from the UI; their runners and engines are complete
+  and tested. These need a page-range editor and a page-reorder
+  editor, which are bigger UI pieces than option controls.
+- **Tests:** 9 kittest tests (`kittest_m9g.rs`: Protect round
+  trip, mismatch and empty-password refusals, Unlock round
+  trip, OCR panel run, Compress wiring, PDF-to-Images DPI
+  flowing through (300 dpi → 2550x3300 JPG), Rotate manual 180°
+  (stored `/Rotate` verified), all new panels rendering without
+  panic). Panel state is set through `*_for_test` setters — the
+  same state the panel widgets write — following the existing
+  `set_output_dir_for_test` precedent.
+
 ## 2026-12-04 — M9f: OCR PDF (T-OCR-01) — the last of the 10 MVP tools
 
 - **Engine (`pdf-core` `ocr.rs`, `ocr_pdf`).** Per page, in

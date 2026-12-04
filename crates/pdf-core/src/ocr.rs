@@ -150,6 +150,27 @@ struct OcrWord {
     text: String,
 }
 
+/// Languages with installed tesseract data (M9g: the OCR options
+/// panel offers exactly these). Runs `tesseract --list-langs` and
+/// returns the codes, lower-cased, without `osd` (orientation data,
+/// not a document language). An empty list means tesseract is not
+/// installed or reported no languages.
+pub fn available_languages(binary: &Path) -> Vec<String> {
+    let Ok(output) = Command::new(binary).arg("--list-langs").output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    stdout
+        .lines()
+        .skip(1) // "List of available languages in ..."
+        .map(|l| l.trim().to_lowercase())
+        .filter(|l| !l.is_empty() && l != "osd")
+        .collect()
+}
+
 /// Check the tesseract binary runs and the requested languages have
 /// installed data. A missing binary or a missing language fails the
 /// run before any recognition (ocr-ai.md E-05 / rule 7).
@@ -183,19 +204,7 @@ fn preflight(options: &OcrOptions) -> std::result::Result<Vec<String>, Error> {
             detail: "tesseract is installed but would not start".to_string(),
         });
     }
-    let langs = Command::new(&options.tesseract_binary)
-        .arg("--list-langs")
-        .output()
-        .map_err(|e| Error::EngineUnavailable {
-            detail: format!("could not list tesseract languages: {e}"),
-        })?;
-    let stdout = String::from_utf8_lossy(&langs.stdout);
-    let installed: Vec<String> = stdout
-        .lines()
-        .skip(1) // "List of available languages in ..."
-        .map(|l| l.trim().to_lowercase())
-        .filter(|l| !l.is_empty())
-        .collect();
+    let installed = available_languages(&options.tesseract_binary);
     for lang in &languages {
         if !installed.iter().any(|i| i == lang) {
             return Err(Error::EngineUnavailable {

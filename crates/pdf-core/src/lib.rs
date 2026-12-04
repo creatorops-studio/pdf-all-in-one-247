@@ -81,7 +81,7 @@ pub use security::{
 };
 
 /// M9 public API: OCR PDF (T-OCR-01).
-pub use ocr::{OcrOptions, OcrOutcome, ocr_pdf};
+pub use ocr::{OcrOptions, OcrOutcome, available_languages, ocr_pdf};
 
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
