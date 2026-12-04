@@ -375,6 +375,157 @@ fn insert_blank_separator(
     Ok(())
 }
 
+/// How to cut one PDF into pieces (T-ORG-02, M8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SplitMode {
+    /// One output file per range, in listed order. Ranges must not
+    /// overlap (organize-manage.md §T-ORG-02 behavior 4).
+    Ranges(Vec<(u32, u32)>),
+    /// Consecutive chunks of N pages; the last chunk holds the
+    /// remainder. N must be >= 1.
+    FixedCount(usize),
+    /// One output file per page.
+    EveryPage,
+}
+
+/// Plan a split (T-ORG-02, M8): the list of pages (1-based, in output
+/// order) for each output file, without writing anything.
+///
+/// Validation (all fail-fast, before any output is written):
+/// - range mode: at least one range; every range has start >= 1,
+///   start <= end, end <= page count; no two ranges overlap — an
+///   overlap names both ranges in the error detail;
+/// - fixed-count mode: N = 0 is an error.
+/// - every-page mode always succeeds for a valid (non-empty) document.
+///
+/// A page the plan never names appears in no output file (behavior 6:
+/// the tool does not warn about unselected pages).
+pub fn split_plan(input: &Path, mode: &SplitMode) -> std::result::Result<Vec<Vec<u32>>, Error> {
+    let info = open_and_validate(input)?;
+    let page_count = info.page_count as u32;
+    let unparseable = |detail: String| Error::Unparseable {
+        path: input.to_path_buf(),
+        detail,
+    };
+    match mode {
+        SplitMode::Ranges(ranges) => {
+            if ranges.is_empty() {
+                return Err(unparseable(
+                    "no ranges defined: a split needs at least one range".to_string(),
+                ));
+            }
+            // page -> index of the range that first claimed it.
+            let mut claimed: std::collections::HashMap<u32, usize> =
+                std::collections::HashMap::new();
+            let mut plan: Vec<Vec<u32>> = Vec::with_capacity(ranges.len());
+            for (index, (start, end)) in ranges.iter().enumerate() {
+                if *start == 0 {
+                    return Err(unparseable("page numbers start at 1".to_string()));
+                }
+                if start > end {
+                    return Err(unparseable(format!(
+                        "range {start}-{end} is reversed"
+                    )));
+                }
+                if *end > page_count {
+                    return Err(unparseable(format!(
+                        "page {end} is beyond the end of the document ({page_count} pages)"
+                    )));
+                }
+                let pages: Vec<u32> = (*start..=*end).collect();
+                for page in &pages {
+                    if let Some(other) = claimed.get(page) {
+                        let (os, oe) = ranges[*other];
+                        return Err(unparseable(format!(
+                            "ranges {os}-{oe} and {start}-{end} overlap on page {page}"
+                        )));
+                    }
+                }
+                for page in &pages {
+                    claimed.insert(*page, index);
+                }
+                plan.push(pages);
+            }
+            Ok(plan)
+        }
+        SplitMode::FixedCount(n) => {
+            if *n == 0 {
+                return Err(unparseable(
+                    "pages per file must be at least 1".to_string(),
+                ));
+            }
+            let n = (*n).min(page_count as usize);
+            let mut plan = Vec::new();
+            let mut start: u32 = 1;
+            while start <= page_count {
+                let end = (start + n as u32 - 1).min(page_count);
+                plan.push((start..=end).collect());
+                start = end + 1;
+            }
+            Ok(plan)
+        }
+        SplitMode::EveryPage => Ok((1..=page_count).map(|p| vec![p]).collect()),
+    }
+}
+
+/// Write exactly the listed pages of one PDF to a new file, in the
+/// order listed (T-ORG-02 / T-ORG-05 primitive, M8).
+///
+/// Returns the number of pages written. Pages keep their original size,
+/// orientation, and stored `/Rotate` (the same `append_part` machinery
+/// as merge: materialise + renumber + rebuild the page tree). The same
+/// page may be listed twice — it is written twice, in listed order
+/// (deduplication, if wanted, is the caller's job; cf. T-ORG-05
+/// vector 3, which the UI enforces).
+///
+/// An empty page list, or a page past the end of the document, is an
+/// error and nothing is written. `cancel` is checked before assembly
+/// starts; a cancelled run writes nothing.
+pub fn extract_pages(
+    input: &Path,
+    pages: &[u32],
+    output: &Path,
+    cancel: &AtomicBool,
+) -> std::result::Result<usize, Error> {
+    let info = open_and_validate(input)?;
+    let page_count = info.page_count as u32;
+    let unparseable = |detail: String| Error::Unparseable {
+        path: input.to_path_buf(),
+        detail,
+    };
+    if pages.is_empty() {
+        return Err(unparseable("no pages selected".to_string()));
+    }
+    for page in pages {
+        if *page == 0 || *page > page_count {
+            return Err(unparseable(format!(
+                "page {page} is beyond the end of the document ({page_count} pages)"
+            )));
+        }
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err(Error::Cancelled);
+    }
+    let mut doc = load_validated_document(input)?;
+    let mut merged = Document::with_version("1.7");
+    let mut max_id: u32 = 1;
+    let mut all_pages: Vec<ObjectId> = Vec::new();
+    let mut first_catalog: Option<(ObjectId, Object)> = None;
+    append_part(
+        &mut merged,
+        &mut doc,
+        input,
+        pages,
+        &mut max_id,
+        &mut all_pages,
+        &mut first_catalog,
+    )?;
+    finish_merged(&mut merged, &all_pages, first_catalog, output)?;
+    let count = all_pages.len();
+    merged.save(output).map_err(Error::Io)?;
+    Ok(count)
+}
+
 /// Append one validated input document's wanted pages to the merged
 /// document under construction (spike B `assemble`, per-part step):
 /// materialise inherited page attributes, renumber the part's objects

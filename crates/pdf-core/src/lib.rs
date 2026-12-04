@@ -39,7 +39,10 @@ pub mod text;
 /// M7 public API: document validation, merge, and the typed error.
 pub use document::{DocumentInfo, open_and_validate};
 pub use error::Error;
-pub use pages::{MergeInput, MergeOptions, MergeOutcome, PageSelection, merge_pdfs, merge_pdfs_with_options};
+pub use pages::{
+    MergeInput, MergeOptions, MergeOutcome, PageSelection, SplitMode, extract_pages, merge_pdfs,
+    merge_pdfs_with_options, split_plan,
+};
 
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
