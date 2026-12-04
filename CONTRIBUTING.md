@@ -42,6 +42,13 @@ Builds on low-memory machines are constrained: use `CARGO_BUILD_JOBS=2`
 (or 1 for the egui crates) if the build is killed. The lockfile is
 committed; release builds always use it.
 
+Verification on a headless Linux VM also needs: `tesseract-ocr` +
+`tesseract-ocr-osd` (tesseract 5.3.4, tessdata `eng` + `osd`) or the
+9 OCR tests fail; `mesa-vulkan-drivers` (lavapipe) or the 4
+`egui_kittest` screenshot tests fail with "No adapter found". Set
+`PDFIUM_LIB=spikes/spike-d-pdfium/pdfium/lib/libpdfium.so` when
+running `cargo test --workspace`.
+
 ## Rules that bind every contributor
 
 1. **Clean-room:** work from the spec files at the repo root only. Never

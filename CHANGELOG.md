@@ -17,6 +17,62 @@ first.
 
 ---
 
+## 2026-12-05 — M10: Windows cross-compile + installer packaging (Velopack)
+
+- **Windows binary built on the Linux VM (`x86_64-pc-windows-gnu`,
+  MinGW GCC 13.2.0, `CARGO_BUILD_JOBS=2`).** Release build 22m 29s
+  (full) + 3m 44s (incremental rebuild). Current staged exe
+  `pdf-all-in-one-247.exe` 22,557,671 B, SHA-256
+  `8004061299f8519219278dede7694696a0338f4bb8ca1d736bfefbc8cf660727`,
+  PE32+ x86-64, imports only Windows system DLLs; subsystem verified
+  **Windows GUI** (`Subsystem 00000002`) after adding
+  `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`
+  to `crates/app/src/main.rs` (before that the exe was console
+  subsystem and would flash a console window next to the GUI).
+  Toolchain that survives VM restarts: Ubuntu MinGW .debs extracted
+  to `~/opt/mingw-apt` (apt installs are wiped on restart; llvm-mingw
+  tried and rejected — no `libgcc`/`libgcc_eh`, breaks the
+  `rust-fontconfig` link; cargo-xwin/MSVC pending `aka.ms` approval).
+- **Packaging (`docs/packaging.md`,
+  `scripts/build-windows-installer.sh`, commits `37bd773` +
+  `1732e9a`).** Stage layout: exe + `pdfium.dll` (7,586,816 B,
+  chromium/8125, spike D measurement) + `LICENSE` +
+  `THIRD-PARTY-LICENSES/pdfium.txt` in `dist/win-x64-stage/`; `dist/`
+  git-ignored, binaries never committed. `vpk pack` (Velopack 1.2.161,
+  .NET SDK 8) NOT run yet — `dotnet tool install -g vpk` needs a user
+  approval that timed out; resume with
+  `scripts/build-windows-installer.sh --skip-build` once approved.
+- **Verification env note (also in CONTRIBUTING.md):** headless VM
+  needs `mesa-vulkan-drivers` (lavapipe) or the 4 `egui_kittest`
+  screenshot tests fail with "No adapter found"; tesseract 5.3.4 +
+  tessdata `eng`/`osd` must be present or the 9 OCR tests fail.
+  M9 baseline re-verified green 196/196 across 21 test binaries
+  (see M9 entry context).
+- **Known gaps:** installer will be UNSIGNED until an OV certificate
+  is bought (spec §8.3: "An unsigned release is not a release");
+  app-side Velopack wiring (crate 1.2.161, update UI, feed URL) and
+  installer icon not done yet. Windows smoke test (install + one
+  Merge job, §9.4) still needs a real Windows machine.
+
+## 2026-12-05 — M10 prep: Windows smoke test checklist (docs only, no code)
+
+- **New doc (`docs/windows-smoke-test-checklist.md`, 433 lines,
+  commit `69371c6`):** step-by-step smoke test for a real Windows
+  machine, written from the spec in this repo (architecture-spec.md
+  §§1/4/8/9.4, ui-spec.md §§4.9/5/7, group specs). Covers: Velopack
+  per-user install (no admin prompt), first-launch onboarding,
+  Ctrl+K + first file drop, all 10 MVP tools with fixture files,
+  steps, expected results and independent verification in a second
+  PDF reader, Velopack delta-update watch-item (issue #947), 200-page
+  sanity check, clean uninstall, result sheet (PASS/FAIL/N/A) +
+  overall pass/fail criteria, and a short boss guide (files to
+  prepare, ~60–90 min estimate, result report template).
+- **Open items recorded in the checklist (not decided here):** the
+  spec states no minimum Windows version — the test sheet records
+  the machine's `winver`; the M10 session can only start once a
+  `Setup.exe` with version + commit is supplied (`vpk pack` still
+  pending approval).
+
 ## 2026-12-04 — M9g: Options panels for the M9 tools (UI wiring)
 
 - **Panels (`app` `app.rs`, `show_tool_page`).** Every M9 tool

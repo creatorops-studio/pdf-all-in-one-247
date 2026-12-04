@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// On Windows release builds the app is a GUI app, not a console app:
+// without this a console window flashes next to the GUI on launch.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! PDF All in One 247 — application entry point.
 //!
 //! Layer 1 (UI shell, egui/eframe) + Layer 2 (tool orchestration) live
