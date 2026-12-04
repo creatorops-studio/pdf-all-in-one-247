@@ -1,0 +1,16 @@
+[package]
+name = "spike-b-lopdf"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Spike B: verify lopdf 0.47.0 as the pdf-core foundation (encryption U17, round-trips, hostile inputs, performance). Standalone crate, not a workspace member."
+
+[workspace]
+# Standalone spike crate: deliberately NOT a member of the project workspace.
+
+[dependencies]
+lopdf = "=0.47.0"
+
+[profile.dev]
+debug = true

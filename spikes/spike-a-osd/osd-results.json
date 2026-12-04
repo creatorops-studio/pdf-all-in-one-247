@@ -1,0 +1,208 @@
+{
+  "results": [
+    {
+      "file": "scan-4rot.pdf",
+      "page": 1,
+      "kind": "scanned",
+      "true_displayed_cw": 0,
+      "osd_orientation": 0,
+      "osd_confidence": 15.47,
+      "osd_script": "Latin",
+      "implied_delta": 0,
+      "delta_corrects": true,
+      "osd_correct": true,
+      "image": "scan-p1-1.png"
+    },
+    {
+      "file": "scan-4rot.pdf",
+      "page": 2,
+      "kind": "scanned",
+      "true_displayed_cw": 90,
+      "osd_orientation": 90,
+      "osd_confidence": 15.71,
+      "osd_script": "Latin",
+      "implied_delta": 270,
+      "delta_corrects": false,
+      "osd_correct": true,
+      "image": "scan-p2-2.png"
+    },
+    {
+      "file": "scan-4rot.pdf",
+      "page": 3,
+      "kind": "scanned",
+      "true_displayed_cw": 180,
+      "osd_orientation": 180,
+      "osd_confidence": 12.51,
+      "osd_script": "Latin",
+      "implied_delta": 180,
+      "delta_corrects": true,
+      "osd_correct": true,
+      "image": "scan-p3-3.png"
+    },
+    {
+      "file": "scan-4rot.pdf",
+      "page": 4,
+      "kind": "scanned",
+      "true_displayed_cw": 270,
+      "osd_orientation": 270,
+      "osd_confidence": 15.31,
+      "osd_script": "Latin",
+      "implied_delta": 90,
+      "delta_corrects": false,
+      "osd_correct": true,
+      "image": "scan-p4-4.png"
+    },
+    {
+      "file": "scan-lowtext-90.pdf",
+      "page": 1,
+      "kind": "scanned-lowtext",
+      "true_displayed_cw": 90,
+      "osd_orientation": null,
+      "osd_confidence": null,
+      "osd_script": null,
+      "implied_delta": null,
+      "delta_corrects": false,
+      "osd_correct": false,
+      "image": "lowtext-p1-1.png"
+    },
+    {
+      "file": "scan-nearblank-0.pdf",
+      "page": 1,
+      "kind": "scanned-nearblank",
+      "true_displayed_cw": 0,
+      "osd_orientation": null,
+      "osd_confidence": null,
+      "osd_script": null,
+      "implied_delta": null,
+      "delta_corrects": false,
+      "osd_correct": false,
+      "image": "nearblank-p1-1.png"
+    },
+    {
+      "file": "text-4rot.pdf",
+      "page": 1,
+      "kind": "text (OSD cross-check only)",
+      "true_displayed_cw": 0,
+      "osd_orientation": 0,
+      "osd_confidence": 20.95,
+      "osd_script": "Latin",
+      "implied_delta": 0,
+      "delta_corrects": true,
+      "osd_correct": true,
+      "image": "text-p1-1.png"
+    },
+    {
+      "file": "text-4rot.pdf",
+      "page": 2,
+      "kind": "text (OSD cross-check only)",
+      "true_displayed_cw": 90,
+      "osd_orientation": 90,
+      "osd_confidence": 19.69,
+      "osd_script": "Latin",
+      "implied_delta": 270,
+      "delta_corrects": false,
+      "osd_correct": true,
+      "image": "text-p2-2.png"
+    },
+    {
+      "file": "text-4rot.pdf",
+      "page": 3,
+      "kind": "text (OSD cross-check only)",
+      "true_displayed_cw": 180,
+      "osd_orientation": 180,
+      "osd_confidence": 21.86,
+      "osd_script": "Latin",
+      "implied_delta": 180,
+      "delta_corrects": true,
+      "osd_correct": true,
+      "image": "text-p3-3.png"
+    },
+    {
+      "file": "text-4rot.pdf",
+      "page": 4,
+      "kind": "text (OSD cross-check only)",
+      "true_displayed_cw": 270,
+      "osd_orientation": 270,
+      "osd_confidence": 26.35,
+      "osd_script": "Latin",
+      "implied_delta": 90,
+      "delta_corrects": false,
+      "osd_correct": true,
+      "image": "text-p4-4.png"
+    }
+  ],
+  "verify": [
+    {
+      "file": "text-corr-90.pdf",
+      "expect_osd": 0,
+      "got_osd": 0,
+      "confidence": 23.25,
+      "pass": true,
+      "note": "spec rule 6: content 90 CW + /Rotate 270 -> upright"
+    },
+    {
+      "file": "text-corr-270.pdf",
+      "expect_osd": 0,
+      "got_osd": 0,
+      "confidence": 23.22,
+      "pass": true,
+      "note": "spec rule 6: content 270 CW + /Rotate 90 -> upright"
+    },
+    {
+      "file": "text-wrong-90.pdf",
+      "expect_osd": 180,
+      "got_osd": 180,
+      "confidence": 21.04,
+      "pass": true,
+      "note": "negative control: (360-theta)=90 mapping -> still 180 off"
+    },
+    {
+      "file": "scan-corr-180.pdf",
+      "expect_osd": 0,
+      "got_osd": 0,
+      "confidence": 15.86,
+      "pass": true,
+      "note": "spec rule 8: OSD delta 180 applied via /Rotate 180 -> upright (re-run after harness fix)"
+    }
+  ],
+  "probes": [
+    {
+      "file": "scan-fewlines-90.pdf",
+      "true_displayed_cw": 90,
+      "osd_orientation": 90,
+      "osd_confidence": 5.92,
+      "correct": true,
+      "note": "3 lines / ~19 words, 90 CW"
+    },
+    {
+      "file": "scan-oneline-270.pdf",
+      "true_displayed_cw": 270,
+      "osd_orientation": 270,
+      "osd_confidence": 2.2,
+      "correct": true,
+      "note": "1 full sentence / ~13 words, 270 CW"
+    }
+  ],
+  "extra": [
+    {
+      "check": "300 dpi sensitivity, scan-4rot p2 (true 90)",
+      "osd_orientation": 90,
+      "osd_confidence": 17.17,
+      "note": "vs 15.71 at 150 dpi; same answer, slightly higher confidence"
+    },
+    {
+      "check": "determinism, same 150 dpi image run twice",
+      "osd_orientation": 90,
+      "osd_confidence": 15.71,
+      "note": "byte-identical output on both runs"
+    },
+    {
+      "check": "low-text raw stderr",
+      "note": "exit 1, 'Too few characters. Skipping this page' x2, 'Error during processing.'; no orientation emitted"
+    },
+    {
+      "check": "near-blank raw stderr",
+      "note": "exit 1, 'Too few characters. Skipping this page', 'Error during processing.'; no orientation emitted"
+    }
+  ]
+}

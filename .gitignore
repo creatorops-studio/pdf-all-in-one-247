@@ -1,0 +1,26 @@
+# Rust build outputs
+/target/
+**/target/
+
+# Cargo lock is COMMITTED for the workspace (spec §3.6) — do not ignore it.
+# Spike crates have their own lockfiles, also committed.
+
+# Editor / OS artefacts
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Local test outputs (spike logs, screenshots, coverage)
+spikes/*/out/
+spikes/*/target/
+fixtures/generated/
+*.profraw
+lcov.info
+
+# Secrets — never commit
+*.pem
+*.key
+.env

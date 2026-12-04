@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pdf-core",
+    "crates/app",
+]
+default-members = ["crates/app"]
+
+# Shared, pinned dependency versions (spec architecture-spec.md §3.1).
+# No dependency floats on a wildcard range. Every minor upgrade is a
+# deliberate migration pass with a changelog review.
+[workspace.dependencies]
+lopdf = "0.47.0"
+pdfium-render = "0.9.6"
+printpdf = "0.13.0"
+krilla = "0.8.2"
+pdf-writer = "0.15.0"
+egui = "0.37.0"
+eframe = "0.37.0"
+egui_table = "0.9.0"
+rfd = "0.17"
+# OCR binding choice is a Phase 0 spike decision (U9): tesseract-rs 0.4.0 vs
+# kreuzberg-tesseract. Do NOT pin one here until the spike verdict lands.
+image = "0.25"
+thiserror = "2"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+authors = ["CreatorOps Studio"]
+homepage = "https://creatorops-studio.pages.dev/pdf-all-in-one-247/"
+repository = "https://github.com/senguyen/pdf-all-in-one-247"
+
+[profile.dev]
+# Keep debug builds usable on low-memory CI/dev VMs.
+debug = true
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"

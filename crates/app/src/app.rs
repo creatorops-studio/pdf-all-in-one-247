@@ -1,0 +1,1381 @@
+// Copyright 2026 CreatorOps Studio
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! UI shell — Home, command palette, and per-tool pages
+//! (spec/ui-spec.md §3–§5, spec/architecture-spec.md §2.1).
+//!
+//! Layer 1 only: this module holds presentation state (which screen is
+//! open, what the user typed, which files are listed, which options are
+//! selected, progress reported from below). It holds no PDF bytes and
+//! never calls an engine adapter directly (§2.6): PDF work goes through
+//! `pdf-core` (`render_page_rgba`, `page_count`), and jobs run on worker
+//! threads via `crate::job`.
+//!
+//! Prototype scope (spike E): one real tool page pattern shared by all
+//! stub tools, a fake async job, a real rfd file picker, a real PDFium
+//! thumbnail for the first PDF, and a working command palette. All
+//! display wording is freshly composed for this application.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::thread;
+
+use crate::dialogs;
+use crate::i18n::{self, Language};
+use crate::job::{self, JobHandle, JobMsg};
+use crate::registry::{
+    self, search_tools, tool_by_id, CATEGORIES, MOST_POPULAR, TOOLS,
+};
+
+/// One file listed on a tool page (ui-spec §5.2).
+#[derive(Debug, Clone)]
+pub struct InputFile {
+    pub name: String,
+    pub path: PathBuf,
+    pub size_bytes: u64,
+    /// Page count, filled in asynchronously through `pdf-core` once the
+    /// rendering adapter has read the file. `None` while unknown.
+    pub pages: Option<u32>,
+}
+
+/// Result of a (fake) successful run, shown in the result panel (§5.5).
+#[derive(Debug, Clone)]
+pub struct JobResult {
+    pub output_name: String,
+    pub output_size: u64,
+}
+
+/// A running job: the worker handle plus the progress shown so far.
+pub struct RunningJob {
+    pub tool_id: &'static str,
+    pub handle: JobHandle,
+    pub progress: f32,
+}
+
+/// Messages from the metadata worker threads (page counts, thumbnail).
+enum MetaMsg {
+    Pages {
+        path: PathBuf,
+        result: Result<usize, String>,
+    },
+    Thumb {
+        path: PathBuf,
+        result: Result<(u32, u32, Vec<u8>), String>,
+    },
+}
+
+/// Which screen is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    Tool(&'static str),
+}
+
+/// Rects recorded during the last Home frame, for the above-the-fold
+/// check (ui-spec §4.9) and the kittest test.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LayoutMeasurements {
+    pub search_rect: Option<egui::Rect>,
+    pub drop_zone_rect: Option<egui::Rect>,
+    pub chips_rect: Option<egui::Rect>,
+    /// First Most Popular card (Merge) — must be visible without scrolling.
+    pub popular_first_rect: Option<egui::Rect>,
+    /// Viewport height at the time of measurement.
+    pub viewport_height: f32,
+    /// Rect of the tool-page options panel, if a tool page was shown.
+    pub options_panel_rect: Option<egui::Rect>,
+    /// Which side the options panel sits on: "left" or "right".
+    pub options_panel_side: Option<&'static str>,
+    /// Rect of the primary Run button on the tool page.
+    pub run_button_rect: Option<egui::Rect>,
+}
+
+/// Format a byte count the way a user expects to read it.
+pub fn format_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.0} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
+pub struct PdfApp {
+    screen: Screen,
+    /// Files per tool page, keyed by tool id. Adding files never clears
+    /// the files already listed (§5.2).
+    tool_files: HashMap<&'static str, Vec<InputFile>>,
+    /// Favourite tool ids (header star toggles; Home row hidden while empty).
+    favourites: HashSet<&'static str>,
+    /// Successful results per tool, shown in the result panel (§5.5).
+    results: HashMap<&'static str, JobResult>,
+    /// The one running job, if any. A second Run cannot start while this
+    /// is `Some` (§5.4).
+    job: Option<RunningJob>,
+    /// Receiver for the native file picker (rfd, async on a worker thread).
+    picker_rx: Option<Receiver<Option<Vec<PathBuf>>>>,
+    /// Which tool the pending picker result belongs to.
+    picker_tool: Option<&'static str>,
+    /// Receiver for page-count / thumbnail worker threads.
+    meta_rx: Option<Receiver<MetaMsg>>,
+    /// Sender kept for the session so every metadata thread reports on
+    /// the same channel.
+    meta_tx: Option<std::sync::mpsc::Sender<MetaMsg>>,
+    /// Path the current thumbnail belongs to.
+    thumb_for: Option<PathBuf>,
+    /// Uploaded thumbnail texture for the first PDF on the current page.
+    thumb_texture: Option<egui::TextureHandle>,
+    /// Human-readable thumbnail state ("rendered from page 1", or why not).
+    thumb_status: String,
+    /// Command palette state.
+    palette_open: bool,
+    palette_query: String,
+    palette_selected: usize,
+    palette_just_opened: bool,
+    /// Top-bar search field text (typing here opens the palette, §3.1).
+    home_search: String,
+    /// Merge option: insert a blank page between merged documents.
+    /// Default off — the primary button must work untouched (§5.3).
+    merge_blank_separator: bool,
+    /// Compress option: prefer a smaller file over quality. Default off.
+    compress_smaller: bool,
+    /// Output file name field, pre-filled with a sensible default (§5.3).
+    output_name: String,
+    /// One-line notice shown on the current screen (stubs, refusals).
+    notice: String,
+    /// Interface language (spike C: English / Arabic / German).
+    /// English is the spec default (arch §6.1, ui-spec §8.1).
+    language: Language,
+    /// Layout measurements from the last Home frame.
+    measure: LayoutMeasurements,
+}
+
+impl Default for PdfApp {
+    fn default() -> Self {
+        Self {
+            screen: Screen::Home,
+            tool_files: HashMap::new(),
+            favourites: HashSet::new(),
+            results: HashMap::new(),
+            job: None,
+            picker_rx: None,
+            picker_tool: None,
+            meta_rx: None,
+            meta_tx: None,
+            thumb_for: None,
+            thumb_texture: None,
+            thumb_status: String::new(),
+            palette_open: false,
+            palette_query: String::new(),
+            palette_selected: 0,
+            palette_just_opened: false,
+            home_search: String::new(),
+            merge_blank_separator: false,
+            compress_smaller: false,
+            output_name: String::new(),
+            notice: String::new(),
+            language: Language::English,
+            measure: LayoutMeasurements::default(),
+        }
+    }
+}
+
+/// A section heading, right-aligned in RTL.
+///
+/// egui has no automatic RTL text alignment (see
+/// docs/spike-c-egui-rtl.md): a heading must be placed explicitly, so
+/// this helper wraps it in a `top_down` layout whose cross-axis
+/// alignment flips with the language direction.
+fn section_heading(ui: &mut egui::Ui, rtl: bool, text: &str) {
+    let align = if rtl { egui::Align::Max } else { egui::Align::Min };
+    ui.with_layout(egui::Layout::top_down(align), |ui| {
+        ui.heading(text);
+    });
+}
+
+/// A one-line label, right-aligned in RTL (same reason as
+/// [`section_heading`]).
+fn aligned_label(ui: &mut egui::Ui, rtl: bool, text: &str) {
+    let align = if rtl { egui::Align::Max } else { egui::Align::Min };
+    ui.with_layout(egui::Layout::top_down(align), |ui| {
+        ui.label(text);
+    });
+}
+
+impl PdfApp {
+    /// Run `add` in an RTL context: a vertical layout with cross-align
+    /// Max, which makes `Layout::prefer_right_to_left()` true, so every
+    /// nested `ui.horizontal()` flips to right-to-left on its own
+    /// (egui 0.37, `egui::Layout`). In LTR `add` runs directly. The
+    /// wrapper is vertical, so it sizes to its content.
+    ///
+    /// Do NOT wrap an `egui::Grid` in this context: egui 0.37's Grid
+    /// states "Grid not yet available for right-to-left layouts"
+    /// (`egui-0.37.0/src/grid.rs`, `GridLayout::new`) and a grid inside
+    /// the context panics on a NaN width. Grids stay in an LTR context
+    /// and mirror by reversing their cell order (see `home_content`).
+    fn rtl_context<R>(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        if self.is_rtl() {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| add(ui))
+                .inner
+        } else {
+            add(ui)
+        }
+    }
+
+    /// A horizontal row that flips direction in RTL (via
+    /// [`Self::rtl_context`]). Sizes to its content, unlike
+    /// `with_layout` with a horizontal layout, which inside a
+    /// ScrollArea swallows the full available height and pushes
+    /// everything below the fold (found the hard way in this spike).
+    ///
+    /// The row callback gets only `&mut Ui`: app state changes go
+    /// through locals collected in the row (the `move_up`-style pattern
+    /// already used for file rows), applied after the row returns.
+    fn rtl_row<R>(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+        self.rtl_context(ui, |ui| ui.horizontal(add))
+    }
+
+    /// Current screen (for tests and the headless smoke path).
+    pub fn screen(&self) -> Screen {
+        self.screen
+    }
+
+    /// Current interface language (spike C).
+    pub fn language(&self) -> Language {
+        self.language
+    }
+
+    /// Whether the current language reads right-to-left.
+    pub fn is_rtl(&self) -> bool {
+        self.language.is_rtl()
+    }
+
+    /// The string table for the current language.
+    pub fn t(&self) -> &'static i18n::Strings {
+        i18n::strings(self.language)
+    }
+
+    /// Build an app in a given language (spike C: `--lang` flag, tests).
+    pub fn with_language(language: Language) -> Self {
+        Self {
+            language,
+            ..Self::default()
+        }
+    }
+
+    /// Switch the interface language, applying immediately to the
+    /// current screen (ui-spec §8.1). Spike scaffolding: the real
+    /// switcher (§8.1) lists all 12 languages by native name; here the
+    /// top-bar button cycles EN → AR → DE.
+    pub fn set_language(&mut self, language: Language) {
+        self.language = language;
+    }
+
+    /// Cycle EN → AR → DE → EN (top-bar button, spike scaffolding).
+    pub fn cycle_language(&mut self) {
+        self.language = self.language.next();
+    }
+
+    /// Cancel-button action (§5.4): stop a running job, else go Home.
+    fn cancel_action(&mut self) {
+        if self.job.is_some() {
+            self.cancel_run();
+        } else {
+            self.go_home();
+        }
+    }
+
+    /// Files listed on a tool page.
+    pub fn files_for(&self, tool_id: &str) -> &[InputFile] {
+        self.tool_files.get(tool_id).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Whether a job is currently running.
+    pub fn job_running(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Progress of the running job, if any.
+    pub fn job_progress(&self) -> Option<f32> {
+        self.job.as_ref().map(|j| j.progress)
+    }
+
+    /// Successful result for a tool, if its last run completed.
+    pub fn result_for(&self, tool_id: &str) -> Option<&JobResult> {
+        self.results.get(tool_id)
+    }
+
+    /// Layout measurements from the last Home frame.
+    pub fn measurements(&self) -> LayoutMeasurements {
+        self.measure
+    }
+
+    /// Whether a thumbnail texture has been uploaded for the current page.
+    pub fn thumbnail_ready(&self) -> bool {
+        self.thumb_texture.is_some()
+    }
+
+    /// Human-readable thumbnail state.
+    pub fn thumbnail_status(&self) -> &str {
+        &self.thumb_status
+    }
+
+    /// Whether the command palette is open.
+    pub fn palette_open(&self) -> bool {
+        self.palette_open
+    }
+
+    /// Is a tool favourited?
+    pub fn is_favourite(&self, tool_id: &str) -> bool {
+        self.favourites.contains(tool_id)
+    }
+
+    /// Open a tool page. Called by cards, chips, palette, and "Continue with".
+    pub fn open_tool(&mut self, tool_id: &'static str) {
+        if tool_by_id(tool_id).is_none() {
+            return;
+        }
+        self.screen = Screen::Tool(tool_id);
+        self.palette_open = false;
+        self.notice.clear();
+        self.output_name = default_output_name(tool_id);
+        // The thumbnail belongs to the previous page's first file.
+        self.thumb_texture = None;
+        self.thumb_status.clear();
+        self.thumb_for = None;
+    }
+
+    /// Back to Home (ui-spec §5.1). The job, if running, keeps running in
+    /// the background only in the sense that its thread finishes; the UI
+    /// drops its handle — cancelling first is the honest path, so a Run
+    /// in progress blocks leaving via this button and must be cancelled.
+    pub fn go_home(&mut self) {
+        if self.job.is_some() {
+            self.notice = "A job is still running — cancel it before leaving this page.".into();
+            return;
+        }
+        self.screen = Screen::Home;
+        self.notice.clear();
+    }
+
+    /// Toggle a favourite (ui-spec §6.1). Immediate, no confirmation.
+    pub fn toggle_favourite(&mut self, tool_id: &'static str) {
+        if !self.favourites.remove(tool_id) {
+            self.favourites.insert(tool_id);
+        }
+    }
+
+    /// Add a fake file entry (tests only: no disk file, the fake job does
+    /// not read it). Production paths go through `add_paths`.
+    pub fn add_fake_file(&mut self, tool_id: &'static str, name: &str, size_bytes: u64) {
+        let files = self.tool_files.entry(tool_id).or_default();
+        files.push(InputFile {
+            name: name.to_string(),
+            path: PathBuf::from(name),
+            size_bytes,
+            pages: None,
+        });
+    }
+
+    /// Start the (fake) job for the current tool page. Returns `false`
+    /// when the Run must not start (no job running, minimum not met, or
+    /// a job is already running) — the button is disabled in those states
+    /// too, so this is a second line of defence, not the only one.
+    pub fn start_run(&mut self) -> bool {
+        let Screen::Tool(tool_id) = self.screen else {
+            return false;
+        };
+        if self.job.is_some() {
+            return false; // A second press must not start a second Run (§5.4).
+        }
+        let Some(tool) = tool_by_id(tool_id) else {
+            return false;
+        };
+        let files = self.files_for(tool_id);
+        if files.len() < tool.min_files {
+            return false;
+        }
+        let output_size = files.iter().map(|f| f.size_bytes).sum::<u64>().max(1);
+        let output_name = if self.output_name.trim().is_empty() {
+            default_output_name(tool_id)
+        } else {
+            self.output_name.trim().to_string()
+        };
+        let handle = job::start_fake_job(tool_id, output_name, output_size);
+        self.job = Some(RunningJob {
+            tool_id,
+            handle,
+            progress: 0.0,
+        });
+        self.notice.clear();
+        true
+    }
+
+    /// Cancel the running job. The worker stops at its next step and the
+    /// page returns to its ready state (§5.4, §2.1).
+    pub fn cancel_run(&mut self) {
+        if let Some(running) = &self.job {
+            running.handle.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Poll the job channel (non-blocking) and the picker/metadata
+    /// channels. Called once per frame.
+    fn poll_channels(&mut self, ctx: &egui::Context) {
+        // Job progress.
+        if let Some(running) = &mut self.job {
+            let mut finished: Option<JobMsg> = None;
+            loop {
+                match running.handle.rx.try_recv() {
+                    Ok(JobMsg::Progress(p)) => {
+                        running.progress = p;
+                    }
+                    Ok(msg) => {
+                        finished = Some(msg);
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        finished = Some(JobMsg::Cancelled);
+                        break;
+                    }
+                }
+            }
+            if let Some(msg) = finished {
+                match msg {
+                    JobMsg::Done {
+                        output_name,
+                        output_size,
+                    } => {
+                        self.results.insert(
+                            running.tool_id,
+                            JobResult {
+                                output_name,
+                                output_size,
+                            },
+                        );
+                        self.notice = "Done — your file is ready below.".to_string();
+                    }
+                    JobMsg::Cancelled => {
+                        self.notice = "Cancelled — nothing was changed. Ready to run again.".to_string();
+                    }
+                    JobMsg::Progress(_) => unreachable!(),
+                }
+                self.job = None;
+            } else {
+                // Keep repainting while the job runs so the bar moves.
+                ctx.request_repaint();
+            }
+        }
+
+        // Native file picker result.
+        if let Some(rx) = &self.picker_rx {
+            match rx.try_recv() {
+                Ok(Some(paths)) => {
+                    let tool_id = self.picker_tool.take().unwrap_or("T-ORG-01");
+                    self.picker_rx = None;
+                    self.add_paths(tool_id, paths);
+                }
+                Ok(None) => {
+                    // User cancelled the dialog — not an error, nothing to do.
+                    self.picker_rx = None;
+                    self.picker_tool = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.picker_rx = None;
+                    self.picker_tool = None;
+                }
+            }
+        }
+
+        // Page counts and thumbnails from worker threads.
+        if let Some(rx) = &self.meta_rx {
+            let mut thumb_ready: Option<(u32, u32, Vec<u8>)> = None;
+            let mut thumb_failed: Option<String> = None;
+            loop {
+                match rx.try_recv() {
+                    Ok(MetaMsg::Pages { path, result }) => {
+                        if let Ok(pages) = result {
+                            for files in self.tool_files.values_mut() {
+                                for f in files.iter_mut() {
+                                    if f.path == path {
+                                        f.pages = Some(pages as u32);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(MetaMsg::Thumb { path, result }) => {
+                        // Only the thumbnail for the current page's first
+                        // file is shown; a stale one is ignored.
+                        if self.thumb_for.as_deref() == Some(path.as_path()) {
+                            match result {
+                                Ok((w, h, rgba)) => thumb_ready = Some((w, h, rgba)),
+                                Err(e) => thumb_failed = Some(e),
+                            }
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.meta_rx = None;
+                        break;
+                    }
+                }
+            }
+            if let Some((w, h, rgba)) = thumb_ready {
+                let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                self.thumb_texture = Some(ctx.load_texture("thumb", image, egui::TextureOptions::default()));
+                self.thumb_status = format!("Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px.", w, h);
+            } else if let Some(e) = thumb_failed {
+                self.thumb_status = format!("Thumbnail unavailable: {}.", e);
+            }
+        }
+    }
+
+    /// Add real files chosen in the picker, dropped onto the window, or
+    /// dropped onto a drop zone. Never clears existing files (§5.2).
+    /// Refuses files of a type the tool cannot use, naming the file and
+    /// the accepted types, at add time — never silently at Run time.
+    pub fn add_paths(&mut self, tool_id: &'static str, paths: Vec<PathBuf>) {
+        let Some(tool) = tool_by_id(tool_id) else {
+            return;
+        };
+        let accepted = accepted_extensions(tool_id);
+        let files = self.tool_files.entry(tool_id).or_default();
+        // Metadata (page count / thumbnail) is requested after the loop:
+        // the borrow of `files` above must end before `&mut self` is used.
+        let mut to_request: Vec<(PathBuf, bool)> = Vec::new();
+        for path in paths {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string());
+            let ext = path
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if !accepted.iter().any(|a| *a == ext) {
+                self.notice = format!(
+                    "\"{}\" cannot be used here — this tool accepts {}.",
+                    name,
+                    accepted.join(", ")
+                );
+                continue;
+            }
+            if let Some(max) = tool.max_files {
+                if files.len() >= max {
+                    self.notice = format!(
+                        "Only {} file{} allowed here — remove a file to add another.",
+                        max,
+                        if max == 1 { "" } else { "s" }
+                    );
+                    continue;
+                }
+            }
+            let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let is_first_pdf = files.is_empty() && ext == "pdf";
+            files.push(InputFile {
+                name,
+                path: path.clone(),
+                size_bytes,
+                pages: None,
+            });
+            to_request.push((path, is_first_pdf));
+        }
+        for (path, with_thumb) in to_request {
+            self.request_metadata(path, with_thumb);
+        }
+        self.notice.clear();
+    }
+
+    /// Ask worker threads for a file's page count (through `pdf-core`),
+    /// and for the first PDF also a thumbnail bitmap (also through
+    /// `pdf-core` — the UI never decodes a PDF itself, §2.6).
+    fn request_metadata(&mut self, path: PathBuf, with_thumb: bool) {
+        if self.meta_tx.is_none() {
+            let (tx, rx) = channel::<MetaMsg>();
+            self.meta_tx = Some(tx);
+            self.meta_rx = Some(rx);
+        }
+        let Some(tx) = self.meta_tx.clone() else {
+            return;
+        };
+        if with_thumb {
+            self.thumb_for = Some(path.clone());
+        }
+        let tx_pages = tx.clone();
+        thread::spawn(move || {
+            let pages = pdf_core::render::page_count(&path).map_err(|e| e.to_string());
+            let path_for_thumb = path.clone();
+            let _ = tx_pages.send(MetaMsg::Pages {
+                path,
+                result: pages,
+            });
+            if with_thumb {
+                let thumb = pdf_core::render::render_page_rgba(&path_for_thumb, 0, 72.0)
+                    .map(|bm| (bm.width, bm.height, bm.rgba))
+                    .map_err(|e| e.to_string());
+                let _ = tx.send(MetaMsg::Thumb {
+                    path: path_for_thumb,
+                    result: thumb,
+                });
+            }
+        });
+    }
+
+    /// Open the native file picker (rfd async, worker thread) for a tool.
+    fn open_picker(&mut self, tool_id: &'static str) {
+        if self.picker_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.picker_rx = Some(dialogs::pick_pdf_files_async());
+        self.picker_tool = Some(tool_id);
+    }
+
+    /// Accept files dropped onto the window from the OS (§2.1).
+    fn accept_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        if dropped.is_empty() {
+            return;
+        }
+        // A drop on Home opens the first tool that can take the file is
+        // NOT what the spec wants: a drop opens the "what do you want to
+        // do" sheet (§7.3). The sheet is not built in this prototype, so
+        // a Home drop opens Merge for PDFs (recorded as a gap) and files
+        // dropped on a tool page go straight onto that page.
+        match self.screen {
+            Screen::Home => {
+                let pdfs: Vec<PathBuf> = dropped
+                    .iter()
+                    .filter(|p| {
+                        p.extension()
+                            .map(|e| e.to_string_lossy().to_lowercase() == "pdf")
+                            .unwrap_or(false)
+                    })
+                    .cloned()
+                    .collect();
+                if !pdfs.is_empty() {
+                    self.open_tool("T-ORG-01");
+                    self.add_paths("T-ORG-01", pdfs);
+                    self.notice = "Dropped PDFs were added to Merge. (The file-type sheet of ui-spec §7.3 is not built yet.)".to_string();
+                }
+            }
+            Screen::Tool(tool_id) => {
+                self.add_paths(tool_id, dropped);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Rendering
+    // ------------------------------------------------------------------
+
+    fn show_top_bar(&mut self, ui: &mut egui::Ui) {
+        // Spike C: the top bar mirrors in RTL (ui-spec §8.3) — the app
+        // mark moves to the right, settings + language to the left.
+        // egui does not mirror a row automatically; the row is built in
+        // a `right_to_left` layout so the first-added widget lands
+        // rightmost. The search field's text is right-aligned in RTL
+        // via `TextEdit::horizontal_align`.
+        let t = self.t();
+        let rtl = self.is_rtl();
+        egui::Panel::top("top_bar").show(ui, |ui| {
+            ui.with_layout(
+                if rtl {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                } else {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                },
+                |ui| {
+                    ui.heading("PDF All in One 247");
+                    // Centre: search field, the most prominent element (§4.1).
+                    // Clicking it — or typing in it — opens the palette (§3.1).
+                    let search_width = (ui.available_width() - 170.0).max(200.0);
+                    let resp = ui.add_sized(
+                        [search_width, 28.0],
+                        egui::TextEdit::singleline(&mut self.home_search)
+                            .hint_text(t.search_hint)
+                            .align(if rtl {
+                                egui::Align2::RIGHT_CENTER
+                            } else {
+                                egui::Align2::LEFT_CENTER
+                            }),
+                    );
+                    if resp.clicked() {
+                        self.open_palette(self.home_search.clone());
+                    } else if resp.changed() {
+                        self.open_palette(self.home_search.clone());
+                    }
+                    self.measure.search_rect = Some(resp.rect);
+                    // Right (left in RTL): settings + language (§4.1).
+                    // Settings is a stub in the prototype; the language
+                    // button cycles EN → AR → DE (spike scaffolding).
+                    if ui.button(t.settings).clicked() {
+                        self.notice = "Settings is not built in this prototype.".to_string();
+                    }
+                    let lang_label = self.language().button_label();
+                    if ui.button(lang_label).clicked() {
+                        self.cycle_language();
+                    }
+                },
+            );
+        });
+    }
+
+    fn open_palette(&mut self, query: String) {
+        self.palette_open = true;
+        self.palette_query = query;
+        self.palette_selected = 0;
+        self.palette_just_opened = true;
+    }
+
+    fn close_palette(&mut self) {
+        self.palette_open = false;
+        self.palette_query.clear();
+    }
+
+    fn palette_results(&self) -> Vec<&'static registry::Tool> {
+        search_tools(&self.palette_query, 8) // At most 8 results (§3.2).
+    }
+
+    fn show_palette(&mut self, ctx: &egui::Context) {
+        if !self.palette_open {
+            return;
+        }
+        let mut close = false;
+        let mut open_tool: Option<&'static str> = None;
+        let results = self.palette_results();
+        let result_count = results.len();
+
+        egui::Window::new("command_palette")
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 64.0))
+            .default_width(560.0)
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.vertical(|ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.palette_query)
+                            .hint_text("Type what you want to do…  (Esc to close)"),
+                    );
+                    if self.palette_just_opened {
+                        resp.request_focus();
+                        self.palette_just_opened = false;
+                    }
+                    ui.separator();
+                    if result_count == 0 {
+                        ui.label(format!(
+                            "No tool matches \"{}\".",
+                            self.palette_query
+                        ));
+                        if ui.button("Browse all tools").clicked() {
+                            self.screen = Screen::Home;
+                            close = true;
+                        }
+                    } else {
+                        for (i, tool) in results.iter().enumerate() {
+                            let selected = i == self.palette_selected;
+                            let label = format!("{}  —  {} · {}", tool.name, tool.category, tool.one_line);
+                            let resp = ui.selectable_label(selected, label);
+                            if resp.clicked() {
+                                open_tool = Some(tool.id);
+                            }
+                        }
+                        if self.palette_query.is_empty() {
+                            ui.label("Most Popular — type to search all tools.");
+                        }
+                    }
+                });
+            });
+
+        // Keyboard navigation (§3.2): Up/Down move, Enter opens, Esc closes.
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::ArrowDown) && result_count > 0 {
+                self.palette_selected = (self.palette_selected + 1).min(result_count - 1);
+            }
+            if i.key_pressed(egui::Key::ArrowUp) {
+                self.palette_selected = self.palette_selected.saturating_sub(1);
+            }
+            if i.key_pressed(egui::Key::Enter) && result_count > 0 {
+                open_tool = Some(results[self.palette_selected.min(result_count - 1)].id);
+            }
+            if i.key_pressed(egui::Key::Escape) {
+                close = true;
+            }
+        });
+
+        if let Some(id) = open_tool {
+            self.open_tool(id);
+        } else if close {
+            self.close_palette();
+        }
+    }
+
+    fn show_home(&mut self, ui: &mut egui::Ui) {
+        // Spike C: Home renders from the language table; in RTL the
+        // Most Popular grid is mirrored by reversing the card order
+        // inside each row (egui's Grid has no RTL mode), headings are
+        // right-aligned (see `section_heading`), and horizontal rows
+        // flip via `rtl_row` / `rtl_context` (see those methods).
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                self.home_content(ui);
+            });
+        });
+    }
+
+    /// Home screen content (extracted for readability; the RTL
+    /// mirroring lives per-row — see `rtl_row` / `rtl_context`).
+    ///
+    /// NOTE: the Most Popular `Grid` runs in an LTR context on purpose:
+    /// egui 0.37's Grid does not support right-to-left layouts
+    /// (see `rtl_context`). It mirrors by reversing the card order
+    /// inside each row instead.
+    fn home_content(&mut self, ui: &mut egui::Ui) {
+        let t = self.t();
+        let rtl = self.is_rtl();
+        let lang = self.language();
+        ui.set_width(ui.available_width());
+
+                // Hero drop zone (§4.2): ~180 px tall. Clicking opens the
+                // system file browser; dropping files has the same effect.
+                // Centred, so it needs no mirroring.
+                let drop_resp = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 180.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.add_space(48.0);
+                            ui.heading(t.drop_heading);
+                            ui.label(t.drop_sub);
+                            if ui.button(t.browse_files).clicked() {
+                                self.open_picker("T-ORG-01");
+                            }
+                        },
+                    )
+                    .response;
+                self.measure.drop_zone_rect = Some(drop_resp.rect);
+                if drop_resp.clicked() {
+                    self.open_picker("T-ORG-01");
+                }
+                ui.add_space(12.0);
+
+                // "I want to…" task chips (§4.3): task language, fixed six.
+                // In RTL the row flips (§8.3) so the first chip sits
+                // rightmost; the logical order is unchanged.
+                let mut open_chip: Option<&'static str> = None;
+                let chips_resp = self
+                    .rtl_row(ui, |ui| {
+                        for (label, tool_id) in t.chips {
+                            if ui.button(label).clicked() {
+                                open_chip = Some(tool_id);
+                            }
+                        }
+                    })
+                    .response;
+                if let Some(tool_id) = open_chip {
+                    self.open_tool(tool_id);
+                }
+                self.measure.chips_rect = Some(chips_resp.rect);
+                ui.add_space(12.0);
+
+                // Most Popular six, fixed order (§4.5). No favourites row
+                // and no recents row while they are empty (§4.8).
+                section_heading(ui, rtl, t.popular_heading);
+                let mut first_rect: Option<egui::Rect> = None;
+                // Mirror the grid in RTL: within each row of three, the
+                // first logical card goes in the rightmost column.
+                let order: [usize; 6] = if rtl {
+                    [2, 1, 0, 5, 4, 3]
+                } else {
+                    [0, 1, 2, 3, 4, 5]
+                };
+                // Most Popular: two rows of three cards (§4.5). In RTL
+                // the row order reverses, so the first card sits in the
+                // right-hand column. The card width is computed ONCE
+                // from the grid's Ui: inside a grid cell
+                // `available_width()` returns the previous frame's
+                // column width, so computing it per cell feeds a
+                // feedback loop and the columns land uneven (spike C:
+                // Arabic Merge card stuck at x 525..819, width 294,
+                // stable across frames).
+                let card_w = (ui.available_width() - 24.0) / 3.0;
+                egui::Grid::new("most_popular")
+                    .num_columns(3)
+                    .spacing([12.0, 12.0])
+                    .show(ui, |ui| {
+                        for (pos, &i) in order.iter().enumerate() {
+                            let tool_id = MOST_POPULAR[i];
+                            let tool = tool_by_id(tool_id).expect("Most Popular id must exist");
+                            let (name, one_line) = i18n::tool_display(lang, tool_id)
+                                .unwrap_or((tool.name, tool.one_line));
+                            let resp = ui.add_sized(
+                                [card_w, 84.0],
+                                egui::Button::new(format!("{}\n{}", name, one_line)),
+                            );
+                            if i == 0 {
+                                first_rect = Some(resp.rect);
+                            }
+                            if resp.clicked() {
+                                self.open_tool(tool.id);
+                            }
+                            if (pos + 1) % 3 == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                self.measure.popular_first_rect = first_rect;
+                self.measure.viewport_height = ui.ctx().viewport_rect().height();
+                ui.add_space(12.0);
+
+                // Browse by category (§4.6): six sections, collapsible,
+                // first one expanded on first opening.
+                //
+                // The CollapsingHeader row mirrors via the RTL context:
+                // its header is a `ui.horizontal`, which flips inside
+                // the context (see `rtl_context`). The tool buttons
+                // inside are right-aligned in RTL by the
+                // `top_down(Max)` wrapper below.
+                //
+                // The tool buttons inside the sections keep the
+                // registry's English names in this spike (only the six
+                // Most Popular tools are localised); the category
+                // headings are localised.
+                section_heading(ui, rtl, t.browse_heading);
+                for (i, category) in CATEGORIES.iter().enumerate() {
+                    let tools: Vec<&registry::Tool> =
+                        TOOLS.iter().filter(|t| t.category == *category).collect();
+                    let heading = format!("{} ({})", t.categories[i], tools.len());
+                    let mut open_cat: Option<&'static str> = None;
+                    self.rtl_context(ui, |ui| {
+                    egui::CollapsingHeader::new(heading)
+                        .default_open(i == 0)
+                        .show(ui, |ui| {
+                            let align = if rtl {
+                                egui::Align::Max
+                            } else {
+                                egui::Align::Min
+                            };
+                            ui.with_layout(egui::Layout::top_down(align), |ui| {
+                                for tool in tools {
+                                    if ui.button(format!("{} — {}", tool.name, tool.one_line)).clicked() {
+                                        open_cat = Some(tool.id);
+                                    }
+                                }
+                            });
+                        });
+                    });
+                    if let Some(tool_id) = open_cat {
+                        self.open_tool(tool_id);
+                    }
+                }
+
+                // Recent Files (§4.7) and Favourites (§4.4) are omitted
+                // entirely while empty — no placeholder text (§4.8).
+                if !self.notice.is_empty() {
+                    ui.separator();
+                    ui.label(&self.notice);
+                }
+    }
+
+    fn show_tool_page(&mut self, ui: &mut egui::Ui, tool_id: &'static str) {
+        let tool = tool_by_id(tool_id).expect("open tool must exist");
+        // Spike C: all strings on this page come from the language
+        // table; layout flips in RTL (see below per area).
+        let t = self.t();
+        let rtl = self.is_rtl();
+        let lang = self.language();
+        let (tool_name, _tool_one_line) = i18n::tool_display(lang, tool_id)
+            .map(|(n, o)| (n.to_string(), o.to_string()))
+            .unwrap_or_else(|| (tool.name.to_string(), tool.one_line.to_string()));
+        let run_label = i18n::run_label(lang, tool_id).unwrap_or(tool.run_label);
+
+        // Options panel, ~300 px (§5.3). In RTL it sits on the LEFT
+        // (ui-spec §8.3: "the position of the primary action button"
+        // and the panel flip with the layout). egui has no automatic
+        // mirroring — the side is chosen explicitly here.
+        let panel_side: &'static str = if rtl { "left" } else { "right" };
+        let panel = if rtl {
+            egui::Panel::left("options_panel")
+        } else {
+            egui::Panel::right("options_panel")
+        };
+        let panel_resp = panel.default_size(300.0).show(ui, |ui| {
+            section_heading(ui, rtl, t.options_heading);
+            ui.separator();
+            match tool_id {
+                "T-ORG-01" => {
+                    // SPIKE C LIMIT: egui's Checkbox always draws the
+                    // box to the LEFT of its label text, even in RTL.
+                    // The box should sit to the right of the Arabic
+                    // label. Recorded as manual work in
+                    // docs/spike-c-egui-rtl.md.
+                    ui.checkbox(&mut self.merge_blank_separator, t.merge_blank);
+                    aligned_label(ui, rtl, t.merge_blank_expl);
+                }
+                "T-CMP-01" => {
+                    ui.checkbox(&mut self.compress_smaller, t.compress_smaller);
+                    aligned_label(ui, rtl, t.compress_smaller_expl);
+                }
+                _ => {
+                    aligned_label(ui, rtl, t.no_options);
+                }
+            }
+            ui.add_space(12.0);
+            aligned_label(ui, rtl, t.output_name_label);
+            ui.text_edit_singleline(&mut self.output_name);
+            aligned_label(ui, rtl, t.output_folder_label);
+            ui.add_space(12.0);
+            if !self.thumb_status.is_empty() {
+                ui.separator();
+                ui.label(&self.thumb_status);
+            }
+        });
+        self.measure.options_panel_rect = Some(panel_resp.response.rect);
+        self.measure.options_panel_side = Some(panel_side);
+
+        // Primary action bar, sticky (§5.4). LTR: Run bottom-right
+        // (§5.4). RTL: Run bottom-LEFT (ui-spec §8.3) and Cancel
+        // bottom-right. The two orders are built explicitly — egui
+        // does not mirror a row automatically.
+        let files_count = self.files_for(tool_id).len();
+        let min = tool.min_files;
+        let ready = files_count >= min && self.job.is_none();
+        let reason = if self.job.is_some() {
+            i18n::working_text(lang, (self.job_progress().unwrap_or(0.0) * 100.0) as u32)
+        } else if files_count < min {
+            i18n::run_disabled_reason(lang, min - files_count, &tool_name, min)
+        } else {
+            String::new()
+        };
+        egui::Panel::bottom("action_bar").show(ui, |ui| {
+            if rtl {
+                ui.horizontal(|ui| {
+                    // Disabled until the minimum input is met, with the
+                    // reason stated beside it (§5.4). A second press while
+                    // running cannot start a second job: the button is
+                    // disabled and `start_run` refuses when a job exists.
+                    let run_btn = ui.add_enabled(ready, egui::Button::new(run_label));
+                    if run_btn.clicked() {
+                        self.start_run();
+                    }
+                    self.measure.run_button_rect = Some(run_btn.rect);
+                    if self.job.is_some() {
+                        ui.add(
+                            egui::ProgressBar::new(self.job_progress().unwrap_or(0.0))
+                                .show_percentage()
+                                .animate(true),
+                        );
+                    }
+                    ui.label(&reason);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(t.cancel).clicked() {
+                            self.cancel_action();
+                        }
+                    });
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    if ui.button(t.cancel).clicked() {
+                        self.cancel_action();
+                    }
+                    if self.job.is_some() {
+                        ui.add(
+                            egui::ProgressBar::new(self.job_progress().unwrap_or(0.0))
+                                .show_percentage()
+                                .animate(true),
+                        );
+                    }
+                    ui.label(&reason);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Disabled until the minimum input is met, with the
+                        // reason stated beside it (§5.4). A second press while
+                        // running cannot start a second job: the button is
+                        // disabled and `start_run` refuses when a job exists.
+                        let run_btn = ui.add_enabled(ready, egui::Button::new(run_label));
+                        if run_btn.clicked() {
+                            self.start_run();
+                        }
+                        self.measure.run_button_rect = Some(run_btn.rect);
+                    });
+                });
+            }
+        });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                self.tool_central(ui, tool_id);
+            });
+        });
+    }
+
+    /// Tool page central content (extracted so the RTL context wrapper
+    /// in [`Self::show_tool_page`] can own the layout direction).
+    fn tool_central(&mut self, ui: &mut egui::Ui, tool_id: &'static str) {
+        let tool = tool_by_id(tool_id).expect("open tool must exist");
+        let t = self.t();
+        let rtl = self.is_rtl();
+        let lang = self.language();
+        let (tool_name, tool_one_line) = i18n::tool_display(lang, tool_id)
+            .map(|(n, o)| (n.to_string(), o.to_string()))
+            .unwrap_or_else(|| (tool.name.to_string(), tool.one_line.to_string()));
+                // Header (§5.1): back link, name, one line, star, hint.
+                // In RTL the row flips (see `rtl_row`), so the back
+                // link (with its mirrored ">" arrow, ui-spec §8.3)
+                // sits on the right.
+                let starred = self.is_favourite(tool_id);
+                let mut go_home = false;
+                let mut toggle_fav = false;
+                self.rtl_row(ui, |ui| {
+                    if ui.button(t.back_home).clicked() {
+                        go_home = true;
+                    }
+                    if ui.button(if starred { t.favourite_starred } else { t.favourite }).clicked() {
+                        toggle_fav = true;
+                    }
+                    ui.label(t.search_hint_short);
+                });
+                if go_home {
+                    self.go_home();
+                }
+                if toggle_fav {
+                    self.toggle_favourite(tool_id);
+                }
+                section_heading(ui, rtl, &tool_name);
+                aligned_label(ui, rtl, &tool_one_line);
+                ui.separator();
+
+                // Step 1 — Add files (§5.2).
+                section_heading(ui, rtl, t.step1_heading);
+                let drop_resp = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 100.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.add_space(16.0);
+                            ui.label(t.tool_drop_label);
+                            if ui.button(t.browse_files).clicked() {
+                                self.open_picker(tool_id);
+                            }
+                        },
+                    )
+                    .response;
+                if drop_resp.clicked() {
+                    self.open_picker(tool_id);
+                }
+
+                let files = self.files_for(tool_id).to_vec();
+                aligned_label(
+                    ui,
+                    rtl,
+                    &i18n::files_status(lang, files.len(), tool.min_files),
+                );
+                let order_matters = tool_id == "T-ORG-01"; // Merge is the defining case (§5.2).
+                let mut move_up: Option<usize> = None;
+                let mut move_down: Option<usize> = None;
+                let mut remove: Option<usize> = None;
+                for (i, file) in files.iter().enumerate() {
+                    // In RTL the row flips (see `rtl_row`): the file
+                    // name sits rightmost, the remove/reorder controls
+                    // to its left. The row text itself is one mixed
+                    // string — see the bidi note in
+                    // docs/spike-c-egui-rtl.md: egui lays the runs out
+                    // in logical order, it does not reorder them.
+                    self.rtl_row(ui, |ui| {
+                            ui.label(i18n::file_row(
+                                lang,
+                                i + 1,
+                                &file.name,
+                                &format_size(file.size_bytes),
+                                file.pages,
+                            ));
+                            if order_matters {
+                                if ui.add_enabled(i > 0, egui::Button::new("^")).clicked() {
+                                    move_up = Some(i);
+                                }
+                                if ui.add_enabled(i + 1 < files.len(), egui::Button::new("v")).clicked() {
+                                    move_down = Some(i);
+                                }
+                            }
+                            if ui.button("x").clicked() {
+                                remove = Some(i);
+                            }
+                        },
+                    );
+                }
+                if let Some(i) = move_up {
+                    if let Some(list) = self.tool_files.get_mut(tool_id) {
+                        list.swap(i, i - 1);
+                    }
+                }
+                if let Some(i) = move_down {
+                    if let Some(list) = self.tool_files.get_mut(tool_id) {
+                        list.swap(i, i + 1);
+                    }
+                }
+                if let Some(i) = remove {
+                    if let Some(list) = self.tool_files.get_mut(tool_id) {
+                        list.remove(i);
+                    }
+                }
+                {
+                    let align = if rtl { egui::Align::Max } else { egui::Align::Min };
+                    ui.with_layout(egui::Layout::top_down(align), |ui| {
+                        if ui.button(t.add_more_files).clicked() {
+                            self.open_picker(tool_id);
+                        }
+                    });
+                }
+
+                // Thumbnail of the first PDF, rendered through pdf-core.
+                if let Some(tex) = &self.thumb_texture {
+                    ui.add_space(8.0);
+                    ui.label("First page:");
+                    let size = tex.size_vec2();
+                    let scale = (220.0 / size.x).min(300.0 / size.y).min(1.0);
+                    ui.image((tex.id(), size * scale));
+                }
+
+                if !self.notice.is_empty() {
+                    ui.separator();
+                    ui.label(&self.notice);
+                }
+
+                // Result panel (§5.5): in place, same page.
+                if let Some(result) = self.results.get(tool_id).cloned() {
+                    ui.separator();
+                    section_heading(ui, rtl, t.result_heading);
+                    aligned_label(
+                        ui,
+                        rtl,
+                        &format!("{}  —  {}", result.output_name, format_size(result.output_size)),
+                    );
+                    // The three result actions are stubs in this
+                    // prototype (no viewer / output file yet); the row
+                    // records which one was pressed in a local and the
+                    // notice is set after the row, because `rtl_row`
+                    // does not hand `&mut self` to its callback.
+                    let mut result_action: Option<u8> = None;
+                    self.rtl_row(ui, |ui| {
+                        if ui.button(t.open).clicked() {
+                            result_action = Some(0);
+                        }
+                        if ui.button(t.show_in_folder).clicked() {
+                            result_action = Some(1);
+                        }
+                        if ui.button(t.save_as).clicked() {
+                            result_action = Some(2);
+                        }
+                    });
+                    match result_action {
+                        Some(0) => {
+                            self.notice = "Open is a stub in this prototype — the viewer is not built yet.".to_string();
+                        }
+                        Some(1) => {
+                            self.notice = "Show in folder is a stub in this prototype — no output file was written yet.".to_string();
+                        }
+                        Some(2) => {
+                            self.notice = "Save as is a stub in this prototype — no output file was written yet.".to_string();
+                        }
+                        _ => {}
+                    }
+                    aligned_label(ui, rtl, t.continue_with);
+                    let mut next_tool: Option<&'static str> = None;
+                    self.rtl_row(ui, |ui| {
+                        // Default after Merge (§5.5): Compress, Protect, Split.
+                        // Protect is not in the prototype registry, so the
+                        // prototype offers Compress and Split. Their names
+                        // stay in registry English in this spike.
+                        for next_id in ["T-CMP-01", "T-ORG-02"] {
+                            let next = tool_by_id(next_id).unwrap();
+                            if ui.button(next.name).clicked() {
+                                next_tool = Some(next_id);
+                            }
+                        }
+                    });
+                    if let Some(next_id) = next_tool {
+                        let output = result.clone();
+                        self.open_tool(next_id);
+                        self.add_fake_file(next_id, &output.output_name, output.output_size);
+                    }
+                }
+    }
+}
+
+impl eframe::App for PdfApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        // Global shortcuts: Ctrl+K / Cmd+K opens the palette from anywhere
+        // (§3.1). "/" opens it from Home only.
+        let command_k = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K));
+        if command_k && !self.palette_open {
+            self.open_palette(String::new());
+        }
+        if !self.palette_open
+            && self.screen == Screen::Home
+            && ctx.input(|i| i.key_pressed(egui::Key::Slash))
+        {
+            self.open_palette(String::new());
+        }
+        if self.palette_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.close_palette();
+        }
+
+        self.poll_channels(&ctx);
+        self.accept_dropped_files(&ctx);
+
+        self.show_top_bar(ui);
+        match self.screen {
+            Screen::Home => self.show_home(ui),
+            Screen::Tool(tool_id) => self.show_tool_page(ui, tool_id),
+        }
+        self.show_palette(&ctx);
+    }
+}
+
+/// File extensions a tool accepts, for the add-time refusal (§5.2).
+fn accepted_extensions(tool_id: &str) -> Vec<&'static str> {
+    match tool_id {
+        "T-C2P-04" => vec!["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic"],
+        _ => vec!["pdf"],
+    }
+}
+
+/// Sensible default output name for a tool (§5.3).
+fn default_output_name(tool_id: &str) -> String {
+    match tool_id {
+        "T-ORG-01" => "merged.pdf".to_string(),
+        "T-CMP-01" => "compressed.pdf".to_string(),
+        "T-ORG-02" => "split-output.pdf".to_string(),
+        "T-CFP-07" => "converted.docx".to_string(),
+        "T-C2P-04" => "images.pdf".to_string(),
+        "T-EDT-01" => "edited.pdf".to_string(),
+        "T-C2P-01" => "document.pdf".to_string(),
+        "T-EDT-07" => "signed.pdf".to_string(),
+        _ => "output.pdf".to_string(),
+    }
+}

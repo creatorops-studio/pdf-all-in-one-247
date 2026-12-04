@@ -1,0 +1,40 @@
+// Copyright 2026 CreatorOps Studio
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `pdf-core` — the document engine of PDF All in One 247.
+//!
+//! Layer 3 of the architecture (spec/architecture-spec.md §2.3). It is the
+//! only layer that understands PDF structure. It has zero UI dependencies,
+//! no network dependency, and no hidden global state. Every operation can
+//! run headlessly against fixture files and its output re-parsed and checked.
+//!
+//! Modules (skeleton — implementations land with the MVP tools):
+//! - `document`: open, parse, represent a PDF document.
+//! - `pages`: structural page operations (merge, split, reorder, rotate...).
+//! - `text`: text and image extraction.
+//! - `create`: building new PDFs from images, text, tables.
+//! - `security`: password protection, unlocking, permissions, metadata.
+//! - `render`: rendering requests — asks the rendering adapter (Layer 4)
+//!   for a page bitmap; `pdf-core` never renders pixels itself.
+//! - `error`: typed errors — damaged, truncated, encrypted-without-password
+//!   input is an error value, never a panic.
+
+pub mod document;
+pub mod error;
+pub mod pages;
+pub mod render;
+pub mod text;
+
+/// Crate version (matches the workspace version).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

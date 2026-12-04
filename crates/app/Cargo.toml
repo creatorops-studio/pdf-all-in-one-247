@@ -1,0 +1,38 @@
+[package]
+name = "pdf-all-in-one-247"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "PDF All in One 247 — native desktop PDF toolbox (Windows first). UI shell + tool orchestration over pdf-core."
+default-run = "pdf-all-in-one-247"
+
+[[bin]]
+name = "pdf-all-in-one-247"
+path = "src/main.rs"
+
+[dependencies]
+pdf-core = { path = "../pdf-core" }
+egui.workspace = true
+eframe.workspace = true
+egui_table.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+image.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+# egui + image are also regular dependencies; integration tests link only
+# the lib target plus dev-dependencies, so they need them listed here too
+# (spike C: epaint shaping probes + kittest screenshot saves).
+egui.workspace = true
+image.workspace = true
+# UI test harness, pinned in lockstep with egui/eframe (architecture-spec §3.1, §9.3).
+# The `eframe` feature is required: without it `Harness::new_eframe` does
+# not exist (egui_kittest ships with no default features).
+egui_kittest = { version = "=0.37.0", features = ["eframe", "snapshot", "wgpu"] }

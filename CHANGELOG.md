@@ -1,0 +1,431 @@
+# Spec Change Log — PDF All in One 247 Functional Spec v1.0
+
+**Rule (spec README.md, "What Phase 1 needs next" item 4):** any correction
+found during implementation is recorded here and goes through the spec
+process. The spec files themselves (at the repo root: README.md,
+PROVENANCE.md, inventory.md, the 9 group specs, ui-spec.md,
+architecture-spec.md, test-vectors.md) are NOT edited directly, except to
+fix a proven error — and then the change is logged here first with the
+reason and the date. Nothing in this log is filled in by looking at the
+reference application: where the spec says UNDETERMINED, the resolution
+comes from a spike measurement, a spec-team black-box decision, or a boss
+decision, and the source is named here.
+
+**Format per entry:** date, spec file + section, what changed (or was
+decided), why, decided/measured by whom. Entries are append-only, newest
+first.
+
+---
+
+## 2026-12-04 — Spike C verdict: egui RTL GO (U12 resolved)
+
+- **Verdict: GO for egui RTL as specified (U12 resolved: GO).**
+  Report: `docs/spike-c-egui-rtl.md` (23,783 B); screenshots
+  (kittest, headless): `docs/spike-c-home-ar.png`,
+  `docs/spike-c-merge-ar.png`, `docs/spike-c-home-de.png`;
+  Xvfb real-window cross-checks + notes:
+  `spikes/spike-c-egui-rtl/` (`xvfb-home-ar.png`,
+  `xvfb-merge-ar.png` — real window matches kittest
+  pixel-for-pixel; no panic, no tofu). Tests:
+  `crates/app/tests/kittest_rtl.rs` (7 tests).
+- **Shaping works — no NO-GO.** egui 0.37.0 shapes Arabic via
+  harfrust 0.12.0 (HarfBuzz port, MIT): "دمج" shaped 21.50 vs
+  21.55 isolated, "محمد" 28.13 vs 28.39, glyphs in correct RTL
+  visual order, every Arabic string in the screenshots is connected
+  cursive with no tofu. No custom shaping crate needed.
+- **Correction of spike E §6.2:** `MissingGlyphPolicy` defaults to
+  **Tofu, not Panic** — the panic spike E hit came from
+  egui_kittest's harness default. A missing glyph in the shipped
+  app is a tofu box, not a crash.
+- **Mirroring works with manual work.** Arabic Home: top bar flips,
+  Merge card in the right column (x 859..1272), above-the-fold holds
+  (first card y 225..309). Arabic Merge: options panel **left**
+  (x 0..300), Run button **bottom-left** (x 308..401), Cancel
+  bottom-right. `Ui::horizontal()` flips automatically under an RTL
+  context, but panel side, action-bar sides, headings, grid order,
+  and TextEdit alignment are all explicit manual work.
+- **Three real gaps, all bounded:**
+  1. **No bidi** — egui lays mixed strings out in logical order
+     ("دمج PDF 2" → Arabic leftmost, digit rightmost). Pure-Arabic
+     labels are correct; mixed file rows are readable but not fully
+     correct bidi.
+  2. **Checkbox and CollapsingHeader arrow don't mirror** (box stays
+     left; ▶ points right when collapsed) — visible in both Arabic
+     screenshots.
+  3. **Two German defects** — chips row overflows 180 px (last chip
+     clipped); Most Popular cards expand to 677 px because `Grid`
+     defaults to `wrap_text(false)` → `TextWrapMode::Extend`, so the
+     third column is clipped. Both are fixable layout work
+     (`horizontal_wrapped`, `Grid::wrap_text(true)`), not framework
+     limits.
+- **Font-plan finding:** Ubuntu-Light (egui default) covers de/es/
+  fr/pt/ru but **lacks Vietnamese ệ (U+1EC7)** — Vietnamese needs an
+  extra Noto Sans face. CJK/Devanagari fonts are present on the
+  system but still need load/`has_glyph` probes in Phase 1. Also a
+  continuation-glyph quirk (3-char Arabic word → 5 glyph slots, 2
+  zero-width): display-safe, but a cursor hazard for editable Arabic
+  text — flagged as a Phase 1 audit.
+- **Tests — coordinator independently re-ran the full suite:
+  13/13 green, no regressions** (`PDFIUM_LIB=spikes/spike-d-
+  pdfium/pdfium/lib/libpdfium.so CARGO_BUILD_JOBS=1 cargo test -p
+  pdf-all-in-one-247 -p pdf-core`): spike E 5 + spike C 7
+  (`default_fonts_cover_latin_cyrillic_vietnamese`,
+  `default_fonts_have_no_arabic_glyphs`,
+  `arabic_word_is_shaped_with_naskh_font`,
+  `mixed_arabic_latin_is_not_bidi_reordered`,
+  `german_home_long_strings`, `arabic_home_renders_rtl`,
+  `arabic_merge_page_options_left_run_left`) + render smoke 1.
+  Incremental run ≈ 11 s; full suite ≈ 24 s.
+- **Five conditions for Phase 1 (all bounded, none
+  architectural):** (1) ship the §7 font set (Naskh for Arabic;
+  Noto Sans for Vietnamese; CJK + Devanagari with load/`has_glyph`
+  probes); set `MissingGlyphPolicy::Tofu` explicitly; keep the
+  Panic-policy kittest tests as the CI gate. (2) Do the §6 manual
+  work as written: RTL context wrappers, right-aligned headings/
+  labels, explicit panel and action-bar sides, grid order reversal
+  + width computed outside the Grid. (3) Fix the two German defects
+  before calling long-string layout done: wrap/scroll the chips
+  row, and set `Grid::wrap_text(true)` (or `.wrap()` on card
+  buttons). (4) Decide the three UNDETERMINED items from §8
+  (checkbox/arrow mirroring, mixed-string bidi, editable-Arabic
+  cursor audit) and record the decision in the spec — recommended
+  defaults: accept box-left checkboxes and LTR arrows for v1
+  (visible but minor), split mixed file rows into separate LTR/RTL
+  labels instead of adding a bidi crate, audit `TextEdit` in Arabic
+  before shipping editable Arabic fields. (5) Localise the
+  Run-action notices and the output-filename field alignment
+  (§5.2), and build the §8.1 native-name language switcher (the
+  spike's cycle button is scaffolding).
+- **Grid traps documented with root causes:** Grid panics on NaN
+  inside an RTL context (order-reversal workaround used), and
+  computing card width from `available_width()` inside a grid cell
+  feeds a feedback loop (Arabic card stuck at x 525..819 until the
+  width was hoisted outside the Grid).
+- **Scope limits:** only Home + Merge localised; the language
+  switcher is a cycle button (EN→AR→DE) as scaffolding; Run-action
+  notices stay English. Clean-room rule honoured throughout.
+- **Phase 0 COMPLETE: all five spikes GO** (A OSD, B lopdf, D
+  PDFium, E egui prototype, C egui RTL). Stack decision (M6) is
+  ready to commit: lopdf 0.47.0 + pdfium-render 0.9.6 + Tesseract
+  OSD + egui/eframe 0.37.0 + rfd 0.17.2, with the open items
+  recorded in this log (egui_table 0.9.0 pin inconsistent — pulls
+  egui 0.35.0; U16 threshold 2.0 to re-tune on a real scanned corpus
+  before ship; the three §8 UNDETERMINED items above).
+
+## 2026-12-04 — Spike E verdict: egui 0.37.0 GO (UI shell proven)
+
+- **Verdict: GO** for egui 0.37.0 + eframe 0.37.0 + rfd 0.17.2 as the
+  UI shell (report: `docs/spike-e-egui-proto.md`; code: `crates/app/`
+  — `app.rs`, `dialogs.rs`, `job.rs`, `lib.rs`, `main.rs`,
+  `registry.rs` — plus new `crates/pdf-core/src/render.rs`;
+  screenshots: `docs/spike-e-home-1280x800.png`,
+  `docs/spike-e-merge-tool-page-1280x800.png`). All pinned versions
+  compile on rustc 1.100.1 / edition 2024; no pin was changed.
+  First full build 13m 09s (`CARGO_BUILD_JOBS=1`); first check
+  ~3m 54s; incremental 6.3s; test-profile first build 5m 20s.
+  Resolved: egui 0.37.0, eframe 0.37.0, egui_table 0.9.0, rfd 0.17.2,
+  egui_kittest 0.37.0, pdfium-render 0.9.6, lopdf 0.47.0.
+- **What was built (real code in `crates/app/`):** eframe window
+  "PDF All in One 247" at 1280×800 (verified under Xvfb, software GL,
+  DRI3 warnings only, and by kittest measurements); Home (§4: top bar
+  with Ctrl+K hint, ~180 px hero drop zone, six task chips, Most
+  Popular six in fixed order, collapsible browse-by-category;
+  first-run state correct — no favourites/recents sections);
+  **above-the-fold (§4.9) holds with margin — both rows of Most
+  Popular visible** (screenshot). File picker: rfd `AsyncFileDialog`
+  on a worker thread (hand-rolled `block_on`, no async runtime),
+  results via channel; add-more never clears; add-time refusals
+  (wrong type, single-file limit) implemented. Progress + cancel +
+  async job: worker thread → channel → `try_recv` per frame →
+  `request_repaint()`, progress bar + %; cancel via `AtomicBool`,
+  page returns to ready state. **Proof by kittest:** Run refused at
+  0 and 1 file (Merge min 2), starts at 2, a second `start_run()`
+  while running returns `false`, cancel stops the job and a re-run
+  completes. The job work is fake (100×25 ms sleeps, no PDF written)
+  by design — the channel/repaint/cancel shape is the production
+  shape.
+- **Thumbnail: REAL, not placeholder.** New minimal
+  `pdf-core::render` module (`render_page_rgba`, `page_count`)
+  through one serialised `Mutex<Pdfium>` gateway, binding spike D's
+  binary via `PDFIUM_LIB`. Proven by `crates/pdf-core/tests/
+  render_smoke.rs` (real bitmap, non-white pixels, typed error for
+  out-of-range page) and a kittest test adding the real
+  `fixtures/text-4rot.pdf` and asserting page count + texture upload.
+  Provisional: `page_count` is served via the rendering adapter until
+  the document model lands (recorded in code).
+- **Command palette:** Ctrl+K, filter (max 8), Up/Down + Enter + Esc,
+  empty query shows Most Popular; tiered ranking per §3.3 implemented
+  (a test caught the first flat version ranking Merge above Compress
+  for "com"). No fuzzy matching, no group headings yet. **Tool page
+  (Merge stub, §5):** header, Step 1, options panel ~300 px right,
+  sticky bottom bar with disabled Run + reason, result panel with
+  Open/Show in folder/Save as + "Continue with" (screenshot). Reorder
+  is up/down buttons (no drag). Open/Show/Save are stubs (notice
+  only); Settings/language are stubs; favourites in-memory only.
+- **Tests — coordinator independently re-ran them: 5 kittest tests +
+  1 render smoke test, 0 failures**
+  (`PDFIUM_LIB=spikes/spike-d-pdfium/pdfium/lib/libpdfium.so
+  CARGO_BUILD_JOBS=1 cargo test -p pdf-all-in-one-247 -p
+  pdf-core`): `home_above_the_fold_at_1280x800`,
+  `command_palette_ctrl_k_filter_enter_escape`,
+  `real_pdf_page_count_and_thumbnail`,
+  `cancel_returns_to_ready_state`, `home_to_merge_run_to_result`,
+  `render_first_page_of_fixture` — all ok. `egui_kittest` 0.37.0
+  runs headless on this VM with no workaround (note: it ships with
+  no default features — the `eframe` feature must be enabled
+  explicitly).
+- **Two findings needing a decision before Phase 1:**
+  1. **`egui_table 0.9.0` pulls egui 0.35.0 as a second copy**
+     (`cargo tree` confirms) — the spec's pin table is internally
+     inconsistent; it cannot be used in a 0.37 app as pinned. Needs a
+     0.37-compatible table release or hand-rolled tables. Does not
+     change the GO (the prototype's file list is already hand-rolled
+     rows). (Build also warns `egui_table` is currently an unused
+     dependency in the app.)
+  2. **egui panics on a missing glyph by default** — the first test
+     run died on `▾` (U+25BE). All UI glyphs were switched to ASCII.
+     Shipping needs a font audit / `MissingGlyphPolicy::Tofu`, plus a
+     12-language font plan.
+- **Other spec gaps recorded (not worked around):** no sidebar in the
+  prototype (§4 intro says the sidebar is navigation-only —
+  clarification needed, it pressures the above-the-fold rule);
+  file-drop sheet §7.3 not built (Home drop opens Merge for PDFs,
+  with an on-screen notice); drag reorder not built; RTL/Arabic
+  untested (still open per arch-spec §6.4 — spike C); kittest
+  accessibility check disabled (bare text fields / small buttons lack
+  accessible names — §9.2 gap); `/` shortcut lacks the focus guard;
+  onboarding, recents persistence, i18n not built; 0.37 API breaks
+  recorded (`App::update` → `App::ui(&mut Ui, …)`,
+  `TopBottomPanel`/`SidePanel` → unified `Panel`,
+  `default_width` → `default_size`). No UNDETERMINED item was filled
+  in from memory of any existing app.
+- **What would change the verdict:** nothing found suggests relaxing
+  the native-UI requirement — Tauri stays a fallback only, Slint
+  stays rejected on license grounds. If `egui_table` is load-bearing
+  for Phase 1 and no 0.37-compatible release exists, hand-roll tables
+  (feasible) — a scope decision, not an egui rejection.
+
+## 2026-12-04 — Spike D verdict: pdfium-render 0.9.6 GO (U2 resolved)
+
+- **Verdict: GO** for pdfium-render 0.9.6 as the rendering adapter
+  (report: `docs/spike-d-pdfium.md`, 359 lines; crate:
+  `spikes/spike-d-pdfium/`; run log `spikes/spike-d-pdfium/out/run-1.log`;
+  new fixture `fixtures/spike-d-form-1field.pdf`, 863 B).
+  Versions: pdfium-render =0.9.6 exact, edition 2024, rustc/cargo
+  1.100.1. First clean build 98 s; full build with `image` ~4 min;
+  zero meaningful warnings.
+- **Binary story (U2) — RESOLVED: the crate ships NO PDFium binary.**
+  No build-time or runtime download. The app must supply a dynamic
+  library and bind at runtime via `Pdfium::bind_to_library(path)`
+  (`Pdfium::default()` tries `./` then the system lib — do not rely on
+  it). Source: **bblanchon/pdfium-binaries**, release `chromium/8125`
+  = PDFium 158.0.8125.0; default feature `pdfium_latest` =
+  `pdfium_8125` confirms the spec §3.1 coupling. **Measured sizes:
+  Linux x64 `libpdfium.so` = 8,049,768 B** (tgz 3,828,800 B, SHA-256
+  `e1c3ce6e…`); **Windows x64 `pdfium.dll` = 7,586,816 B** (tgz
+  3,904,987 B, SHA-256 `9a964261…`). Spec "~8 MB" CONFIRMED. macOS
+  binary unmeasured (tgz ~3.5–3.7 MB). Packaging must: fetch the
+  per-platform tgz at CI/packaging time, verify SHA-256, ship the
+  single binary next to the exe, ship the license texts, bind by
+  explicit path. Missing binary gives typed
+  `Err(LoadLibraryError(DlOpen …))` — mappable to the plain startup
+  message, no crash.
+- **Render:** Letter p1: 150 dpi → **1275×1650 exact** (4–7 ms),
+  300 dpi → **2550×3300 exact** (25 ms); non-blank every time (4.49% /
+  3.16% non-white px); 150 dpi PNG visually checked — crisp, correct
+  text. **Stability: byte-identical** across two runs (same raw-RGB
+  FNV-1a, same 361,519 B PNG). 200-page fixture: page count 200; **all
+  200 pages @150 dpi in 143 ms wall (0.72 ms/page)**.
+- **Text with positions — AGREE vs `pdftotext -bbox`:** coordinate
+  system is PDF points, origin bottom-left; segments are tight
+  glyph-ink extents; per-char `tight_bounds()` / `loose_bounds()` also
+  available (837 chars on p1). Line 1 deltas vs poppler: ΔL +1.14,
+  ΔB −0.16, ΔR −1.13, ΔT +0.13 pt (ink-extent vs word-box definition,
+  not error); loose char bounds vs poppler: ΔL 0.000, ΔB −0.221 pt.
+- **Form fill — WORKED:** fixture with one AcroForm text field
+  `FullName`; found via page widget annotations →
+  `as_text_field_mut()` → `set_value("Ada Lovelace")` (before `None`,
+  after `Some("Ada Lovelace")`); saved (978 B), re-opened and re-read
+  as `Some("Ada Lovelace")`; `pdftotext` on the saved file prints the
+  value. Note for the adapter: **no document-level field list exists**
+  — fields must be found by walking page annotations.
+- **Encrypted input — clean typed error:** all of V1/RC4-40, V2/RC4-128,
+  V4/AES-128, V5/AES-256-R6 with no password →
+  `Err(PdfiumLibraryInternalError(PasswordError))`, no panic, no blank
+  render. Correct `user-pass` opens (3 pages); wrong password → same
+  `PasswordError`.
+- **Serialised gateway — confirmed:** default features include
+  `thread_safe`; `ThreadSafePdfiumBindings` serialises all calls behind
+  a mutex (source-verified). Live test: one `Arc<Pdfium>` across 4
+  threads rendering concurrently — no panic, correct dims, wall 44 ms
+  vs summed 39 ms (effectively serial, as designed). Gateway rules:
+  exactly one `Pdfium` per process (`Pdfium::new` twice →
+  `PdfiumLibraryBindingsAlreadyInitialized`); pin `thread_safe`
+  explicitly (default-on is not guaranteed-on); parallelism lives above
+  the gateway.
+- **Licenses — no copyleft:** crate 0.9.6 **MIT OR Apache-2.0**; PDFium
+  binary **BSD-3-clause** (`licenses/pdfium.txt`, "Copyright 2014 The
+  PDFium Authors") — exact text ships in every release archive and is
+  retrievable at bundling time; archive also carries 17 permissive
+  third-party texts. Normal dependency tree (~110 crates): all
+  MIT/Apache-2.0/BSD-2/3/ISC/Zlib/Unlicense/CC0 — **no GPL/LGPL/AGPL**.
+  Two CI-audit caveats (not blockers): `r-efi 6.0.0` is `MIT OR
+  Apache-2.0 OR LGPL-2.1-or-later` (OR-licensed, not in the Linux tree
+  — naive lockfile audits will false-positive); several lock entries
+  lack a top-level license field but are all WASM-target or dev-only.
+  Also: `image` 0.25 defaults pull `rav1e`/`ravif` (BSD) and grow the
+  lock 60 → 148 packages — recommend `default-features = false` +
+  png/jpeg only in the real app.
+- **Spec issues (report §10):** U2 resolved (sizes above); macOS binary
+  still unmeasured. §3.5/§4.9 "Bundled" understates reality: the binary
+  comes from a **third-party community repackager**, not Google — the
+  spec should name the source, pin tag+SHA-256, verify the release
+  attestation, and decide on mirroring to project-owned storage. **No
+  runtime version check exists:** nothing verifies the loaded binary is
+  build 8125; packaging must guarantee the match. Form-field access is
+  annotation-based; text coordinate system (points, bottom-left origin)
+  is unstated in the spec.
+- **Coordinator fix (manifest):** spike D flagged that the spike A
+  manifest said `text-4rot.pdf` has "11 lines/page" — verified against
+  the generator (`lines = [label] + BODY`) and `pdftotext` (13
+  non-empty lines on p1): corrected to **13 lines/page** in
+  `fixtures/MANIFEST.md`. (The earlier `grep -c .` count of 14 included
+  the trailing form-feed line.)
+
+## 2026-12-04 — Spike B verdict: lopdf 0.47.0 GO (with two mandatory pdf-core rules)
+
+- **Verdict: GO** for lopdf 0.47.0 as the pdf-core foundation (report:
+  `docs/spike-b-lopdf.md`; crate: `spikes/spike-b-lopdf/`; fixtures:
+  12 new `fixtures/spike-b-*.pdf`, entries appended to MANIFEST.md).
+  Versions: lopdf 0.47.0 exact (Cargo.lock checksum `c6ad532f…`),
+  rustc/cargo 1.100.1, edition 2024. First release build 1m 36.6s
+  (`CARGO_BUILD_JOBS=2`), incremental ~3.5s, zero warnings from lopdf
+  or its deps.
+- **Encryption (U17) — RESOLVED, tested both directions vs pypdf 7.2.0:**
+  lopdf WRITES RC4-40 (V1/R2 + V2/R3), RC4-128, AES-128 (V4/R4) and
+  AES-256 R6 (V5); AES-256 R5 is not offered (deprecated proprietary
+  extension). All five read back under lopdf AND pypdf; wrong password
+  → typed `InvalidPassword`. Permissions verified (no-print/no-copy →
+  re-parsed `/P=-3392`, bits clear). Unlock (load-with-password → save)
+  verified unprotected + text intact for all 5 variants. **Protect CAN
+  promise AES-128 (standard) + AES-256/R6 (strongest, default); RC4
+  only as legacy compat.**
+- **Two MANDATORY pdf-core rules (API traps, found by testing):**
+  1. Ensure a trailer `/ID` exists before R2–R4 encryption —
+     `EncryptionState::try_from` fails `Decryption(MissingFileID)` on
+     no-`/ID` input (V1/V2/V4 fail, V5 succeeds); lopdf's writer never
+     generates an `/ID`, so lopdf-created/merged files have none until
+     pdf-core adds one.
+  2. Open encrypted files ONLY via `load_with_password` — plain
+     `Document::load` on an encrypted file SUCCEEDS but loads zero
+     objects, and the following `decrypt()` returns `Ok(())` while the
+     document stays empty (0 pages): a silent no-op success. pdf-core
+     must check `is_encrypted()`/page count after load. (Also: lopdf
+     accepts empty user passwords — the spec's non-empty rule must be
+     enforced by the app.)
+- **Round-trips (§9.2) — all PASS under lopdf AND poppler:** merge
+  3+2→5 pages (all 5 text markers), split 2..3, rotate `/Rotate`
+  90/180/270 stored with text intact and no re-encode (1,482 B vs
+  1,542 B), metadata edit confirmed by `pdfinfo`, bookmarks round-trip
+  (3 entries). **Determinism: byte-identical** across runs (sha256
+  `c1b858b1…`; writer emits no `/ID`, no timestamps) — the §9.2
+  golden-file claim is CONFIRMED. Caveats: `extract_text` fails the
+  whole call if any requested page is out of range (clamp ranges);
+  keep `max_id` in sync when inserting objects directly.
+- **Hostile inputs — no panic, no hang** (subprocess-isolated,
+  timeout 30): truncated → Ok with 3 page shells, only p1 has content;
+  zero-page → `PageNumberNotFound(1)`; deep nesting 2k/20k/100k →
+  Ok with 0 pages, catalog dropped, <1s — **GHSA-6fj4-rcr3-r7rr fix
+  confirmed**; broken xref → fully recovered; encrypted no-pw → 0-page
+  doc; wrong pw → `InvalidPassword`; non-PDF/empty →
+  `Parse(InvalidFileHeader)`. **Spec mismatch to flag:** §9.2 says
+  hostile inputs "must produce a graceful typed error" — lopdf instead
+  recovers-or-returns-Ok-with-gutted-document; pdf-core must validate
+  after load (catalog present, pages ≥ 1, contents present). Not a NO-GO.
+- **Performance (200-page / 65,115 B PDF, single run):** merge
+  200+3→203p ~10 ms (harness: 2.68 ms); split 101p ~2.3 ms; rotate
+  all 200p ~10 ms. No concern.
+- **Dependencies / licenses:** 90 lock entries (lopdf + 89); **no
+  copyleft** (all MIT/Apache-2.0/BSD/Zlib/Unlicense/Unicode-3.0). One
+  flag: `r-efi 6.0.0` is `MIT OR Apache-2.0 OR LGPL-2.1-or-later` —
+  LGPL only as one arm of an OR triple-license; the license audit must
+  judge on the permissive arm, not flag it naively.
+- **Spec items (report §6):** U17 resolved; security.md UNDETERMINED
+  #1 (algorithms) closable on the algorithm side; #2 (separate
+  open/owner passwords) supported by lopdf; #12 needs a decision
+  (Unlock as verified clears permission limits too — T-SEC-02 rule 6
+  should state this explicitly); §9.2 hostile-input wording needs
+  amending to require post-load validation; fixture corpus should gain
+  an encrypted fixture + a no-`/ID` fixture (both now exist as spike
+  outputs/fixtures).
+
+## 2026-12-04 — Spike A verdict: Tesseract OSD GO (with conditions)
+
+- **Verdict: GO** for Tesseract OSD as the Auto-Rotate scanned-page
+  detector (report: `docs/spike-a-osd.md`; harness:
+  `spikes/spike-a-osd/`; fixtures: `fixtures/MANIFEST.md`, 6 PDFs).
+  Versions: tesseract 5.3.4, Leptonica 1.82.0, tessdata `osd`
+  10,562,727 B + `eng` (already installed on the VM, no install needed).
+- **Results:** 8/8 answered pages correct (4/4 full scanned pages at
+  0°/90°/180°/270°, confidences 12.51–15.71; 2/2 sparse pages at 5.92 and
+  2.20; 2/2 text-page cross-checks); sparse/blank pages fail SAFE by
+  refusing to answer (exit 1, "Too few characters") — no wrong answer
+  observed at any confidence. Deterministic on repeat; 300 dpi gives the
+  same answer as 150 dpi.
+- **Threshold (U16) — PROPOSED 2.0, only partly closed:** apply the OSD
+  rotation when confidence ≥ 2.0, else leave unchanged. Lowest correct
+  confidence observed: 2.20 (one sentence). U16 stays OPEN until the
+  threshold is re-tuned on a real scanned corpus before ship (the
+  false-positive side is unmeasured on this clean synthetic corpus).
+  The threshold must always be quoted with the tesseract + tessdata
+  versions; the confidence scale is tesseract-internal (observed
+  2.20–26.35), NOT 0–100.
+- **Mapping rules CONFIRMED** (end-to-end: apply spec-rule `/Rotate` →
+  re-render → OSD reads 0°, 4/4 pass), under the convention θ = text
+  baseline angle measured counter-clockwise in PDF user space (y-up).
+  The (360−θ) mapping is confirmed WRONG for 90°/270° (negative control:
+  `/Rotate` 90 on 90°-CW content leaves the page 180° off).
+  Text-vote inputs proved recoverable via `pdftotext -bbox` (147 words
+  per page, all 4 angles); the vote itself is not implemented yet.
+- **T-ORG-09 vectors:** 3 PASS (harness-level), 4 PASS, 6 PASS
+  (harness-level); 5 NOT TESTED (needs the real Auto-Rotate job);
+  1–2 out of scope for an OSD spike.
+- **Spec amendments REQUIRED (open items, not yet made):**
+  1. Define θ's convention explicitly in T-ORG-09 rule 6 + arch §2.7
+     rule 7 — without it, a reader measuring θ clockwise on screen
+     silently swaps 90°/270°.
+  2. Name OSD no-answer as a normal "unchanged" outcome (rules 5d/11),
+     not a per-page `failed` and not a job error.
+  3. U-03 (text-vote tie-breaking) still UNDETERMINED; U-20 (confidence
+     for text-vote pages) still UNDETERMINED.
+  4. Arch §3.2 "40 out of 40 pages upright in independent testing" is
+     unverifiable from the spec (no source/corpus/version cited) — do
+     not treat it as established evidence.
+- **Coordinator verification caveat:** the spike report §3b's sentence
+  "Every row has implied delta == true rotation" and the JSON field
+  `delta_corrects` compare the implied OSD delta to the true displayed
+  rotation — that comparison is NOT the OSD correctness criterion (for
+  a 90°-CW page the correct delta is 270, not 90). The GO verdict rests
+  on the corrected-render experiments (§3a), which are sound; the
+  sentence/flag wording should be corrected in the spike report, the
+  verdict is unaffected.
+
+## 2026-12-04 — Change log created (Phase 1 start)
+
+- Created by the Phase 1 implementation coordinator. No spec content has
+  been changed. The spec set is v1.0 as delivered by the Phase 0 team
+  (15 files, 11,394 lines).
+- Confirmed boss decisions (2026-12-04 10:41, already in README.md
+  § Decisions): Apache-2.0; lazy LibreOffice headless for Office
+  conversion; open-core (free core + paid Pro, price TBD by boss);
+  Windows first; English first for v1; AI out of v1; renamed to
+  "PDF All in One 247", slug `pdf-all-in-one-247`.
+- App ID for the new application: `com.senguyen.pdfallinone247`
+  (derived from the boss's GitHub handle `senguyen` + the new slug;
+  recorded here for the packaging spike to confirm).
+- 2026-12-04 ~10:49: GitHub repo created
+  (https://github.com/senguyen/pdf-all-in-one-247, branch main, commit
+  e4dac9d: 15 spec files + LICENSE). The implementation team works in
+  this repo; the spec files live at the repo root and are the canonical
+  copy. The old `~/workspace/pdf-all-in-one-rust/` directory keeps only
+  the spec origin + admin staging and is NOT a working directory.
