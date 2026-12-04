@@ -105,6 +105,28 @@ pub enum RotateRequest {
     Auto,
 }
 
+/// What Protect should do (T-SEC-01): the new open password, an
+/// optional separate permissions (owner) password, the strength
+/// level, and the current password when the input is already
+/// protected. Passwords live in this request only for the run; the
+/// worker thread drops the whole request when the run ends, and
+/// they are never written to disk or to any log (security.md
+/// cross-cutting rules 1–3).
+#[derive(Debug, Clone)]
+pub struct ProtectRequest {
+    /// The new open password (non-empty; the UI blocks empty and
+    /// mismatched confirmation before the run starts).
+    pub password: String,
+    /// A separate permissions password, when the user set one.
+    pub owner_password: Option<String>,
+    /// Encryption strength. Default (when the UI has no panel yet):
+    /// the strongest verified level, AES-256.
+    pub strength: pdf_core::EncryptionStrength,
+    /// The input's current password, when the input is already
+    /// protected.
+    pub current_password: Option<String>,
+}
+
 /// Everything a job needs, decided before the worker thread starts.
 #[derive(Debug, Clone)]
 pub struct JobRequest {
@@ -153,6 +175,14 @@ pub struct JobRequest {
     /// keep metadata and attachments) until the M9 options panel
     /// supplies real options.
     pub compress: Option<pdf_core::CompressOptions>,
+    /// Protect (T-SEC-01): the new password and options. `None`
+    /// means "no password supplied yet" — the runner refuses the
+    /// run until the M9 options panel supplies one.
+    pub protect: Option<ProtectRequest>,
+    /// Unlock (T-SEC-02): the input's current password. `None`
+    /// means "no password supplied yet" — the runner refuses the
+    /// run until the M9 options panel supplies one.
+    pub unlock_password: Option<String>,
 }
 
 /// A running job: its progress channel, its cancel flag, and its thread.
@@ -469,12 +499,140 @@ fn run_compress(
     }
 }
 
+/// Protect PDF (T-SEC-01, M9e): lock the file with a password.
+/// The result note states the output is password-protected and
+/// names the strength (security.md cross-cutting rule 5). The
+/// request's password is borrowed by the engine for the run only;
+/// it is never written to disk or to any log.
+fn run_protect(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(
+            "Protect needs one input file.".to_string(),
+        ));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "Protect needs exactly one input file.".to_string(),
+        ));
+    }
+    let Some(protect) = &req.protect else {
+        return Err(RunEnd::Failed(
+            "Enter a password to protect this file.".to_string(),
+        ));
+    };
+    if protect.password.is_empty() {
+        return Err(RunEnd::Failed(
+            "Enter a password to protect this file.".to_string(),
+        ));
+    }
+    // An already-protected input needs its current password first;
+    // refuse plainly instead of letting the engine fail generically.
+    if let Ok(true) = pdf_core::is_protected(input) {
+        if protect.current_password.as_deref().unwrap_or("").is_empty() {
+            return Err(RunEnd::Failed(
+                "This file is already protected. Enter its current password first.".to_string(),
+            ));
+        }
+    }
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::protect_pdf(
+        input,
+        &protect.password,
+        protect.owner_password.as_deref(),
+        protect.strength,
+        protect.current_password.as_deref(),
+        &tmp_path,
+        &mut on_progress,
+        cancel,
+    ) {
+        Ok(outcome) => {
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.page_count),
+            );
+            output.note = Some(format!(
+                "The output is password-protected ({}).",
+                outcome.strength.name()
+            ));
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+    }
+}
+
+/// Unlock PDF (T-SEC-02, M9e): remove the open password. The result
+/// note states the output is no longer password-protected
+/// (security.md cross-cutting rule 5).
+fn run_unlock(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(
+            "Unlock needs one input file.".to_string(),
+        ));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "Unlock needs exactly one input file.".to_string(),
+        ));
+    }
+    let Some(password) = req.unlock_password.as_deref().filter(|p| !p.is_empty()) else {
+        return Err(RunEnd::Failed(
+            "Enter the current password to unlock this file.".to_string(),
+        ));
+    };
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::unlock_pdf(input, password, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.page_count),
+            );
+            output.note = Some("The output is no longer password-protected.".to_string());
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+    }
+}
+
 /// Whether the tool's inputs are PDFs that `start_job` must validate
 /// with `open_and_validate` before dispatch. Image tools take image
 /// files instead — existence is checked, content is the engine's job
 /// (a corrupt image is a per-file failure, not a rejected run).
+/// Protect/Unlock (T-SEC-01/02) also skip pre-validation here:
+/// their inputs may be encrypted, and `open_and_validate` rejects
+/// encrypted files — the engine opens them with the password and
+/// validates afterwards instead.
 fn inputs_are_pdfs(tool_id: &str) -> bool {
-    !matches!(tool_id, "T-C2P-04" | "T-C2P-11")
+    !matches!(tool_id, "T-C2P-04" | "T-C2P-11" | "T-SEC-01" | "T-SEC-02")
 }
 /// Whether the tool has a real job runner in this milestone.
 /// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
@@ -484,8 +642,9 @@ fn inputs_are_pdfs(tool_id: &str) -> bool {
 /// vector path (architecture-spec §10 U7, still UNDETERMINED). M9d
 /// adds Compress (T-CMP-01); the target-size variants (T-CMP-02..06)
 /// share its engine and are exercised by engine tests, but have no
-/// registry entry yet, so no tool id maps to them here. The
-/// remaining M9 tools arrive in later M9 milestones.
+/// registry entry yet, so no tool id maps to them here. M9e adds
+/// Protect (T-SEC-01) and Unlock (T-SEC-02). The remaining M9 tools
+/// arrive in later M9 milestones.
 pub fn is_implemented(tool_id: &str) -> bool {
     matches!(
         tool_id,
@@ -503,6 +662,8 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-CFP-05"
             | "T-CFP-12"
             | "T-CMP-01"
+            | "T-SEC-01"
+            | "T-SEC-02"
     )
 }
 
@@ -623,6 +784,12 @@ pub fn map_error(e: &pdf_core::Error) -> String {
         pdf_core::Error::EncryptedNoPassword { path, .. } => {
             format!(
                 "\"{}\" is password-protected. Add the password to continue.",
+                display_name(path)
+            )
+        }
+        pdf_core::Error::NotProtected { path, .. } => {
+            format!(
+                "\"{}\" has no password to remove.",
                 display_name(path)
             )
         }
@@ -1178,6 +1345,8 @@ pub fn start_job(req: JobRequest) -> JobHandle {
             }
             "T-CFP-12" => run_pdf_to_text(&req, &tx, &cancel_worker),
             "T-CMP-01" => run_compress(&req, &tx, &cancel_worker),
+            "T-SEC-01" => run_protect(&req, &tx, &cancel_worker),
+            "T-SEC-02" => run_unlock(&req, &tx, &cancel_worker),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -1349,13 +1518,14 @@ mod tests {
         for done in [
             "T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-03", "T-ORG-04", "T-C2P-04", "T-C2P-11",
             "T-CFP-01", "T-CFP-02", "T-CFP-03", "T-CFP-04", "T-CFP-05", "T-CFP-12", "T-CMP-01",
+            "T-SEC-01", "T-SEC-02",
         ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
-        for other in ["T-SEC-01", "T-CFP-06", "T-CFP-07", "T-EDT-01"] {
+        for other in ["T-CFP-06", "T-CFP-07", "T-EDT-01"] {
             assert!(
                 !is_implemented(other),
-                "{} must not be implemented in M9d",
+                "{} must not be implemented in M9e",
                 other
             );
         }
@@ -1425,6 +1595,8 @@ mod tests {
             pdf_to_images: None,
             pdf_to_text_selection: None,
             compress: None,
+            protect: None,
+            unlock_password: None,
         }
     }
 
@@ -1921,6 +2093,115 @@ mod tests {
                 assert_eq!(outputs[0].pages, Some(1));
             }
             other => panic!("compress job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_protect_unlock_round_trip() {
+        // Protect through the job runner, then unlock the output
+        // through the job runner: both notes state the protection
+        // state, and the unlocked file opens plainly.
+        let dir = unique_temp_dir("sec-job");
+        let input = dir.join("report.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let mut protect_req = base_request("T-SEC-01", vec![input.clone()], &dir);
+        protect_req.protect = Some(ProtectRequest {
+            password: "job-test-password".to_string(),
+            owner_password: None,
+            strength: pdf_core::EncryptionStrength::Aes256,
+            current_password: None,
+        });
+        let protected_path = match run_to_end(start_job(protect_req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-protected.pdf");
+                assert_eq!(outputs[0].pages, Some(3));
+                let note = outputs[0].note.as_ref().expect("protect note");
+                assert!(note.contains("password-protected"), "note: {note}");
+                assert!(note.contains("AES-256"), "note: {note}");
+                outputs[0].path.clone()
+            }
+            other => panic!("protect job should succeed, got {:?}", other),
+        };
+        assert!(pdf_core::is_protected(&protected_path).unwrap());
+        let mut unlock_req = base_request("T-SEC-02", vec![protected_path], &dir);
+        unlock_req.unlock_password = Some("job-test-password".to_string());
+        match run_to_end(start_job(unlock_req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-unlocked.pdf");
+                assert_eq!(outputs[0].pages, Some(3));
+                let note = outputs[0].note.as_ref().expect("unlock note");
+                assert!(note.contains("no longer password-protected"), "note: {note}");
+                assert!(!pdf_core::is_protected(&outputs[0].path).unwrap());
+                assert_eq!(
+                    pdf_core::open_and_validate(&outputs[0].path).unwrap().page_count,
+                    3
+                );
+            }
+            other => panic!("unlock job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_protect_without_password_and_unlock_wrong_password_fail() {
+        let dir = unique_temp_dir("sec-job-fail");
+        let input = dir.join("report.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        // No password supplied: refused before any file is written.
+        let req = base_request("T-SEC-01", vec![input.clone()], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Failed { message } => {
+                assert!(message.contains("password"), "message: {message}");
+                assert!(!dir.join("in-protected.pdf").exists());
+            }
+            other => panic!("protect without a password must fail, got {:?}", other),
+        }
+        // Protect it (engine-level), then unlock with a wrong
+        // password through the runner: refused, no output.
+        let protected = dir.join("protected.pdf");
+        {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let mut progress = |_done: usize, _total: usize| {};
+            pdf_core::protect_pdf(
+                &input,
+                "job-test-password",
+                None,
+                pdf_core::EncryptionStrength::Aes256,
+                None,
+                &protected,
+                &mut progress,
+                &cancel,
+            )
+            .expect("protect for the test");
+        }
+        let mut unlock_req = base_request("T-SEC-02", vec![protected], &dir);
+        unlock_req.unlock_password = Some("wrong-password".to_string());
+        match run_to_end(start_job(unlock_req)) {
+            JobMsg::Failed { message } => {
+                assert!(message.contains("wrong"), "message: {message}");
+                assert!(!dir.join("in-unlocked.pdf").exists());
+            }
+            other => panic!("unlock with a wrong password must fail, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_unlock_unprotected_fails() {
+        let dir = unique_temp_dir("sec-job-plain");
+        let input = dir.join("report.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let mut req = base_request("T-SEC-02", vec![input], &dir);
+        req.unlock_password = Some("any-password".to_string());
+        match run_to_end(start_job(req)) {
+            JobMsg::Failed { message } => {
+                assert!(message.contains("no password to remove"), "message: {message}");
+                assert!(!dir.join("in-unlocked.pdf").exists());
+            }
+            other => panic!("unlock of an unprotected file must fail, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

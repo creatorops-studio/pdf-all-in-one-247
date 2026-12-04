@@ -23,6 +23,10 @@ rfd = "0.17"
 # kreuzberg-tesseract. Do NOT pin one here until the spike verdict lands.
 image = "0.25"
 tiff = "0.11.3"
+# Random bytes for PDF encryption keys (T-SEC-01, M9e): the V5 file
+# encryption key and the trailer /ID. Already in Cargo.lock as a
+# transitive dependency; pinned here as a direct one.
+getrandom = "0.4"
 thiserror = "2"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

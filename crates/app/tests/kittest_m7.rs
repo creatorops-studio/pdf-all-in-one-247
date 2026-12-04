@@ -296,23 +296,25 @@ fn split_runs_in_m8() {
 
 #[test]
 fn not_built_tool_notice() {
-    // Protect (T-SEC-01) is still not built in M9d: the run must not
-    // start and the notice must say so. (Compress was the example
-    // here in M8; it shipped in M9d.)
+    // PDF to SVG (T-CFP-06) is still not built in M9e: the run must
+    // not start and the notice must say so. (Change Permissions was
+    // the example here briefly, but it has no registry entry, so the
+    // run refuses before the notice is set; Protect was the example
+    // in M9d and shipped in M9e.)
     let dir = TempDir::new().expect("tempdir");
     let pdf = copy_fixture(&dir, "spike-b-base-2page.pdf");
     let mut harness = harness_1280x800();
     harness.step();
-    harness.state_mut().open_tool("T-SEC-01");
-    harness.state_mut().add_paths("T-SEC-01", vec![pdf]);
+    harness.state_mut().open_tool("T-CFP-06");
+    harness.state_mut().add_paths("T-CFP-06", vec![pdf]);
     harness.step();
 
     assert!(
         !harness.state_mut().start_run(),
-        "Protect must not start in M9d"
+        "PDF to SVG must not start in M9e"
     );
     assert!(!harness.state().job_running());
-    assert!(harness.state().result_for("T-SEC-01").is_none());
+    assert!(harness.state().result_for("T-CFP-06").is_none());
     assert!(
         harness.state().notice().contains("is not built yet"),
         "not-built notice missing, got: {}",

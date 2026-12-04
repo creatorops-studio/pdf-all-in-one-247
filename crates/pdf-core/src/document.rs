@@ -99,7 +99,10 @@ pub(crate) fn load_validated_document(path: &Path) -> std::result::Result<Docume
 /// A file shorter than 5 bytes (including an empty file) has no magic
 /// header and is `NotPdf`. The file is only opened for reading here;
 /// lopdf re-opens it for the real load.
-fn check_pdf_magic(path: &Path) -> std::result::Result<(), Error> {
+///
+/// `pub(crate)`: the security tools (M9e) need the same check before
+/// they decide whether a file is protected.
+pub(crate) fn check_pdf_magic(path: &Path) -> std::result::Result<(), Error> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).map_err(Error::Io)?;
     let mut header = [0u8; 5];
@@ -144,7 +147,11 @@ fn map_load_error(path: &Path, err: lopdf::Error) -> Error {
 /// Post-load validation (arch §9.2): catalog present, >= 1 page, and
 /// every page structurally sound. See `validate_page` for the per-page
 /// checks.
-fn validate_document(doc: &Document, path: &Path) -> std::result::Result<(), Error> {
+///
+/// `pub(crate)`: the security tools (M9e) load encrypted documents
+/// themselves (plain load + `decrypt`) and run the same validation
+/// after the password opens the file.
+pub(crate) fn validate_document(doc: &Document, path: &Path) -> std::result::Result<(), Error> {
     // A deeply-nested catalog fails to parse and is dropped by lopdf,
     // which then loads Ok with no catalog (spike B hostile inputs).
     // That is an empty document, not a usable one.

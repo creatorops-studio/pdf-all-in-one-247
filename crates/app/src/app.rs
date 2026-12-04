@@ -684,6 +684,11 @@ impl PdfApp {
             // 150 dpi, remove unused objects, keep metadata and
             // attachments).
             compress: None,
+            // M9e: no password is known until the M9 options panel
+            // supplies one — the runner refuses Protect/Unlock with
+            // `None` rather than running without a password.
+            protect: None,
+            unlock_password: None,
         };
         self.job = Some(RunningJob {
             tool_id,

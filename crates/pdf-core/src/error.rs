@@ -86,6 +86,12 @@ pub enum Error {
     #[error("PDF is encrypted and no password was supplied: {path}")]
     EncryptedNoPassword { path: PathBuf },
 
+    /// The document is not password-protected (M9e, T-SEC-02): Unlock
+    /// refuses an unprotected file rather than producing a pointless
+    /// copy.
+    #[error("PDF is not password-protected: {path}")]
+    NotProtected { path: PathBuf },
+
     /// A password was supplied but it is wrong.
     #[error("wrong password for PDF: {path}")]
     WrongPassword { path: PathBuf },
@@ -115,6 +121,7 @@ impl Error {
             Error::NotPdf { .. } => "not_pdf",
             Error::Unparseable { .. } => "unparseable",
             Error::EncryptedNoPassword { .. } => "encrypted_no_password",
+            Error::NotProtected { .. } => "not_protected",
             Error::WrongPassword { .. } => "wrong_password",
             Error::EmptyDocument { .. } => "empty_document",
             Error::Cancelled => "cancelled",

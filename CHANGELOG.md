@@ -17,6 +17,64 @@ first.
 
 ---
 
+## 2026-12-04 — M9e: Protect/Unlock PDF (T-SEC-01/02)
+
+- **Engine (`pdf-core` `security.rs`, `protect_pdf` / `unlock_pdf` /
+  `is_protected`).** Protect writes an encrypted copy (V4 AES-128
+  or V5 AES-256, default AES-256 — the strongest verified level);
+  Unlock writes a plain copy. Passwords are borrowed `&str` for the
+  run only — never written to disk, never in logs or error messages
+  (security.md cross-cutting rules 1–3); the result note states the
+  protection state (rule 5). Re-protecting an already-protected
+  file needs its current password; a wrong password is refused
+  with a plain message and nothing is written; Unlock on an
+  unprotected file fails plainly (`Error::NotProtected`). Both
+  verify the output by re-opening it (page count + encryption
+  state) before the run reports success.
+- **Correction found while implementing (spike B re-run, 2026-12-04):
+  plain-load + `decrypt()` does NOT recover a protected file** —
+  it returns `Ok` but leaves the document EMPTY (0 pages). The
+  only correct path is `Document::load_with_password`, which
+  re-reads and re-parses the file (spike B's own fresh output:
+  `plain-load + decrypt(user): OK; pages=0`, `unlock-save:
+  reloaded is_encrypted=false text=true`). Both engines use it.
+  The lopdf reader strips `/Encrypt` from the trailer after a
+  password load, so verification uses `was_encrypted()`; the
+  `/Encrypt` dict (V/R values) is read from a plain load only.
+  V4 AES-128 needs the trailer `/ID` (the R4 user hash is computed
+  against it); the engine ensures `/ID` for both levels. The V5
+  file encryption key is 32 random bytes from `getrandom` (never
+  time/pid-derived). After a password load the stale `/Encrypt`
+  object is pruned before re-saving.
+- **Runner (`app` `job.rs`).** `is_implemented` adds T-SEC-01/02;
+  `JobRequest` gains `protect: Option<ProtectRequest>` (password,
+  optional separate owner password, strength, current password)
+  and `unlock_password: Option<String>` (`None` = refused with
+  "enter a password" until the M9 options panel supplies one).
+  `start_job` does NOT pre-validate SEC inputs with
+  `open_and_validate` (it rejects encrypted files; Unlock's input
+  is always encrypted) — the engine opens with the password and
+  validates afterwards. `run_protect` pre-checks an
+  already-protected input without a current password and refuses
+  plainly. Default outputs `-protected.pdf` / `-unlocked.pdf`
+  (already in `default_output_name` since M7).
+- **Tests:** 10 engine tests (`security_m9.rs`: AES-256 and AES-128
+  round trips, V/R dict values, separate owner password, empty
+  password refused, re-protect with correct/wrong/missing current
+  password, unlock round trip, wrong password, unlock
+  unprotected, cancel writes nothing) + 3 job tests (protect →
+  unlock round trip with notes, no-password / wrong-password
+  failures, unlock unprotected fails).
+- **Test environment note:** the 4 screenshot-rendering kittest
+  tests (`german_home_chips_wrap_no_overflow`, the 3 RTL render
+  tests) fail on this VM with `egui_kittest wgpu: No adapter
+  found` — the VM has no GPU and no lavapipe ICD; the only Vulkan
+  ICD on the box is Chromium's SwiftShader
+  (`/opt/meta-chromium/vk_swiftshader_icd.json`). They pass with
+  `VK_ICD_FILENAMES` pointed at it. Unrelated to M9e (no rendering
+  code changed); recorded here so a future red run is not mistaken
+  for a regression.
+
 ## 2026-12-04 — M9d: Compress PDF (T-CMP-01 + target-size variants T-CMP-02..06)
 
 - **Engine (`pdf-core` `compress.rs`, `compress_pdf` /

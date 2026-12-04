@@ -39,6 +39,7 @@ pub mod export;
 pub mod organize;
 pub mod pages;
 pub mod render;
+pub mod security;
 pub mod text;
 
 /// M7 public API: document validation, merge, and the typed error.
@@ -71,6 +72,11 @@ pub use text::{PdfToTextOutcome, pdf_to_text};
 pub use compress::{
     CompressOptions, CompressOutcome, CompressQuality, compress_pdf, compress_pdf_to_target,
     target_size_for_tool,
+};
+
+/// M9 public API: Protect / Unlock PDF (T-SEC-01/02).
+pub use security::{
+    EncryptionStrength, ProtectOutcome, UnlockOutcome, is_protected, protect_pdf, unlock_pdf,
 };
 
 /// Crate version (matches the workspace version).
