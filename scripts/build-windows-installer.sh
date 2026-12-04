@@ -39,12 +39,23 @@ command -v cargo >/dev/null || fail "cargo not on PATH"
 [ -f "$PDFIUM_DLL" ] || fail "pdfium.dll not found at $PDFIUM_DLL"
 [ -f "$PDFIUM_LICENSE" ] || fail "PDFium license not found at $PDFIUM_LICENSE"
 
+# Linker: the persistent MinGW copy in $HOME (see docs/packaging.md §2).
+# It survives VM restarts; plain apt-installed MinGW does not. The
+# -win32 driver is used (the bare x86_64-w64-mingw32-gcc name is only an
+# /etc/alternatives symlink, which a .deb extraction does not reproduce).
+# Env overrides still win if set (e.g. to point at an apt install).
+MINGW_BIN="${MINGW_BIN:-$HOME/opt/mingw-apt/usr/bin}"
+LINKER="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER:-$MINGW_BIN/x86_64-w64-mingw32-gcc-win32}"
+AR="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_AR:-$MINGW_BIN/x86_64-w64-mingw32-ar}"
+RANLIB="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RANLIB:-$MINGW_BIN/x86_64-w64-mingw32-ranlib}"
+[ -x "$LINKER" ] || fail "MinGW linker not found at $LINKER (see docs/packaging.md section 2)"
+
 if [ "${1:-}" != "--skip-build" ]; then
     echo "== cross-compiling release binary ($TARGET, version $VERSION) =="
     CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" \
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER:-x86_64-w64-mingw32-gcc}" \
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_AR="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_AR:-x86_64-w64-mingw32-ar}" \
-    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RANLIB="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RANLIB:-x86_64-w64-mingw32-ranlib}" \
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$LINKER" \
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_AR="$AR" \
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RANLIB="$RANLIB" \
         cargo build --release --target "$TARGET"
 fi
 [ -f "$EXE" ] || fail "built exe not found at $EXE"

@@ -38,17 +38,43 @@ below end to end (build → stage → `vpk pack` → SHA-256).
 | Tool | Version used for M10 | How to get it |
 |---|---|---|
 | Rust toolchain | 1.100.1 (rustup) | `rustup target add x86_64-pc-windows-gnu` |
-| MinGW-w64 cross linker | GCC 13.2.0 (Ubuntu 24.04 `gcc-mingw-w64-x86-64`, `g++-mingw-w64-x86-64`) | `sudo apt-get install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64` |
+| MinGW-w64 cross linker | GCC 13.2.0 (win32 threading) | **Persistent copy in `$HOME/opt/mingw-apt`** (see below); plain `apt install` works too but is wiped when the VM/service restarts |
 | .NET SDK | 8.0.428 (the `vpk` CLI is a .NET tool and needs .NET SDK 8; users do not need .NET) | `dotnet-install.sh --channel 8.0` into `~/.dotnet` |
-| `vpk` CLI | **1.2.161** | `dotnet tool install -g vpk --version 1.2.161` |
+| `vpk` CLI | **1.2.161** | `dotnet tool install -g vpk --version 1.2.161` — **BLOCKED for M10: the install needs a user approval that timed out; see §5** |
+
+**Toolchain, proven for M10 (2026-12-05).** The VM's `/` overlay is
+reset when the runtime restarts, and `apt`-installed packages vanish
+with it (MinGW was installed twice and lost twice in one night). The
+toolchain that finally built the exe lives in `$HOME` and survives
+restarts: the Ubuntu MinGW .debs were extracted into
+`$HOME/opt/mingw-apt` (`dpkg-deb -x` on `gcc-mingw-w64-x86-64`,
+`g++-mingw-w64-x86-64`, `binutils-mingw-w64-x86-64`,
+`mingw-w64-x86-64-dev`, `mingw-w64-common` + base/runtime debs) and the
+linker is invoked as
+`$HOME/opt/mingw-apt/usr/bin/x86_64-w64-mingw32-gcc-win32` (the plain
+`x86_64-w64-mingw32-gcc` name is only an `/etc/alternatives` symlink,
+which the extraction does not reproduce). Sanity-checked with a
+trivial C link (`file` → `PE32+ executable (console) x86-64`).
+`$HOME/opt/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64` (llvm-mingw,
+clang 23.1.7) was also tried and **failed**: it ships no `libgcc.a` /
+`libgcc_eh.a` (it uses compiler-rt instead), while Rust's
+`windows-gnu` target unconditionally links `-lgcc_eh -lgcc`, so the
+`rust-fontconfig` link failed with `lld: error: unable to find library
+-lgcc_eh`. The MSVC route (`cargo-xwin` 0.24.2, installed; target
+`x86_64-pc-windows-msvc` added) is **not proven**: its first run needs
+to download the Windows SDK from `aka.ms`, and that access is waiting
+on a user approval (card re-requested several times, still pending at
+M10 report time). The gnu exe already satisfies M10, so the MSVC build
+is a nice-to-have, not a blocker.
 
 **Environment note (this VM):** `/tmp` is a 512 MB tmpfs — the .NET SDK
 installer must run with `TMPDIR` pointed at a directory under `$HOME`,
 or extraction fails with "No space left on device". System packages
 installed with `apt` live on the VM overlay (`/`); if the VM/service
 restarts, they may need reinstalling, while everything under
-`$HOME` (cargo, .NET SDK, the repo, `target/`) survives. A cross-compile
-interrupted that way resumes cleanly: `cargo` reuses `target/`.
+`$HOME` (cargo, .NET SDK, the repo, `target/`, `~/opt/`) survives. A
+cross-compile interrupted that way resumes cleanly: `cargo` reuses
+`target/`.
 
 **Build parallelism:** `CARGO_BUILD_JOBS=2` (plan §1). The release
 profile is the workspace default (`opt-level = 3`, `lto = "fat"`,
@@ -58,7 +84,33 @@ profile is the workspace default (`opt-level = 3`, `lto = "fat"`,
 `x86_64-pc-windows-gnu` via MinGW cross-compiles with only apt packages;
 `cargo-xwin` (MSVC target) would download the Windows SDK + CRT from
 Microsoft and was not needed. The gnu binary is the one Velopack packs;
-nothing in the app depends on the MSVC CRT.
+nothing in the app depends on the MSVC CRT. (Update 2026-12-05: the
+MSVC route was attempted in parallel and is still waiting on the
+`aka.ms` approval for the SDK download; the gnu build below is the
+proven one.)
+
+**M10 build result (2026-12-05 ~02:24 +07).** Release build for
+`x86_64-pc-windows-gnu` finished in 22m 29s
+(`CARGO_BUILD_JOBS=2`, workspace release profile, `lto = "fat"`).
+`target/x86_64-pc-windows-gnu/release/pdf-all-in-one-247.exe`:
+**22,557,671 B**, SHA-256
+`81001b28b9a78d734d475aff9ac8c26b03536aceb7c9297f956c8fbae9fc27f7`,
+`PE32+ executable (console) x86-64, for MS Windows`; imports are only
+Windows system DLLs (`KERNEL32`, `USER32`, `dwrite`, `dxgi`,
+`opengl32`, `msvcrt`, … — 31 DLL names, no Linux library). Staged in
+`dist/win-x64-stage/` with `pdfium.dll` (7,586,816 B, SHA-256
+`4b0dec92555d69437bef0df37be630181ab3e83a6823ca264ede355a4f2ef994`)
++ `LICENSE` + `THIRD-PARTY-LICENSES/pdfium.txt`.
+**Console-subsystem note:** `file` reports the exe as `(console)`,
+so on Windows it will open a console window next to the GUI unless
+`main.rs` gains `#![cfg_attr(not(debug_assertions),
+windows_subsystem = "windows")]` — one-line follow-up for the
+coordinator before the smoke test; `--headless` is dev-only, so the
+attribute does not hurt it.
+**`vpk pack` itself did NOT run for M10** — the `vpk` CLI install
+needs a user approval that timed out (see §5). The stage directory
+above is exactly what `scripts/build-windows-installer.sh --skip-build`
+will pack once `vpk` is available.
 
 ## 3. Pipeline (what the script does)
 
@@ -128,6 +180,28 @@ CreatorOps Studio) and then happens inside the packaging step. The M10
 artifact is a test installer only: installing it on a real Windows
 machine will show SmartScreen/Defender warnings, which is expected for
 an unsigned build.
+
+**Blocker for M10 — `vpk` CLI install needs a user approval (timed
+out).** `dotnet tool install -g vpk --version 1.2.161` (needs .NET SDK
+8, already installed at `~/.dotnet`, 8.0.428) raised a user-approval
+request that timed out unanswered on 2026-12-04 ~18:13–18:37 UTC, so
+the tool was never installed. **Do not work around the approval** —
+the boss (via the main agent) needs to approve the install, then one
+command finishes the job from the already-staged directory:
+
+```
+export PATH="$HOME/.dotnet:$PATH"
+dotnet tool install -g vpk --version 1.2.161
+cd ~/workspace/pdf-all-in-one-247
+scripts/build-windows-installer.sh --skip-build
+```
+
+A second, independent approval is also pending for the optional MSVC
+route: `cargo-xwin` needs access to `aka.ms` to download the Windows
+SDK (card re-requested several times, latest 2026-12-04 19:19 UTC).
+That route is not needed for M10 (the gnu exe is built), so its
+approval can wait or be declined; the suspended `cargo xwin build`
+session was stopped to end the repeated approval cards.
 
 ## 6. What still needs a real Windows machine (M10 smoke test, §9.4)
 
