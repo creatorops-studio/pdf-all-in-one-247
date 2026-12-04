@@ -34,7 +34,7 @@
 //! The (360−θ) mapping is wrong for 90°/270° and must never be used.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -47,6 +47,168 @@ use crate::error::Error;
 pub struct MergeOutcome {
     /// Number of pages in the merged output (= sum of the inputs').
     pub page_count: usize,
+}
+
+/// A page selection within one document (T-ORG-01, organize-manage.md
+/// §0.3 rule 4; M8).
+///
+/// Page numbers are 1-based as shown to the user, and ranges are
+/// inclusive at both ends. A selection is expanded in the order its
+/// ranges are listed; a page named twice appears twice (the merge keeps
+/// the literal selection order — it never deduplicates).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageSelection {
+    /// Every page of the document, in the document's own order.
+    All,
+    /// Inclusive ranges, in listed order, e.g. `[(1, 3), (5, 5)]` for
+    /// "1-3, 5".
+    Ranges(Vec<(u32, u32)>),
+}
+
+impl PageSelection {
+    /// Parse the shared page-selection notation (organize-manage.md §0.3
+    /// rule 4): individual page numbers and inclusive ranges separated
+    /// by commas, e.g. `"1-3, 5"`.
+    ///
+    /// An empty or whitespace-only string means [`PageSelection::All`].
+    /// This syntax is a team design decision (the spec fixes the notation
+    /// but not the parser's edge behaviour): surrounding whitespace
+    /// around items and around the `-` is ignored; an item that is empty,
+    /// names page 0, has its start above its end, or is not a number is
+    /// an error. Bounds against a real document (a page past the end of
+    /// the file) are NOT checked here — that needs the page count and
+    /// happens in [`PageSelection::resolve`].
+    pub fn parse(s: &str) -> std::result::Result<PageSelection, String> {
+        if s.trim().is_empty() {
+            return Ok(PageSelection::All);
+        }
+        let mut ranges = Vec::new();
+        for item in s.split(',') {
+            let item = item.trim();
+            if item.is_empty() {
+                return Err(format!("empty item in page selection {s:?}"));
+            }
+            let (start, end) = match item.split_once('-') {
+                Some((a, b)) => {
+                    let start = parse_page_number(a.trim(), s)?;
+                    let end = parse_page_number(b.trim(), s)?;
+                    (start, end)
+                }
+                None => {
+                    let n = parse_page_number(item, s)?;
+                    (n, n)
+                }
+            };
+            if start == 0 {
+                return Err(format!("page numbers start at 1 in selection {s:?}"));
+            }
+            if start > end {
+                return Err(format!(
+                    "range {start}-{end} is reversed in selection {s:?}"
+                ));
+            }
+            ranges.push((start, end));
+        }
+        Ok(PageSelection::Ranges(ranges))
+    }
+
+    /// Expand this selection against a document with `page_count` pages,
+    /// validating every bound.
+    ///
+    /// - `All` expands to `1..=page_count`.
+    /// - An empty `Ranges` list is an error (an empty selection selects
+    ///   nothing; organize-manage.md §0.3 rule 4).
+    /// - A range naming a page past the end of the document is an error
+    ///   naming that page.
+    pub(crate) fn resolve(
+        &self,
+        page_count: u32,
+        path: &Path,
+    ) -> std::result::Result<Vec<u32>, Error> {
+        let unparseable = |detail: String| Error::Unparseable {
+            path: path.to_path_buf(),
+            detail,
+        };
+        match self {
+            PageSelection::All => Ok((1..=page_count).collect()),
+            PageSelection::Ranges(ranges) => {
+                if ranges.is_empty() {
+                    return Err(unparseable(
+                        "empty page selection: no pages selected".to_string(),
+                    ));
+                }
+                let mut pages = Vec::new();
+                for (start, end) in ranges {
+                    if *start == 0 {
+                        return Err(unparseable(
+                            "page numbers start at 1".to_string(),
+                        ));
+                    }
+                    if start > end {
+                        return Err(unparseable(format!(
+                            "range {start}-{end} is reversed"
+                        )));
+                    }
+                    if *end > page_count {
+                        return Err(unparseable(format!(
+                            "page {end} is beyond the end of the document ({page_count} pages)"
+                        )));
+                    }
+                    pages.extend(*start..=*end);
+                }
+                Ok(pages)
+            }
+        }
+    }
+
+    /// The pages this selection names, as a set (for "is page N
+    /// selected?" checks). `All` against an unknown page count cannot be
+    /// expressed as a set; callers that need a set resolve first.
+    pub(crate) fn contains(&self, page: u32) -> bool {
+        match self {
+            PageSelection::All => true,
+            PageSelection::Ranges(ranges) => ranges
+                .iter()
+                .any(|(start, end)| page >= *start && page <= *end),
+        }
+    }
+}
+
+/// Parse one page number in [`PageSelection::parse`].
+fn parse_page_number(text: &str, whole: &str) -> std::result::Result<u32, String> {
+    text.parse::<u32>().map_err(|_| {
+        format!("{text:?} is not a page number in selection {whole:?}")
+    })
+}
+
+/// One input file of a merge (T-ORG-01, M8): the file plus the pages to
+/// take from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeInput {
+    /// Path of the input PDF.
+    pub path: PathBuf,
+    /// Pages to take from it ([`PageSelection::All`] = the whole file).
+    pub pages: PageSelection,
+}
+
+impl MergeInput {
+    /// An input that takes every page of `path`.
+    pub fn all(path: impl Into<PathBuf>) -> Self {
+        MergeInput {
+            path: path.into(),
+            pages: PageSelection::All,
+        }
+    }
+}
+
+/// Options for [`merge_pdfs_with_options`] (T-ORG-01, M8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MergeOptions {
+    /// Insert one blank page between consecutive input files (never
+    /// after the last file). The blank page takes the MediaBox of the
+    /// last page of the file standing before it (team design decision;
+    /// the spec does not define the separator's size).
+    pub blank_separator: bool,
 }
 
 /// Merge two or more PDF files into one, in list order (T-ORG-01, M7
@@ -73,18 +235,54 @@ pub struct MergeOutcome {
 /// - The output is written to `output` with lopdf (deterministic bytes;
 ///   see the golden test in `tests/merge_m7.rs`).
 ///
-/// M7 scope is minimal merge only: NO blank-separator option, NO
-/// per-file page ranges, NO bookmark/metadata promises (M8 completes
-/// Merge per T-ORG-01).
+/// This is the M7 minimal merge kept as a wrapper so the M7 golden hash
+/// does not move; the full M8 merge is [`merge_pdfs_with_options`].
 pub fn merge_pdfs(
     inputs: &[&Path],
     output: &Path,
     progress: &mut dyn FnMut(usize, usize),
     cancel: &AtomicBool,
 ) -> std::result::Result<MergeOutcome, Error> {
-    // Fail fast: validate every input before writing anything.
-    for path in inputs {
-        open_and_validate(path)?;
+    let owned: Vec<MergeInput> = inputs.iter().map(|p| MergeInput::all(*p)).collect();
+    merge_pdfs_with_options(&owned, &MergeOptions::default(), output, progress, cancel)
+}
+
+/// Merge PDF files with per-file page selections and options (T-ORG-01,
+/// M8).
+///
+/// Same fail-fast validation, ordering, progress, and cancellation
+/// contract as [`merge_pdfs`], plus:
+/// - Each input contributes only the pages its [`PageSelection`] names,
+///   in the selection's order. A selection naming a page past the end of
+///   its file, or an empty selection, fails the whole run before
+///   anything is written, with the error naming the offending file.
+/// - `options.blank_separator` inserts one blank page between
+///   consecutive input files (never after the last file). The blank page
+///   has no `/Contents` (a legitimately blank page per `document.rs`
+///   `validate_page`) and takes the MediaBox of the last appended page
+///   of the file standing before it.
+/// - With default options and `All` selections this produces
+///   byte-identical output to [`merge_pdfs`] (the M7 golden hash pins
+///   it).
+///
+/// Bookmarks and document metadata are NOT carried over: the spec
+/// leaves the output's title/author undetermined (U-01) and
+/// bookmark/link/annotation survival undetermined (U-17), so — as in
+/// M7 — the output has no Info dictionary and no outlines; the catalog
+/// is the first input's, with `Outlines` removed.
+pub fn merge_pdfs_with_options(
+    inputs: &[MergeInput],
+    options: &MergeOptions,
+    output: &Path,
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<MergeOutcome, Error> {
+    // Fail fast: validate every input and resolve every selection
+    // before writing anything.
+    let mut resolved: Vec<Vec<u32>> = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let info = open_and_validate(&input.path)?;
+        resolved.push(input.pages.resolve(info.page_count as u32, &input.path)?);
     }
     if inputs.is_empty() {
         // No input file exists to blame; the would-be output names the
@@ -101,22 +299,23 @@ pub fn merge_pdfs(
     let mut all_pages: Vec<ObjectId> = Vec::new();
     let mut first_catalog: Option<(ObjectId, Object)> = None;
 
-    for (index, path) in inputs.iter().enumerate() {
+    for (index, input) in inputs.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
         }
-        let mut doc = load_validated_document(path)?;
-        let page_count = doc.get_pages().len() as u32;
-        let wanted: Vec<u32> = (1..=page_count).collect();
+        let mut doc = load_validated_document(&input.path)?;
         append_part(
             &mut merged,
             &mut doc,
-            path,
-            &wanted,
+            &input.path,
+            &resolved[index],
             &mut max_id,
             &mut all_pages,
             &mut first_catalog,
         )?;
+        if options.blank_separator && index + 1 < total {
+            insert_blank_separator(&mut merged, &mut all_pages, &mut max_id)?;
+        }
         progress(index + 1, total);
     }
 
@@ -125,6 +324,55 @@ pub fn merge_pdfs(
     // lopdf's `save` reports failures as plain I/O errors.
     merged.save(output).map_err(Error::Io)?;
     Ok(MergeOutcome { page_count })
+}
+
+/// Insert one blank separator page after the pages appended so far
+/// (M8, T-ORG-01): a page dictionary with no `/Contents`, the MediaBox
+/// of the last appended page, and an explicit `/Rotate 0`.
+///
+/// `max_id` is the merge's renumber counter: `add_object` consumes
+/// `merged.max_id + 1`, so the counter is moved past the new blank page
+/// to keep the next input's renumbering collision-free.
+fn insert_blank_separator(
+    merged: &mut Document,
+    all_pages: &mut Vec<ObjectId>,
+    max_id: &mut u32,
+) -> std::result::Result<(), Error> {
+    let Some(last_id) = all_pages.last().copied() else {
+        return Err(Error::EmptyDocument {
+            path: PathBuf::from("<merge in progress>"),
+        });
+    };
+    // The last appended page was materialised by `append_part`, so its
+    // MediaBox is on its own dictionary. Fall back to US Letter only if
+    // that lookup somehow fails (it cannot for a validated input).
+    let media = merged
+        .get_dictionary(last_id)
+        .and_then(|d| d.get(b"MediaBox"))
+        .ok()
+        .cloned()
+        .unwrap_or_else(|| {
+            Object::Array(vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(612),
+                Object::Integer(792),
+            ])
+        });
+    // `add_object` allocates `merged.max_id + 1`; sync the field with
+    // the objects actually present first (spike B lesson, same as in
+    // `finish_merged`).
+    merged.max_id = merged.objects.keys().map(|(n, _)| *n).max().unwrap_or(0);
+    let blank_id = merged.add_object(Object::Dictionary({
+        let mut d = Dictionary::new();
+        d.set(b"Type", Object::Name(b"Page".to_vec()));
+        d.set(b"MediaBox", media);
+        d.set(b"Rotate", Object::Integer(0));
+        d
+    }));
+    *max_id = merged.max_id + 1;
+    all_pages.push(blank_id);
+    Ok(())
 }
 
 /// Append one validated input document's wanted pages to the merged

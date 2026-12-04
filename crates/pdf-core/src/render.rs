@@ -179,3 +179,52 @@ pub fn page_count(pdf: &Path) -> Result<usize> {
         .map_err(map_load_error)?;
     Ok(document.pages().len() as usize)
 }
+
+/// The Unicode characters of one page with their baseline angles
+/// (M8, T-ORG-09 text-angle vote).
+///
+/// Returns `(character, angle_degrees)` for every character PDFium
+/// reports on the page, in document order. The angle is PDFium's
+/// `FPDFText_GetCharAngle`: the character's baseline angle in degrees,
+/// measured clockwise as displayed when the page's stored `/Rotate` is
+/// 0 — it does NOT include the stored `/Rotate` (verified by probe
+/// 2026-12-04: upright text with stored `/Rotate` 90 still reports
+/// angle 0). Whitespace and characters without a usable angle are
+/// included here as reported; the caller (the text vote) decides what
+/// counts as usable text.
+///
+/// `page_index` is 0-based. Fails when the PDFium library is missing,
+/// the file cannot be loaded, or the page does not exist.
+pub(crate) fn page_text_char_angles(
+    pdf: &Path,
+    page_index: u32,
+) -> Result<Vec<(char, f32)>> {
+    let gateway = pdfium_gateway()?;
+    let pdfium = gateway.lock().map_err(|_| {
+        PdfCoreError::Engine("PDFium gateway lock was poisoned".to_string())
+    })?;
+    let document = pdfium
+        .load_pdf_from_file(pdf, None)
+        .map_err(map_load_error)?;
+    let count = document.pages().len();
+    if page_index as i32 >= count {
+        return Err(PdfCoreError::PageOutOfRange(
+            page_index as usize,
+            count as usize,
+        ));
+    }
+    let page = document
+        .pages()
+        .get(page_index as i32)
+        .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
+    let text = page
+        .text()
+        .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
+    let mut out = Vec::new();
+    for ch in text.chars().iter() {
+        if let (Some(c), Ok(angle)) = (ch.unicode_char(), ch.angle_degrees()) {
+            out.push((c, angle));
+        }
+    }
+    Ok(out)
+}
