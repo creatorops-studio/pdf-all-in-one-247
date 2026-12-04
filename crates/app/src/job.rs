@@ -128,6 +128,12 @@ pub struct JobRequest {
     /// then uses the spec default (organize-manage.md §T-ORG-09):
     /// manual mode, 90° clockwise, all pages.
     pub rotate: Option<RotateRequest>,
+    /// Organize (T-ORG-03/04): the final working page list (main
+    /// output + extracts). `None` for other tools, and `None` for
+    /// Organize too — the runner then uses the identity plan (every
+    /// page of every input, in order, unchanged) until the M9
+    /// organize screen supplies a real plan.
+    pub organize: Option<pdf_core::OrganizePlan>,
 }
 
 /// A running job: its progress channel, its cancel flag, and its thread.
@@ -143,9 +149,13 @@ pub struct JobHandle {
 
 /// Whether the tool has a real job runner in this milestone.
 /// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
-/// (T-ORG-09). All other tools arrive in M9.
+/// (T-ORG-09). M9 adds Organize (T-ORG-03/04). All other tools arrive
+/// later in M9.
 pub fn is_implemented(tool_id: &str) -> bool {
-    matches!(tool_id, "T-ORG-01" | "T-ORG-02" | "T-ORG-09")
+    matches!(
+        tool_id,
+        "T-ORG-01" | "T-ORG-02" | "T-ORG-09" | "T-ORG-03" | "T-ORG-04"
+    )
 }
 
 /// File name of one Split part (T-ORG-02). Part 0 keeps the base
@@ -175,6 +185,7 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-ORG-02" => ("-split", "pdf"),      // Split
         "T-CMP-01" => ("-compressed", "pdf"), // Compress
         "T-ORG-09" => ("-rotated", "pdf"),    // Rotate
+        "T-ORG-03" | "T-ORG-04" => ("-organized", "pdf"), // Organize
         "T-SEC-01" => ("-protected", "pdf"),  // Protect
         "T-SEC-02" => ("-unlocked", "pdf"),   // Unlock
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
@@ -513,76 +524,213 @@ fn run_split(
     Ok(outputs)
 }
 
-/// Rotate (T-ORG-09, M8): manual quarter-turn, or the one-click
-/// Auto-Rotate detection pipeline. One input file, one output file —
-/// the multi-file batch of spec rule 9 is not wired yet (the UI caps
-/// the tool at one input); it arrives with the M9 options/batch work.
+/// Rotate (T-ORG-09, M8 single-file, M9 batch): manual quarter-turn,
+/// or the one-click Auto-Rotate detection pipeline.
+///
+/// Batch (organize-manage.md §T-ORG-09 Outputs): one output file per
+/// input file. A single input keeps the request's output name; with
+/// several inputs each output is named from its own input
+/// (`<stem>-rotated.pdf`, collision-resolved). Progress spans the
+/// whole batch (pages done / total pages). An output already written
+/// is deleted again when a later file fails or the run is cancelled,
+/// so a failed run leaves no partial output behind.
 fn run_rotate(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
 ) -> Result<RunOk, RunEnd> {
-    let Some(input) = req.inputs.first() else {
-        return Err(RunEnd::Failed("Rotate needs one input file.".to_string()));
-    };
-    if req.inputs.len() != 1 {
-        return Err(RunEnd::Failed(
-            "Rotate needs exactly one input file.".to_string(),
-        ));
-    }
     // No rotation in the request means the spec default (§T-ORG-09):
     // manual mode, 90° clockwise, all pages.
     let rotate = req.rotate.clone().unwrap_or(RotateRequest::Manual {
         amount: pdf_core::Rotation::Cw90,
         selection: pdf_core::PageSelection::All,
     });
+    // Total pages across the batch, for progress. Inputs were already
+    // validated by `start_job`, so this cannot fail in practice; a
+    // failure here still names the file.
+    let mut total_pages: usize = 0;
+    let mut page_counts: Vec<usize> = Vec::with_capacity(req.inputs.len());
+    for input in &req.inputs {
+        let info = pdf_core::open_and_validate(input)
+            .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+        total_pages += info.page_count;
+        page_counts.push(info.page_count);
+    }
+    let mut outputs: Vec<JobOutput> = Vec::with_capacity(req.inputs.len());
+    let mut created: Vec<PathBuf> = Vec::new();
+    let mut pages_done: usize = 0;
+    for (index, input) in req.inputs.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            for path in &created {
+                let _ = fs::remove_file(path);
+            }
+            return Err(RunEnd::Cancelled);
+        }
+        let output_name = if req.inputs.len() == 1 {
+            req.output_name.clone()
+        } else {
+            default_output_name("T-ORG-09", input)
+        };
+        let final_path = resolve_output_path(&req.output_dir, &output_name);
+        let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+        let tmp_path = req.output_dir.join(tmp_name);
+        let tx_progress = tx.clone();
+        let file_pages = page_counts[index];
+        let mut on_progress = |done: usize, _total: usize| {
+            if total_pages > 0 {
+                let _ = tx_progress.send(JobMsg::Progress(
+                    (pages_done + done) as f32 / total_pages as f32,
+                ));
+            }
+        };
+        let result = match &rotate {
+            RotateRequest::Manual { amount, selection } => pdf_core::rotate_pdf(
+                input,
+                &tmp_path,
+                *amount,
+                selection,
+                &mut on_progress,
+                cancel,
+            )
+            .map(|outcome| (outcome.page_count, outcome.skipped_non_quarter_turn, None)),
+            RotateRequest::Auto => pdf_core::auto_rotate(
+                input,
+                &tmp_path,
+                &mut on_progress,
+                cancel,
+            )
+            .map(|results| (results.len(), Vec::new(), Some(results))),
+        };
+        match result {
+            Ok((count, skipped, rotation_results)) => {
+                let size = match finish_output(&tmp_path, &final_path) {
+                    Ok(size) => size,
+                    Err(message) => {
+                        for path in &created {
+                            let _ = fs::remove_file(path);
+                        }
+                        return Err(RunEnd::Failed(message));
+                    }
+                };
+                created.push(final_path.clone());
+                let mut output = JobOutput::plain(
+                    display_name(&final_path),
+                    final_path,
+                    size,
+                    Some(count),
+                );
+                output.skipped_pages = skipped;
+                output.rotation_results = rotation_results;
+                outputs.push(output);
+                pages_done += file_pages;
+                let _ = tx.send(JobMsg::Progress(pages_done as f32 / total_pages as f32));
+            }
+            Err(e) => {
+                for path in &created {
+                    let _ = fs::remove_file(path);
+                }
+                return Err(run_error(e, input, &tmp_path, cancel));
+            }
+        }
+    }
+    Ok(outputs)
+}
+
+/// File name of one Organize extract (T-ORG-03 rule 6): the main
+/// output's stem + `-extract-N` (1-based), so extracts sort after
+/// their main output and read in plan order.
+fn organize_extract_name(base_name: &str, index: usize) -> String {
+    match base_name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
+            format!("{}-extract-{}.{}", stem, index + 1, ext)
+        }
+        _ => format!("{}-extract-{}", base_name, index + 1),
+    }
+}
+
+/// Organize (T-ORG-03/04, M9): run the working-list plan — one main
+/// output plus one file per extract. A run with no plan in the request
+/// uses the identity plan (every page of every input, in order,
+/// unchanged). Extracts are written to temporary files and renamed
+/// only on success; a failure or cancel deletes the main output and
+/// any extract already written, so no partial output is left behind.
+fn run_organize(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let input_refs: Vec<&Path> = req.inputs.iter().map(|p| p.as_path()).collect();
+    let mut plan = match &req.organize {
+        Some(plan) => plan.clone(),
+        None => pdf_core::OrganizePlan::identity(&input_refs)
+            .map_err(|e| RunEnd::Failed(map_error_for_input(&e, &req.inputs[0])))?,
+    };
+    // Resolve the final main path now, so the name is fixed for the
+    // whole run even if a file appears mid-run.
     let final_path = resolve_output_path(&req.output_dir, &req.output_name);
     let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
     let tmp_path = req.output_dir.join(tmp_name);
+    // Extracts go to their own temporary files, resolved to final
+    // names up front (names are fixed before the run starts).
+    let mut extract_tmps: Vec<PathBuf> = Vec::with_capacity(plan.extracts.len());
+    let mut extract_finals: Vec<PathBuf> = Vec::with_capacity(plan.extracts.len());
+    for (index, extract) in plan.extracts.iter_mut().enumerate() {
+        let name = organize_extract_name(&req.output_name, index);
+        let final_extract = resolve_output_path(&req.output_dir, &name);
+        let tmp = req
+            .output_dir
+            .join(format!(".pdf-all-in-one-247-{}.tmp", temp_suffix()));
+        extract.output = tmp.clone();
+        extract_tmps.push(tmp);
+        extract_finals.push(final_extract);
+    }
     let tx_progress = tx.clone();
     let mut on_progress = |done: usize, total: usize| {
         if total > 0 {
             let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
         }
     };
-    match rotate {
-        RotateRequest::Manual { amount, selection } => {
-            match pdf_core::rotate_pdf(
-                input,
-                &tmp_path,
-                amount,
-                &selection,
-                &mut on_progress,
-                cancel,
-            ) {
-                Ok(outcome) => {
-                    let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
-                    let mut output = JobOutput::plain(
-                        display_name(&final_path),
-                        final_path,
-                        size,
-                        Some(outcome.page_count),
-                    );
-                    output.skipped_pages = outcome.skipped_non_quarter_turn;
-                    Ok(vec![output])
+    match pdf_core::organize_pages(&input_refs, &plan, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let mut outputs = vec![JobOutput::plain(
+                display_name(&final_path),
+                final_path.clone(),
+                size,
+                Some(outcome.page_count),
+            )];
+            let mut created = vec![final_path];
+            for (index, tmp) in extract_tmps.iter().enumerate() {
+                let final_extract = &extract_finals[index];
+                match finish_output(tmp, final_extract) {
+                    Ok(size) => {
+                        created.push(final_extract.clone());
+                        outputs.push(JobOutput::plain(
+                            display_name(final_extract),
+                            final_extract.clone(),
+                            size,
+                            Some(outcome.extract_page_counts[index]),
+                        ));
+                    }
+                    Err(message) => {
+                        for path in &created {
+                            let _ = fs::remove_file(path);
+                        }
+                        return Err(RunEnd::Failed(message));
+                    }
                 }
-                Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
             }
+            Ok(outputs)
         }
-        RotateRequest::Auto => {
-            match pdf_core::auto_rotate(input, &tmp_path, &mut on_progress, cancel) {
-                Ok(results) => {
-                    let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
-                    let mut output = JobOutput::plain(
-                        display_name(&final_path),
-                        final_path,
-                        size,
-                        Some(results.len()),
-                    );
-                    output.rotation_results = Some(results);
-                    Ok(vec![output])
-                }
-                Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            for tmp in &extract_tmps {
+                let _ = fs::remove_file(tmp);
+            }
+            if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+                Err(RunEnd::Cancelled)
+            } else {
+                Err(RunEnd::Failed(map_error(&e)))
             }
         }
     }
@@ -658,6 +806,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
             "T-ORG-01" => run_merge(&req, &tx, &cancel_worker),
             "T-ORG-02" => run_split(&req, &tx, &cancel_worker),
             "T-ORG-09" => run_rotate(&req, &tx, &cancel_worker),
+            "T-ORG-03" | "T-ORG-04" => run_organize(&req, &tx, &cancel_worker),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -699,6 +848,8 @@ mod tests {
             ("T-ORG-02", "split", "pdf"),
             ("T-CMP-01", "compressed", "pdf"),
             ("T-ORG-09", "rotated", "pdf"),
+            ("T-ORG-03", "organized", "pdf"),
+            ("T-ORG-04", "organized", "pdf"),
             ("T-SEC-01", "protected", "pdf"),
             ("T-SEC-02", "unlocked", "pdf"),
             ("T-CFP-12", "text", "txt"),
@@ -818,14 +969,14 @@ mod tests {
     }
 
     #[test]
-    fn is_implemented_merge_split_rotate_in_m8() {
-        for done in ["T-ORG-01", "T-ORG-02", "T-ORG-09"] {
-            assert!(is_implemented(done), "{} must be implemented in M8", done);
+    fn is_implemented_merge_split_rotate_organize_in_m9() {
+        for done in ["T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-03", "T-ORG-04"] {
+            assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
         for other in ["T-CMP-01", "T-SEC-01", "T-CFP-07", "T-EDT-01"] {
             assert!(
                 !is_implemented(other),
-                "{} must not be implemented in M8",
+                "{} must not be implemented in M9a",
                 other
             );
         }
@@ -891,6 +1042,7 @@ mod tests {
             merge_ranges: Vec::new(),
             split_mode: None,
             rotate: None,
+            organize: None,
         }
     }
 
@@ -962,6 +1114,108 @@ mod tests {
                 assert_eq!(info.page_count, 3);
             }
             other => panic!("rotate job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn organize_extract_name_numbering() {
+        assert_eq!(
+            organize_extract_name("report-organized.pdf", 0),
+            "report-organized-extract-1.pdf"
+        );
+        assert_eq!(
+            organize_extract_name("report-organized.pdf", 1),
+            "report-organized-extract-2.pdf"
+        );
+        assert_eq!(
+            organize_extract_name("notes", 0),
+            "notes-extract-1"
+        );
+    }
+
+    #[test]
+    fn start_job_organize_default_is_identity() {
+        // No plan in the request: the identity plan copies every page
+        // of the input, in order.
+        let dir = unique_temp_dir("organize-default");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let req = base_request("T-ORG-03", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].pages, Some(3));
+                assert_eq!(outputs[0].name, "in-organized.pdf");
+            }
+            other => panic!("organize job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_organize_plan_with_extract() {
+        // Explicit plan: reverse the 3 pages, extract page 2 to a
+        // second file.
+        let dir = unique_temp_dir("organize-plan");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let mut req = base_request("T-ORG-04", vec![input.clone()], &dir);
+        req.organize = Some(pdf_core::OrganizePlan {
+            main: vec![
+                pdf_core::OrganizeEntry::page(0, 3),
+                pdf_core::OrganizeEntry::page(0, 2),
+                pdf_core::OrganizeEntry::page(0, 1),
+            ],
+            extracts: vec![pdf_core::OrganizeExtract::new(
+                vec![pdf_core::OrganizeEntry::page(0, 2)],
+                dir.join("placeholder.pdf"),
+            )],
+        });
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 2);
+                assert_eq!(outputs[0].pages, Some(3));
+                assert_eq!(outputs[0].name, "in-organized.pdf");
+                assert_eq!(outputs[1].pages, Some(1));
+                assert_eq!(outputs[1].name, "in-organized-extract-1.pdf");
+                for output in &outputs {
+                    assert!(output.path.exists(), "missing {}", output.path.display());
+                }
+            }
+            other => panic!("organize job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_rotate_batch_two_files() {
+        // Rotate batch (T-ORG-09 rule 9): two inputs, one output per
+        // input, each named from its own stem.
+        let dir = unique_temp_dir("rotate-batch");
+        let first = dir.join("a.pdf");
+        let second = dir.join("b.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &first).unwrap();
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &second).unwrap();
+        let mut req = base_request("T-ORG-09", vec![first, second], &dir);
+        req.rotate = Some(RotateRequest::Manual {
+            amount: pdf_core::Rotation::Cw90,
+            selection: pdf_core::PageSelection::All,
+        });
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 2);
+                assert_eq!(outputs[0].pages, Some(2));
+                assert_eq!(outputs[0].name, "a-rotated.pdf");
+                assert_eq!(outputs[1].pages, Some(3));
+                assert_eq!(outputs[1].name, "b-rotated.pdf");
+                for output in &outputs {
+                    assert!(output.path.exists(), "missing {}", output.path.display());
+                    let info = pdf_core::open_and_validate(&output.path).unwrap();
+                    assert_eq!(info.page_count, output.pages.unwrap());
+                }
+            }
+            other => panic!("rotate batch should succeed, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -213,6 +213,57 @@ fn validate_page(
     Ok(())
 }
 
+/// Size of one page in points (M9, T-ORG-07): the width and height of
+/// the page's inherited `/MediaBox`, `(x1 - x0, y1 - y0)`. The page
+/// number is 1-based. Fails when the file cannot be validated or the
+/// page does not exist.
+pub fn page_size_pt(path: &Path, page: u32) -> std::result::Result<(f32, f32), Error> {
+    let doc = load_validated_document(path)?;
+    let pages = doc.get_pages();
+    let Some(page_id) = pages.get(&page) else {
+        return Err(Error::Unparseable {
+            path: path.to_path_buf(),
+            detail: format!(
+                "page {page} is beyond the end of the document ({} pages)",
+                pages.len()
+            ),
+        });
+    };
+    let media = inherited_attr(&doc, *page_id, b"MediaBox").ok_or_else(|| Error::Unparseable {
+        path: path.to_path_buf(),
+        detail: format!("page {page} has no MediaBox"),
+    })?;
+    let numbers = match media {
+        Object::Array(items) => items,
+        other => {
+            return Err(Error::Unparseable {
+                path: path.to_path_buf(),
+                detail: format!("page {page} has a non-array MediaBox: {other:?}"),
+            });
+        }
+    };
+    if numbers.len() != 4 {
+        return Err(Error::Unparseable {
+            path: path.to_path_buf(),
+            detail: format!("page {page} has a {}-element MediaBox", numbers.len()),
+        });
+    }
+    let mut values = [0f32; 4];
+    for (i, item) in numbers.iter().enumerate() {
+        values[i] = match item {
+            Object::Integer(n) => *n as f32,
+            Object::Real(r) => *r,
+            _ => {
+                return Err(Error::Unparseable {
+                    path: path.to_path_buf(),
+                    detail: format!("page {page} has a non-numeric MediaBox entry"),
+                });
+            }
+        };
+    }
+    Ok((values[2] - values[0], values[3] - values[1]))
+}
+
 /// Stored `/Rotate` of one page, resolving the inherited value up the
 /// page tree (M8, T-ORG-09). Absent means 0 (the PDF default). The
 /// value is returned as stored; callers normalise it (mod 360) as

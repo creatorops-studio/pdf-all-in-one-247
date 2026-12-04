@@ -27,11 +27,17 @@
 //!    German, assert the RTL layout state the spike implemented
 //!    (options panel side, Run button side, key widgets present, no
 //!    panic), assert the above-the-fold rule still holds, and save
-//!    screenshots to `docs/` via `Harness::render()`.
+//!    screenshots to the OS temp dir via `Harness::render()`.
 //!
 //! The screenshots are produced headless by kittest — no Xvfb needed
 //! for them. The real-window cross-check under Xvfb is a manual step
 //! recorded in docs/spike-c-egui-rtl.md.
+//!
+//! Screenshots used to be written into `docs/` (next to the frozen
+//! spike-C record `docs/spike-c-merge-ar.png`), but the render is not
+//! byte-stable across runs, so every test run dirtied the committed
+//! file (M9 fix). Tests now write to the temp dir; the spike record
+//! in `docs/` is frozen evidence and is never rewritten by a test.
 //!
 //! The kittest harness defaults to `MissingGlyphPolicy::Panic`, which
 //! is kept here on purpose: any Arabic glyph the installed fonts lack
@@ -50,10 +56,13 @@ use pdf_all_in_one_247::i18n::{self, Language};
 use std::sync::Arc;
 use tempfile::TempDir;
 
-fn docs_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs")
-        .join(name)
+/// Where a kittest screenshot goes: the OS temp dir, never `docs/`
+/// (see the module docs — the committed spike record must stay
+/// frozen, and the render is not byte-stable across runs).
+fn screenshot_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join("pdf-all-in-one-247-kittest");
+    std::fs::create_dir_all(&dir).expect("create kittest temp dir");
+    dir.join(name)
 }
 
 // ---------------------------------------------------------------------------
@@ -407,10 +416,10 @@ fn harness_lang(lang: Language) -> Harness<'static, PdfApp> {
         })
 }
 
-/// Save the current harness frame as a PNG under docs/.
+/// Save the current harness frame as a PNG under the temp dir.
 fn save_screenshot(harness: &mut Harness<'_, PdfApp>, name: &str) {
     let image = harness.render().expect("kittest render must succeed");
-    let path = docs_path(name);
+    let path = screenshot_path(name);
     image.save(&path).expect("screenshot save must succeed");
     eprintln!("screenshot saved: {}", path.display());
 }

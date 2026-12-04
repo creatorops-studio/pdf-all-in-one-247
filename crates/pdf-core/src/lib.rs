@@ -33,12 +33,13 @@
 pub mod auto_rotate;
 pub mod document;
 pub mod error;
+pub mod organize;
 pub mod pages;
 pub mod render;
 pub mod text;
 
 /// M7 public API: document validation, merge, and the typed error.
-pub use document::{DocumentInfo, open_and_validate};
+pub use document::{DocumentInfo, open_and_validate, page_size_pt};
 pub use error::Error;
 pub use pages::{
     MergeInput, MergeOptions, MergeOutcome, PageSelection, RotateOutcome, Rotation, SplitMode,
@@ -49,6 +50,11 @@ pub use pages::{
 pub use auto_rotate::{
     DetectionMethod, OcrAdapter, PageRotationResult, TesseractCli, auto_rotate,
     auto_rotate_with_ocr,
+};
+
+/// M9 public API: Organize Pages (T-ORG-03/04/05/06/07/08).
+pub use organize::{
+    OrganizeEntry, OrganizeExtract, OrganizeOutcome, OrganizePlan, organize_pages,
 };
 
 /// Crate version (matches the workspace version).

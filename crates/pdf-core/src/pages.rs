@@ -359,6 +359,19 @@ fn insert_blank_separator(
                 Object::Integer(792),
             ])
         });
+    insert_blank_page(merged, all_pages, max_id, media)
+}
+
+/// Insert one blank page with an explicit MediaBox (M9, T-ORG-07):
+/// a page dictionary with no `/Contents` (a legitimately blank page
+/// per `document.rs` `validate_page`) and an explicit `/Rotate 0`.
+/// `media` is the page's `/MediaBox` value (usually `[0 0 w h]`).
+pub(crate) fn insert_blank_page(
+    merged: &mut Document,
+    all_pages: &mut Vec<ObjectId>,
+    max_id: &mut u32,
+    media: Object,
+) -> std::result::Result<(), Error> {
     // `add_object` allocates `merged.max_id + 1`; sync the field with
     // the objects actually present first (spike B lesson, same as in
     // `finish_merged`).
@@ -627,7 +640,7 @@ pub fn rotate_pdf(
 /// above the ids already used, re-resolve the wanted pages, and move
 /// every object except the part's own `Catalog`/`Pages`/outline nodes
 /// into the merged document.
-fn append_part(
+pub(crate) fn append_part(
     merged: &mut Document,
     doc: &mut Document,
     source_path: &Path,
@@ -675,7 +688,7 @@ fn append_part(
 /// Finish a merged document: build the new page-tree root, re-parent
 /// every page under it, and wire the first input's catalog to it
 /// (spike B `assemble`, final step).
-fn finish_merged(
+pub(crate) fn finish_merged(
     merged: &mut Document,
     all_pages: &[ObjectId],
     first_catalog: Option<(ObjectId, Object)>,

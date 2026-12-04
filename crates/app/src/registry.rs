@@ -300,7 +300,10 @@ pub static TOOLS: &[Tool] = &[
         input_types: &["pdf"],
         output_types: &["pdf"],
         min_files: 1,
-        max_files: Some(1),
+        // T-ORG-09 takes one or more PDFs (organize-manage.md §T-ORG-09
+        // Inputs; batch = one output per input). M9 wires the batch
+        // (was Some(1) in M7/M8, when the runner only took one file).
+        max_files: None,
         run_label: "Rotate PDF",
     },
     Tool {
@@ -425,7 +428,10 @@ pub static TOOLS: &[Tool] = &[
         input_types: &["pdf"],
         output_types: &["pdf"],
         min_files: 1,
-        max_files: Some(1),
+        // T-ORG-03 takes one or more PDFs (organize-manage.md §T-ORG-03
+        // Inputs); the M9 runner builds the working list over all of
+        // them. (Was Some(1) in M7/M8, before the engine existed.)
+        max_files: None,
         run_label: "Organize Pages",
     },
     Tool {
@@ -1431,8 +1437,17 @@ mod tests {
         let images = tool_by_id("T-C2P-11").unwrap();
         assert_eq!(images.min_files, 1);
         assert_eq!(images.max_files, None);
+        // Multi-file Organize (T-ORG-03, one or more PDFs) and the
+        // Rotate batch (T-ORG-09, one output per input) are unlimited
+        // since M9; T-ORG-04 stays single-file (spec §T-ORG-04).
+        let multi_org = tool_by_id("T-ORG-03").unwrap();
+        assert_eq!(multi_org.min_files, 1);
+        assert_eq!(multi_org.max_files, None);
+        let rotate = tool_by_id("T-ORG-09").unwrap();
+        assert_eq!(rotate.min_files, 1);
+        assert_eq!(rotate.max_files, None);
         for id in [
-            "T-ORG-03", "T-ORG-04", "T-SEC-01", "T-SEC-02", "T-CFP-02", "T-CFP-03", "T-CFP-04",
+            "T-ORG-04", "T-SEC-01", "T-SEC-02", "T-CFP-02", "T-CFP-03", "T-CFP-04",
             "T-CFP-05", "T-CFP-06",
         ] {
             let tool = tool_by_id(id).unwrap();

@@ -674,6 +674,7 @@ impl PdfApp {
             merge_ranges: Vec::new(),
             split_mode: None,
             rotate: None,
+            organize: None,
         };
         self.job = Some(RunningJob {
             tool_id,

@@ -17,6 +17,44 @@ first.
 
 ---
 
+## 2026-12-04 — M9a: Organize Pages engine + Rotate batch + RTL screenshot fix
+
+- **Organize engine (T-ORG-03/04/05/06/07/08).** New `pdf-core`
+  module `organize.rs`: the final working page list is a list of
+  entries — page of an input file (with extra quarter-turns), or a
+  blank page of an explicit size — plus extract outputs. One run
+  builds the main output and any extracts from the same machinery as
+  merge (`append_part` / `finish_merged`): pages keep their size,
+  orientation, and content; rotation is lossless (`/Rotate` only).
+  Validation is fail-fast before anything is written (empty working
+  list, bad file index, page past the end, non-positive blank size);
+  a failed or cancelled run deletes every output it already wrote.
+  Extracts can deduplicate (T-ORG-05 vector 3: a selection naming
+  the same page twice yields it once). Tests: `organize_m9.rs`
+  (14 tests — all T-ORG-03/04/05 vectors plus T-ORG-06 delete,
+  T-ORG-07 blank page, T-ORG-08 reverse, errors/cancel).
+- **Rotate batch (T-ORG-09 rule 9, M8 leftover 1).** The runner now
+  takes one or more files and writes one output per input (each
+  named from its own stem); progress spans the whole batch; an
+  output already written is deleted again when a later file fails
+  or the run is cancelled. Registry `T-ORG-09 max_files` is now
+  unlimited (was 1); `T-ORG-03 max_files` is now unlimited too
+  (spec §T-ORG-03 takes one or more PDFs; was 1). Single-file runs
+  keep the request's output name and behaviour exactly.
+- **RTL screenshot fix (M8 leftover 2).** `kittest_rtl.rs` no longer
+  writes its screenshot into `docs/`: the egui render is not
+  byte-stable across runs, so every test run dirtied the committed
+  `docs/spike-c-merge-ar.png`. Screenshots now go to the OS temp
+  dir (`pdf-all-in-one-247-kittest/`); the file in `docs/` is the
+  frozen spike-C record and is never rewritten by a test. Verified:
+  a full `cargo test --workspace` leaves the working tree clean of
+  `docs/` changes.
+- **Runner wiring.** `T-ORG-03/04` are `is_implemented`; the runner
+  uses the identity plan when no plan is supplied (every page of
+  every input, in order, unchanged) until the organize screen
+  supplies a real plan. Default output name `-organized.pdf`;
+  extracts are named `<stem>-organized-extract-N.pdf`.
+
 ## 2026-12-04 — M8: Merge ranges + Split + Rotate (+ Auto-Rotate) + category search
 
 - **M8a `2f122a3`: merge with page ranges + blank separator
