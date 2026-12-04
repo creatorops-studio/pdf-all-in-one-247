@@ -145,6 +145,19 @@ fn map_load_error(e: PdfiumError) -> PdfCoreError {
 /// `page_index` is 0-based. `dpi` is the target resolution (72 dpi renders
 /// the page at its point size; a thumbnail typically asks for ~36–72 dpi).
 pub fn render_page_rgba(pdf: &Path, page_index: u32, dpi: f32) -> Result<PageBitmap> {
+    render_page(pdf, page_index, dpi, false)
+}
+
+/// Render one page to an RGBA bitmap with a transparent background
+/// (M9, T-CFP-02/03): the bitmap is cleared transparent before
+/// rendering, so page regions with no content stay transparent in
+/// the output (PNG/WebP) instead of being filled white. The default
+/// [`render_page_rgba`] clears white.
+pub fn render_page_rgba_transparent(pdf: &Path, page_index: u32, dpi: f32) -> Result<PageBitmap> {
+    render_page(pdf, page_index, dpi, true)
+}
+
+fn render_page(pdf: &Path, page_index: u32, dpi: f32, transparent: bool) -> Result<PageBitmap> {
     let gateway = pdfium_gateway()?;
     let pdfium = gateway.lock().map_err(|_| {
         PdfCoreError::Engine("PDFium gateway lock was poisoned".to_string())
@@ -163,8 +176,12 @@ pub fn render_page_rgba(pdf: &Path, page_index: u32, dpi: f32) -> Result<PageBit
         .pages()
         .get(page_index as i32)
         .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
+    let mut config = PdfRenderConfig::new().scale_page_by_factor(dpi / 72.0);
+    if transparent {
+        config = config.set_clear_color(PdfColor::new(0, 0, 0, 0));
+    }
     let bitmap = page
-        .render_with_config(&PdfRenderConfig::new().scale_page_by_factor(dpi / 72.0))
+        .render_with_config(&config)
         .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
     let image = bitmap
         .as_image()
@@ -176,6 +193,38 @@ pub fn render_page_rgba(pdf: &Path, page_index: u32, dpi: f32) -> Result<PageBit
         height,
         rgba: rgba_image.into_raw(),
     })
+}
+
+/// The Unicode text of one page (M9, T-CFP-12), in the order
+/// PDFium reports it (document order, via `FPDFText_GetBoundedText`
+/// over the whole page). An empty string means the page has no text
+/// layer — it never means an error.
+///
+/// `page_index` is 0-based. Fails when the PDFium library is missing,
+/// the file cannot be loaded, or the page does not exist.
+pub fn page_text(pdf: &Path, page_index: u32) -> Result<String> {
+    let gateway = pdfium_gateway()?;
+    let pdfium = gateway.lock().map_err(|_| {
+        PdfCoreError::Engine("PDFium gateway lock was poisoned".to_string())
+    })?;
+    let document = pdfium
+        .load_pdf_from_file(pdf, None)
+        .map_err(map_load_error)?;
+    let count = document.pages().len();
+    if page_index as i32 >= count {
+        return Err(PdfCoreError::PageOutOfRange(
+            page_index as usize,
+            count as usize,
+        ));
+    }
+    let page = document
+        .pages()
+        .get(page_index as i32)
+        .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
+    let text = page
+        .text()
+        .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
+    Ok(text.all())
 }
 
 /// Number of pages in a PDF.

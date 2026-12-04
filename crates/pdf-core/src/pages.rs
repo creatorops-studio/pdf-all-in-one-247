@@ -113,14 +113,16 @@ impl PageSelection {
     }
 
     /// Expand this selection against a document with `page_count` pages,
-    /// validating every bound.
+    /// validating every bound. Public since M9c: the app runner needs
+    /// the resolved page list to name one output file per page
+    /// (PDF to Images, T-CFP-01..05).
     ///
     /// - `All` expands to `1..=page_count`.
     /// - An empty `Ranges` list is an error (an empty selection selects
     ///   nothing; organize-manage.md §0.3 rule 4).
     /// - A range naming a page past the end of the document is an error
     ///   naming that page.
-    pub(crate) fn resolve(
+    pub fn resolve(
         &self,
         page_count: u32,
         path: &Path,

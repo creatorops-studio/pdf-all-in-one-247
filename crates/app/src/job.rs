@@ -140,6 +140,14 @@ pub struct JobRequest {
     /// page of every input, in order, unchanged) until the M9
     /// organize screen supplies a real plan.
     pub organize: Option<pdf_core::OrganizePlan>,
+    /// PDF to Images (T-CFP-01..05): resolution, quality and page
+    /// selection. `None` for other tools, and `None` here too — the
+    /// runner then uses the spec defaults (150 dpi, JPEG quality 85,
+    /// all pages) until the M9 options panel supplies real options.
+    pub pdf_to_images: Option<pdf_core::PdfToImagesOptions>,
+    /// PDF to Text (T-CFP-12): the pages to extract. `None` means
+    /// all pages.
+    pub pdf_to_text_selection: Option<pdf_core::PageSelection>,
 }
 
 /// A running job: its progress channel, its cancel flag, and its thread.
@@ -216,6 +224,184 @@ fn run_images_to_pdf(
     }
 }
 
+/// File name of one exported page (convert-from-pdf.md §0.7):
+/// `<input-name>-<page-number>.<ext>`, the page number zero-padded
+/// to the width of the total page count (12 pages → `report-01.jpg`
+/// … `report-12.jpg`; 3 pages → `report-1.jpg` … `report-3.jpg`).
+pub fn image_output_name(stem: &str, page: u32, total_pages: u32, ext: &str) -> String {
+    let width = total_pages.to_string().len();
+    format!("{stem}-{page:0width$}.{ext}")
+}
+
+/// PDF to Images (T-CFP-01..05, M9c): one image file per selected
+/// page, named per §0.7. The engine writes to temporary files and
+/// the runner renames each into place, so a failed or cancelled run
+/// leaves no partial output behind; a collision on a page's name is
+/// resolved with the visible " (n)" suffix, never a silent
+/// overwrite (architecture-spec §2.2).
+fn run_pdf_to_images(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(
+            "PDF to Images needs one input file.".to_string(),
+        ));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "PDF to Images needs exactly one input file.".to_string(),
+        ));
+    }
+    let Some(format) = pdf_core::ExportImageFormat::from_tool_id(req.tool_id) else {
+        // T-CFP-06 (SVG) reaches here only if `is_implemented` ever
+        // lists it: SVG export needs a vector path (U7) and has no
+        // runner. Never produce a raster file with an .svg name.
+        return Err(RunEnd::Failed(
+            "PDF to SVG is not built yet — it needs a vector export path.".to_string(),
+        ));
+    };
+    let options = req.pdf_to_images.clone().unwrap_or_default();
+    let info = pdf_core::open_and_validate(input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+    let pages = options
+        .selection
+        .resolve(info.page_count as u32, input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+    let stem = input
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "output".to_string());
+    let ext = format.extension();
+    // Temporary files, one per page; the engine writes them and
+    // deletes them again on error or cancel.
+    let tmp_paths: Vec<PathBuf> = pages
+        .iter()
+        .map(|_| {
+            req.output_dir
+                .join(format!(".pdf-all-in-one-247-{}.tmp", temp_suffix()))
+        })
+        .collect();
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    let total = pages.len();
+    if let Err(e) = pdf_core::pdf_to_images(
+        input,
+        format,
+        &options,
+        &tmp_paths,
+        &mut on_progress,
+        cancel,
+    ) {
+        for tmp in &tmp_paths {
+            let _ = fs::remove_file(tmp);
+        }
+        if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+            return Err(RunEnd::Cancelled);
+        }
+        return Err(RunEnd::Failed(map_error_for_input(&e, input)));
+    }
+    // Rename each finished image into place, resolving collisions
+    // lazily (a pre-existing report-1.jpg pushes only that page to
+    // " (2)").
+    let mut outputs: Vec<JobOutput> = Vec::with_capacity(total);
+    let mut created: Vec<PathBuf> = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let name = image_output_name(&stem, *page, info.page_count as u32, ext);
+        let final_path = resolve_output_path(&req.output_dir, &name);
+        match finish_output(&tmp_paths[index], &final_path) {
+            Ok(size) => {
+                created.push(final_path.clone());
+                outputs.push(JobOutput::plain(
+                    display_name(&final_path),
+                    final_path,
+                    size,
+                    None,
+                ));
+            }
+            Err(message) => {
+                for path in &created {
+                    let _ = fs::remove_file(path);
+                }
+                for tmp in &tmp_paths {
+                    let _ = fs::remove_file(tmp);
+                }
+                return Err(RunEnd::Failed(message));
+            }
+        }
+    }
+    Ok(outputs)
+}
+
+/// PDF to Text (T-CFP-12, M9c): one `.txt` file. Pages with no text
+/// layer are named in the output's `note` for the result panel
+/// ("Page 4 has no text — it may be a scanned page").
+fn run_pdf_to_text(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(
+            "PDF to Text needs one input file.".to_string(),
+        ));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "PDF to Text needs exactly one input file.".to_string(),
+        ));
+    }
+    let selection = req
+        .pdf_to_text_selection
+        .clone()
+        .unwrap_or(pdf_core::PageSelection::All);
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::pdf_to_text(input, &selection, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let total_pages = outcome.pages_with_text.len() + outcome.pages_without_text.len();
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(total_pages),
+            );
+            if !outcome.pages_without_text.is_empty() {
+                let list = outcome
+                    .pages_without_text
+                    .iter()
+                    .map(|p| p.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let (noun, has, them) = if outcome.pages_without_text.len() == 1 {
+                    ("Page", "has", "it")
+                } else {
+                    ("Pages", "have", "them")
+                };
+                output.note = Some(format!(
+                    "{noun} {list} {has} no text (scanned or blank page) — nothing was extracted from {them}."
+                ));
+            }
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+    }
+}
+
 /// Whether the tool's inputs are PDFs that `start_job` must validate
 /// with `open_and_validate` before dispatch. Image tools take image
 /// files instead — existence is checked, content is the engine's job
@@ -226,12 +412,26 @@ fn inputs_are_pdfs(tool_id: &str) -> bool {
 /// Whether the tool has a real job runner in this milestone.
 /// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
 /// (T-ORG-09). M9a added Organize (T-ORG-03/04). M9b adds Images to
-/// PDF (T-C2P-04/11). The remaining M9 tools arrive in later M9
-/// milestones.
+/// PDF (T-C2P-04/11). M9c adds PDF to Images (T-CFP-01..05) and PDF
+/// to Text (T-CFP-12). T-CFP-06 (SVG) stays out: writing SVG needs a
+/// vector path (architecture-spec §10 U7, still UNDETERMINED). The
+/// remaining M9 tools arrive in later M9 milestones.
 pub fn is_implemented(tool_id: &str) -> bool {
     matches!(
         tool_id,
-        "T-ORG-01" | "T-ORG-02" | "T-ORG-09" | "T-ORG-03" | "T-ORG-04" | "T-C2P-04" | "T-C2P-11"
+        "T-ORG-01"
+            | "T-ORG-02"
+            | "T-ORG-09"
+            | "T-ORG-03"
+            | "T-ORG-04"
+            | "T-C2P-04"
+            | "T-C2P-11"
+            | "T-CFP-01"
+            | "T-CFP-02"
+            | "T-CFP-03"
+            | "T-CFP-04"
+            | "T-CFP-05"
+            | "T-CFP-12"
     )
 }
 
@@ -256,6 +456,13 @@ pub fn split_part_name(base_name: &str, index: usize) -> String {
 /// the first input's file stem + a suffix naming the operation + the
 /// output extension. Never equals an input name: the suffix is always
 /// appended, so even an input already carrying the suffix gains another.
+///
+/// PDF to Images (T-CFP-01..05) is the exception: one file is written
+/// per page, named `<stem>-<page>.<ext>` (convert-from-pdf.md §0.7),
+/// so the field previews the first page's name (`report-1.jpg`) and
+/// the runner derives the real names from the input stem. The preview
+/// is unpadded — a document of 10+ pages pads the real first file to
+/// `report-01.jpg`; the M9 options panel will show the real names.
 pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
     let (suffix, ext) = match tool_id {
         "T-ORG-01" => ("-merged", "pdf"),     // Merge
@@ -267,7 +474,11 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-SEC-02" => ("-unlocked", "pdf"),   // Unlock
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
         "T-C2P-04" | "T-C2P-11" => ("-images", "pdf"), // Images to PDF
-        "T-CFP-01" => ("-page", "jpg"),       // PDF to Images
+        "T-CFP-01" => ("-1", "jpg"),         // PDF to JPG (first page)
+        "T-CFP-02" => ("-1", "png"),         // PDF to PNG (first page)
+        "T-CFP-03" => ("-1", "webp"),        // PDF to WebP (first page)
+        "T-CFP-04" => ("-1", "bmp"),         // PDF to BMP (first page)
+        "T-CFP-05" => ("-1", "tiff"),        // PDF to TIFF (first page)
         _ => ("-output", "pdf"),
     };
     let stem = first_input
@@ -891,6 +1102,10 @@ pub fn start_job(req: JobRequest) -> JobHandle {
             "T-ORG-09" => run_rotate(&req, &tx, &cancel_worker),
             "T-ORG-03" | "T-ORG-04" => run_organize(&req, &tx, &cancel_worker),
             "T-C2P-04" | "T-C2P-11" => run_images_to_pdf(&req, &tx, &cancel_worker),
+            "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05" => {
+                run_pdf_to_images(&req, &tx, &cancel_worker)
+            }
+            "T-CFP-12" => run_pdf_to_text(&req, &tx, &cancel_worker),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -939,7 +1154,11 @@ mod tests {
             ("T-CFP-12", "text", "txt"),
             ("T-C2P-04", "images", "pdf"),
             ("T-C2P-11", "images", "pdf"),
-            ("T-CFP-01", "page", "jpg"),
+            ("T-CFP-01", "1", "jpg"),
+            ("T-CFP-02", "1", "png"),
+            ("T-CFP-03", "1", "webp"),
+            ("T-CFP-04", "1", "bmp"),
+            ("T-CFP-05", "1", "tiff"),
         ];
         for (tool_id, suffix, ext) in cases {
             assert_eq!(
@@ -1057,13 +1276,16 @@ mod tests {
     fn is_implemented_merge_split_rotate_organize_images_in_m9() {
         for done in [
             "T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-03", "T-ORG-04", "T-C2P-04", "T-C2P-11",
+            "T-CFP-01", "T-CFP-02", "T-CFP-03", "T-CFP-04", "T-CFP-05", "T-CFP-12",
         ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
-        for other in ["T-CMP-01", "T-SEC-01", "T-CFP-07", "T-EDT-01"] {
+        for other in [
+            "T-CMP-01", "T-SEC-01", "T-CFP-06", "T-CFP-07", "T-EDT-01",
+        ] {
             assert!(
                 !is_implemented(other),
-                "{} must not be implemented in M9b",
+                "{} must not be implemented in M9c",
                 other
             );
         }
@@ -1130,6 +1352,8 @@ mod tests {
             split_mode: None,
             rotate: None,
             organize: None,
+            pdf_to_images: None,
+            pdf_to_text_selection: None,
         }
     }
 
@@ -1394,6 +1618,147 @@ mod tests {
                 assert_eq!(outputs[0].pages, Some(5));
             }
             other => panic!("merge job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn image_output_name_padding() {
+        assert_eq!(image_output_name("report", 1, 3, "jpg"), "report-1.jpg");
+        assert_eq!(image_output_name("report", 3, 3, "jpg"), "report-3.jpg");
+        assert_eq!(
+            image_output_name("report", 1, 12, "jpg"),
+            "report-01.jpg"
+        );
+        assert_eq!(
+            image_output_name("report", 12, 12, "jpg"),
+            "report-12.jpg"
+        );
+    }
+
+    #[test]
+    fn start_job_pdf_to_jpg_names_pages_per_spec() {
+        // 3 pages → report-1.jpg, report-2.jpg, report-3.jpg
+        // (convert-from-pdf.md §0.7).
+        let dir = unique_temp_dir("cfp-job");
+        let input = dir.join("report.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let req = base_request("T-CFP-01", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 3);
+                let names: Vec<&str> = outputs.iter().map(|o| o.name.as_str()).collect();
+                assert_eq!(
+                    names,
+                    ["report-1.jpg", "report-2.jpg", "report-3.jpg"]
+                );
+                for output in &outputs {
+                    assert!(output.path.exists(), "missing {}", output.path.display());
+                    assert!(output.size > 0);
+                }
+            }
+            other => panic!("jpg job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_pdf_to_jpg_collision_gets_suffix() {
+        // A pre-existing report-1.jpg pushes only that page to
+        // " (2)"; the other pages keep their names.
+        let dir = unique_temp_dir("cfp-job-collision");
+        let input = dir.join("report.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        std::fs::write(dir.join("report-1.jpg"), b"already here").unwrap();
+        let req = base_request("T-CFP-01", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 3);
+                assert_eq!(outputs[0].name, "report-1 (2).jpg");
+                assert_eq!(outputs[1].name, "report-2.jpg");
+                assert_eq!(outputs[2].name, "report-3.jpg");
+            }
+            other => panic!("jpg job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_pdf_to_png_zero_padded_for_twelve_pages() {
+        // 12 pages → report-01.png … report-12.png.
+        let dir = unique_temp_dir("cfp-job-12");
+        let input = dir.join("report.pdf");
+        {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let mut progress = |_done: usize, _total: usize| {};
+            let three = fixture("spike-b-base-3page.pdf");
+            pdf_core::merge_pdfs(&[three.as_path(); 4], &input, &mut progress, &cancel)
+                .expect("build 12-page pdf");
+        }
+        let req = base_request("T-CFP-02", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 12);
+                assert_eq!(outputs[0].name, "report-01.png");
+                assert_eq!(outputs[11].name, "report-12.png");
+            }
+            other => panic!("png job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_pdf_to_text_names_textless_page() {
+        // 3 text pages + 1 scanned page: the txt holds the text and
+        // the output note names page 4.
+        let dir = unique_temp_dir("cfp-job-text");
+        let png = dir.join("scan.png");
+        image::DynamicImage::ImageRgb8(image::ImageBuffer::from_pixel(
+            200,
+            100,
+            image::Rgb([40u8, 40, 40]),
+        ))
+        .save_with_format(&png, image::ImageFormat::Png)
+        .unwrap();
+        let scanned = dir.join("scanned.pdf");
+        {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let mut progress = |_done: usize, _total: usize| {};
+            pdf_core::images_to_pdf(&[png.as_path()], &scanned, &mut progress, &cancel)
+                .expect("build scanned pdf");
+        }
+        let input = dir.join("mixed.pdf");
+        {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let mut progress = |_done: usize, _total: usize| {};
+            pdf_core::merge_pdfs(
+                &[
+                    fixture("spike-b-base-3page.pdf").as_path(),
+                    scanned.as_path(),
+                ],
+                &input,
+                &mut progress,
+                &cancel,
+            )
+            .expect("build mixed pdf");
+        }
+        let req = base_request("T-CFP-12", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                // base_request names the output from /tmp/in.pdf.
+                assert_eq!(outputs[0].name, "in-text.txt");
+                assert_eq!(outputs[0].pages, Some(4));
+                let note = outputs[0]
+                    .note
+                    .as_ref()
+                    .expect("textless page must be noted");
+                assert!(note.contains("Page 4"), "note: {note}");
+                let text = std::fs::read_to_string(&outputs[0].path).unwrap();
+                assert!(text.contains("Spike B page one alpha"));
+                assert!(text.contains("Spike B page three charlie"));
+            }
+            other => panic!("text job should succeed, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

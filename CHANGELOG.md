@@ -17,6 +17,64 @@ first.
 
 ---
 
+## 2026-12-04 — M9c: PDF to Images (T-CFP-01..05) + PDF to Text (T-CFP-12)
+
+- **Engine (`pdf-core` `export.rs`, `pdf_to_images`).** One image
+  file per selected page, rendered with PDFium at the chosen
+  resolution (default 150 dpi, JPEG quality 85). PNG and WebP keep
+  the page's transparent background (transparent render); JPG, BMP
+  and TIFF are flattened onto white (they have no alpha channel in
+  the `image` crate's encoders). A page with no visible content
+  still produces an image (a blank image at the page size). Bad
+  resolution/quality and cancellation write nothing; a failed run
+  deletes the files it already wrote.
+- **WebP is lossless-only in this build** (convert-from-pdf.md
+  §T-CFP-03: the lossy/lossless choice and its default are
+  UNDETERMINED). The `image` crate's WebP encoder writes VP8L
+  lossless — no lossy WebP encoder is in the stack. Team decision:
+  ship lossless (exact pixels, still smaller than PNG for the same
+  page — verified by test) and leave a lossy mode to a `libwebp`
+  stack decision. No price or behaviour is promised either way.
+- **DPI range (team decision for the UNDETERMINED point in
+  convert-from-pdf.md §16 item 2):** 36–600 dpi. Wide enough for
+  thumbnails and print, narrow enough to bound memory (a Letter
+  page at 600 dpi is ~5100×6600 px).
+- **Page separators and reading order for PDF to Text (team
+  decision for the UNDETERMINED point in convert-from-pdf.md §16
+  item 15):** pages are separated by one blank line (`\n\n`); text
+  comes in PDFium's document order, which for ordinary
+  single-column pages is the reading order. No OCR follow-up is
+  offered here — a scanned page contributes nothing and is reported
+  by number (OCR is the separate T-OCR-01 tool).
+- **Collision rule for per-page names (team decision for the
+  UNDETERMINED point in convert-from-pdf.md §0.7):** file names
+  follow `<input-name>-<page-number>.<ext>` exactly, zero-padded
+  to the width of the total page count; a collision is resolved
+  with the same visible " (n)" suffix the rest of the app uses
+  (architecture-spec §2.2) — never a silent overwrite.
+- **T-CFP-06 (PDF to SVG) NOT implemented.** Writing SVG needs a
+  vector path (architecture-spec §10 U7, still UNDETERMINED — no
+  vector writer is in the stack). The runner refuses it with a
+  plain message rather than producing a raster image with an
+  `.svg` name. Needs a spike/boss decision — reported to the
+  parent, not filled in by the team.
+- **Runner (`app` `job.rs`).** `is_implemented` now lists
+  T-CFP-01..05 and T-CFP-12. PDF to Images derives the per-page
+  names from the input stem (the output-name field previews the
+  first page's name, `report-1.jpg`, unpadded — a document of 10+
+  pages pads the real first file to `report-01.jpg`); the engine
+  writes to temporary files and the runner renames each into
+  place. PDF to Text writes one `.txt` file and names textless
+  pages in the output note for the result panel.
+- **Tests:** 12 new engine tests (`export_m9.rs`: JPG default and
+  higher-DPI, scanned PDF, PNG transparency, WebP smaller than
+  PNG, BMP/TIFF, page-range selection, error/cancel write nothing,
+  text in order, mixed text + scanned page, accented characters as
+  UTF-8, image-only PDF writes an empty file) + 5 new job tests
+  (naming per spec, collision suffix, zero-padding for 12 pages,
+  textless page named in the note). Full workspace:
+  **152 passed / 0 failed**.
+
 ## 2026-12-04 — M9b: Images to PDF (T-C2P-04..11)
 
 - **Engine (`pdf-core` `create.rs`, `images_to_pdf`).** One image

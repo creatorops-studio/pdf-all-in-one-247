@@ -675,6 +675,11 @@ impl PdfApp {
             split_mode: None,
             rotate: None,
             organize: None,
+            // M9c: the runner owns the per-tool options until the M9
+            // options panels exist. `None` PDF-to-Images/Text means
+            // the spec defaults (150 dpi, JPEG quality 85, all pages).
+            pdf_to_images: None,
+            pdf_to_text_selection: None,
         };
         self.job = Some(RunningJob {
             tool_id,

@@ -34,6 +34,7 @@ pub mod auto_rotate;
 pub mod create;
 pub mod document;
 pub mod error;
+pub mod export;
 pub mod organize;
 pub mod pages;
 pub mod render;
@@ -60,6 +61,10 @@ pub use organize::{
 
 /// M9 public API: Images to PDF (T-C2P-04..11).
 pub use create::{ImageFailure, ImagesToPdfOutcome, images_to_pdf};
+
+/// M9 public API: PDF to Images (T-CFP-01..05) and PDF to Text (T-CFP-12).
+pub use export::{ExportImageFormat, PdfToImagesOptions, MAX_DPI, MIN_DPI, pdf_to_images};
+pub use text::{PdfToTextOutcome, pdf_to_text};
 
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
