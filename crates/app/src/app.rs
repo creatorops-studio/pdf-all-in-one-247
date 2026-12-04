@@ -680,6 +680,10 @@ impl PdfApp {
             // the spec defaults (150 dpi, JPEG quality 85, all pages).
             pdf_to_images: None,
             pdf_to_text_selection: None,
+            // M9d: `None` Compress means the spec defaults (Medium,
+            // 150 dpi, remove unused objects, keep metadata and
+            // attachments).
+            compress: None,
         };
         self.job = Some(RunningJob {
             tool_id,

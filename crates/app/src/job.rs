@@ -148,6 +148,11 @@ pub struct JobRequest {
     /// PDF to Text (T-CFP-12): the pages to extract. `None` means
     /// all pages.
     pub pdf_to_text_selection: Option<pdf_core::PageSelection>,
+    /// Compress (T-CMP-01): quality level and options. `None` means
+    /// the spec defaults (Medium, 150 dpi, remove unused objects,
+    /// keep metadata and attachments) until the M9 options panel
+    /// supplies real options.
+    pub compress: Option<pdf_core::CompressOptions>,
 }
 
 /// A running job: its progress channel, its cancel flag, and its thread.
@@ -402,6 +407,68 @@ fn run_pdf_to_text(
     }
 }
 
+/// Compress PDF (T-CMP-01, M9d): one output PDF with the same pages,
+/// smaller (or, when nothing can shrink, a copy of the input). The
+/// result panel gets the size report in the output's `note`
+/// (compress-optimize.md §1 rule 7): input size, output size and
+/// reduction, plus the engine's note when there is one ("no
+/// reduction was possible").
+fn run_compress(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(
+            "Compress needs one input file.".to_string(),
+        ));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "Compress needs exactly one input file.".to_string(),
+        ));
+    }
+    let options = req.compress.clone().unwrap_or_default();
+    let info = pdf_core::open_and_validate(input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::compress_pdf(input, &options, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(info.page_count),
+            );
+            let reduction = if outcome.input_size > 0 {
+                (outcome.input_size - outcome.output_size) * 100 / outcome.input_size
+            } else {
+                0
+            };
+            let mut note = format!(
+                "Compressed from {} bytes to {} bytes ({}% smaller).",
+                outcome.input_size, outcome.output_size, reduction
+            );
+            if let Some(extra) = &outcome.note {
+                note.push(' ');
+                note.push_str(extra);
+            }
+            output.note = Some(note);
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+    }
+}
+
 /// Whether the tool's inputs are PDFs that `start_job` must validate
 /// with `open_and_validate` before dispatch. Image tools take image
 /// files instead — existence is checked, content is the engine's job
@@ -414,7 +481,10 @@ fn inputs_are_pdfs(tool_id: &str) -> bool {
 /// (T-ORG-09). M9a added Organize (T-ORG-03/04). M9b adds Images to
 /// PDF (T-C2P-04/11). M9c adds PDF to Images (T-CFP-01..05) and PDF
 /// to Text (T-CFP-12). T-CFP-06 (SVG) stays out: writing SVG needs a
-/// vector path (architecture-spec §10 U7, still UNDETERMINED). The
+/// vector path (architecture-spec §10 U7, still UNDETERMINED). M9d
+/// adds Compress (T-CMP-01); the target-size variants (T-CMP-02..06)
+/// share its engine and are exercised by engine tests, but have no
+/// registry entry yet, so no tool id maps to them here. The
 /// remaining M9 tools arrive in later M9 milestones.
 pub fn is_implemented(tool_id: &str) -> bool {
     matches!(
@@ -432,6 +502,7 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-CFP-04"
             | "T-CFP-05"
             | "T-CFP-12"
+            | "T-CMP-01"
     )
 }
 
@@ -1106,6 +1177,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
                 run_pdf_to_images(&req, &tx, &cancel_worker)
             }
             "T-CFP-12" => run_pdf_to_text(&req, &tx, &cancel_worker),
+            "T-CMP-01" => run_compress(&req, &tx, &cancel_worker),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -1276,16 +1348,14 @@ mod tests {
     fn is_implemented_merge_split_rotate_organize_images_in_m9() {
         for done in [
             "T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-03", "T-ORG-04", "T-C2P-04", "T-C2P-11",
-            "T-CFP-01", "T-CFP-02", "T-CFP-03", "T-CFP-04", "T-CFP-05", "T-CFP-12",
+            "T-CFP-01", "T-CFP-02", "T-CFP-03", "T-CFP-04", "T-CFP-05", "T-CFP-12", "T-CMP-01",
         ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
-        for other in [
-            "T-CMP-01", "T-SEC-01", "T-CFP-06", "T-CFP-07", "T-EDT-01",
-        ] {
+        for other in ["T-SEC-01", "T-CFP-06", "T-CFP-07", "T-EDT-01"] {
             assert!(
                 !is_implemented(other),
-                "{} must not be implemented in M9c",
+                "{} must not be implemented in M9d",
                 other
             );
         }
@@ -1354,6 +1424,7 @@ mod tests {
             organize: None,
             pdf_to_images: None,
             pdf_to_text_selection: None,
+            compress: None,
         }
     }
 
@@ -1759,6 +1830,97 @@ mod tests {
                 assert!(text.contains("Spike B page three charlie"));
             }
             other => panic!("text job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_compress_text_never_larger_and_reports_sizes() {
+        // A text-only PDF at the spec defaults: one output, same
+        // page count, never larger than the input, and the note
+        // reports input size, output size and reduction.
+        let dir = unique_temp_dir("cmp-job");
+        let input = dir.join("report.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let input_size = std::fs::metadata(&input).unwrap().len();
+        let req = base_request("T-CMP-01", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-compressed.pdf");
+                assert_eq!(outputs[0].pages, Some(3));
+                assert!(
+                    outputs[0].size <= input_size,
+                    "compressed output must never be larger than input"
+                );
+                let note = outputs[0].note.as_ref().expect("size report");
+                assert!(note.contains(&input_size.to_string()), "note: {note}");
+                assert!(note.contains(&outputs[0].size.to_string()), "note: {note}");
+                assert!(note.contains("smaller"), "note: {note}");
+                assert_eq!(
+                    pdf_core::open_and_validate(&outputs[0].path).unwrap().page_count,
+                    3
+                );
+            }
+            other => panic!("compress job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_compress_photo_medium_is_smaller() {
+        // A photo page (built through Images to PDF, then compressed
+        // at the defaults): the output must be smaller than the input.
+        let dir = unique_temp_dir("cmp-job-photo");
+        let png = dir.join("photo.png");
+        // A smooth 1200x900 photo: JPEG re-encode at quality 70 must
+        // beat the Flate-compressed RGB the image import stores.
+        let mut state = 0x1234_5678_9ABC_DEF0u64;
+        let mut rgb = Vec::with_capacity(1200 * 900 * 3);
+        for y in 0..900u32 {
+            for x in 0..1200u32 {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let noise = (state % 21) as f32 - 10.0;
+                let fx = x as f32 / 1200.0;
+                let fy = y as f32 / 900.0;
+                let base = 90.0 + 90.0 * fx + 60.0 * fy
+                    + 40.0 * (fx * 6.0).sin()
+                    + 30.0 * (fy * 9.0 + fx * 4.0).sin()
+                    + noise;
+                let r = base.clamp(0.0, 255.0) as u8;
+                let g = (base * 0.85 + 20.0).clamp(0.0, 255.0) as u8;
+                let b = (base * 0.7 + 40.0).clamp(0.0, 255.0) as u8;
+                rgb.extend_from_slice(&[r, g, b]);
+            }
+        }
+        image::DynamicImage::ImageRgb8(
+            image::ImageBuffer::from_raw(1200, 900, rgb).unwrap(),
+        )
+        .save_with_format(&png, image::ImageFormat::Png)
+        .unwrap();
+        let input = dir.join("photo.pdf");
+        {
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let mut progress = |_done: usize, _total: usize| {};
+            pdf_core::images_to_pdf(&[png.as_path()], &input, &mut progress, &cancel)
+                .expect("build photo pdf");
+        }
+        let input_size = std::fs::metadata(&input).unwrap().len();
+        assert!(input_size > 100_000, "photo pdf must be sizable, got {input_size}");
+        let req = base_request("T-CMP-01", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert!(
+                    outputs[0].size < input_size,
+                    "photo PDF must shrink: {input_size} -> {}",
+                    outputs[0].size
+                );
+                assert_eq!(outputs[0].pages, Some(1));
+            }
+            other => panic!("compress job should succeed, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

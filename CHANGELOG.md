@@ -17,6 +17,62 @@ first.
 
 ---
 
+## 2026-12-04 — M9d: Compress PDF (T-CMP-01 + target-size variants T-CMP-02..06)
+
+- **Engine (`pdf-core` `compress.rs`, `compress_pdf` /
+  `compress_pdf_to_target`).** One implementation for T-CMP-01
+  and the target-size variants (compress-optimize.md §0). Per
+  attempt, from a fresh load: prune unused objects; deduplicate
+  identical embedded images (pages referencing two image objects
+  with identical decoded pixels are rewritten to share one, the
+  orphan is pruned); re-encode each remaining image as JPEG at the
+  chosen quality, downsampled (Lanczos3) to the chosen maximum
+  resolution computed from the image's real displayed size on the
+  page (parsed from the content stream's `cm` matrices); re-pack
+  streams (FlateDecode only where it saves space and the stream
+  has no filter yet — JPEG and compressed streams are never
+  touched); verify the output reloads with the same page count.
+  An image is only replaced when the new bytes are smaller than
+  the old stream (§1 rule 3). Images the engine cannot decode
+  safely (JPX, CCITT, indexed colour, 1/4/16 bpc, predictors,
+  masks) are left untouched rather than risked. Text, annotations,
+  bookmarks and form fields are preserved — content streams are
+  never rewritten.
+- **Quality numbers (implementation detail, §15 U-12):** High =
+  JPEG 85, Medium = JPEG 70, Low = JPEG 45. Defaults: Medium,
+  150 dpi, remove unused objects on, keep metadata and attachments
+  on.
+- **Target ladder (mild → strong, §1 rule 4):** (80, 300 dpi) →
+  (70, 150) → (55, 150) → (40, 72) → (25, 72); the run stops at
+  the first setting that reaches the target and never applies a
+  stronger setting than needed. Target already met → a copy of the
+  input with a note. Target unreachable → the smallest output is
+  delivered with a note stating the target and the actual size,
+  never a failure without output when a smaller output was
+  achievable. Output never larger than input (§1 rule 8): when
+  nothing shrinks the file, the input is delivered as a copy with
+  a "no reduction was possible" note.
+- **T-CMP-07 (Compress for Email) NOT wired.** Its target size is
+  UNDETERMINED (compress-optimize.md §15 U-1) — no value is
+  invented. The engine accepts any target as a parameter, so the
+  tool can be wired the moment the boss fixes one. The
+  target-size variants T-CMP-02..06 share the engine and are
+  covered by engine tests, but have no registry entry yet, so no
+  tool id maps to them in the runner.
+- **Runner (`app` `job.rs`).** `is_implemented` now lists
+  T-CMP-01. The result note reports input size, output size and
+  reduction (§1 rule 7) plus the engine's note when there is one.
+- **Tests:** 8 new engine tests (`compress_m9.rs`: 10-page photo
+  PDF at Medium shrinks with same pages/dimensions, text-only PDF
+  at Low keeps identical selectable text, duplicated image at
+  High shrinks and dedupes to one image object, 100 KB target
+  reached, target already met, target unreachable delivers the
+  smallest output with a note, no-reduction delivers a copy,
+  cancel/corrupt write nothing) + 2 new job tests (size report,
+  photo PDF shrinks). The M8 kittest that used Compress as its
+  "not built" example now uses Protect (T-SEC-01) instead. Full
+  workspace: **162 passed / 0 failed**.
+
 ## 2026-12-04 — M9c: PDF to Images (T-CFP-01..05) + PDF to Text (T-CFP-12)
 
 - **Engine (`pdf-core` `export.rs`, `pdf_to_images`).** One image

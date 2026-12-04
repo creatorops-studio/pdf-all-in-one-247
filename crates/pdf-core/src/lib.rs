@@ -31,6 +31,7 @@
 //!   input is an error value, never a panic.
 
 pub mod auto_rotate;
+pub mod compress;
 pub mod create;
 pub mod document;
 pub mod error;
@@ -65,6 +66,12 @@ pub use create::{ImageFailure, ImagesToPdfOutcome, images_to_pdf};
 /// M9 public API: PDF to Images (T-CFP-01..05) and PDF to Text (T-CFP-12).
 pub use export::{ExportImageFormat, PdfToImagesOptions, MAX_DPI, MIN_DPI, pdf_to_images};
 pub use text::{PdfToTextOutcome, pdf_to_text};
+
+/// M9 public API: Compress PDF (T-CMP-01..06).
+pub use compress::{
+    CompressOptions, CompressOutcome, CompressQuality, compress_pdf, compress_pdf_to_target,
+    target_size_for_tool,
+};
 
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

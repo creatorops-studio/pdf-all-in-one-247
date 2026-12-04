@@ -251,7 +251,7 @@ fn encode_image(
         }
         ExportImageFormat::Bmp => {
             let rgb = flatten_on_white(&bitmap.rgba);
-            let mut encoder = BmpEncoder::new(&mut buf);
+            let encoder = BmpEncoder::new(&mut buf);
             encoder
                 .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
                 .map_err(|e| format!("BMP encoding failed: {e}"))?;
