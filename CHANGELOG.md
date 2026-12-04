@@ -17,6 +17,71 @@ first.
 
 ---
 
+## 2026-12-04 — M9f: OCR PDF (T-OCR-01) — the last of the 10 MVP tools
+
+- **Engine (`pdf-core` `ocr.rs`, `ocr_pdf`).** Per page, in
+  document order: a page with a real text layer is left exactly
+  as it is (rule 3); other pages are rendered with PDFium (300
+  dpi default) and recognized with the system `tesseract` CLI
+  (TSV output, one row per word with pixel boxes); the words are
+  added as a hidden text layer — a new content stream appended
+  to the page's `/Contents`, drawing the words with rendering
+  mode 3 (invisible, `3 Tr`) at the positions tesseract found
+  them, in a standard Helvetica / WinAnsiEncoding font that needs
+  no embedding. The page's original content is never re-encoded:
+  image XObjects are untouched, so the page displays
+  pixel-identical (verified by a render comparison in the
+  tests). A page with no recognizable words is copied unchanged
+  (rule 4); a failed page is copied unchanged, recorded against
+  that page, and the run continues (rule 6). The document is
+  loaded once, modified in memory, and saved once at the end —
+  a cancelled or failed run writes nothing, and an encrypted or
+  damaged input fails before any recognition (E-06). The output
+  is verified by re-opening it and extracting the new layers.
+- **Team decisions for the UNDETERMINED points (ocr-ai.md):**
+  U-01 default language is `eng` (the user picks from installed
+  tessdata when the M9 options panel ships); a picked language
+  with no installed data fails the run before recognition,
+  naming the language (E-05). U-03: no straightening/rotation
+  before recognition — pages are recognized as they are. U-02:
+  page scope is all pages by default (a `PageSelection` may
+  restrict the run). U-04: bookmarks, annotations, form fields
+  and document properties are preserved — the load-modify-save
+  approach keeps the whole document structure, touching only
+  pages that gain a layer. The engine uses the system tesseract
+  CLI and already-installed tessdata, with no download step in
+  this milestone, so a run with installed data works offline
+  (V-03); the lazy-download UI (T-OTH-02) is a later milestone.
+  Words with no WinAnsi mapping are skipped, never garbled (the
+  hidden layer is WinAnsi; Latin-1 and common punctuation map to
+  their WinAnsi bytes).
+- **New error variant:** `Error::EngineUnavailable { detail }`
+  (kind `"engine_unavailable"`) for a missing tesseract binary
+  or missing language data; the runner maps it to
+  "OCR is unavailable: …".
+- **Runner (`app` `job.rs`).** `is_implemented` adds T-OCR-01;
+  `JobRequest` gains `ocr: Option<OcrOptions>` (`None` = spec
+  defaults: English, 300 dpi, all pages); default output
+  `-ocr.pdf`; the note states how many pages gained a layer,
+  which pages already had text, and which could not be
+  recognized (E-01: "No page needed recognition — every page
+  already has text.").
+- **Tests:** 9 engine tests (`ocr_m9.rs`: 3-page scan gains
+  searchable text with pixel-identical renders, mixed
+  text+scan page (page 1 byte-identical in content), 1-page
+  offline scan, already-searchable no-op, blank page copied
+  unchanged, unknown language / missing tesseract / encrypted
+  input fail before recognition, cancel writes nothing) + 3 job
+  tests (scan round trip with note, already-searchable no-op,
+  unknown language fails).
+- **Fixture lesson (recorded so it is not repeated):** a scan
+  fixture built with `images_to_pdf` sizes pages in pixels
+  (2550x3300 pt), and OCR then renders a 146-megapixel image —
+  it exhausted the VM's memory (OOM kill) and tesseract misread
+  "alpha" as "aloha" on the upscaled render. Scan fixtures are
+  built as Letter pages (612x792 pt) with the picture drawn
+  full-page; the same words then read back exactly.
+
 ## 2026-12-04 — M9e: Protect/Unlock PDF (T-SEC-01/02)
 
 - **Engine (`pdf-core` `security.rs`, `protect_pdf` / `unlock_pdf` /

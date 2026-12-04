@@ -92,6 +92,13 @@ pub enum Error {
     #[error("PDF is not password-protected: {path}")]
     NotProtected { path: PathBuf },
 
+    /// An external engine the operation needs is missing or unusable
+    /// (M9f, T-OCR-01): tesseract is not installed, or the language
+    /// data for a picked language is not installed. The detail is
+    /// plain language for the user (no paths, no secrets).
+    #[error("OCR engine unavailable: {detail}")]
+    EngineUnavailable { detail: String },
+
     /// A password was supplied but it is wrong.
     #[error("wrong password for PDF: {path}")]
     WrongPassword { path: PathBuf },
@@ -122,6 +129,7 @@ impl Error {
             Error::Unparseable { .. } => "unparseable",
             Error::EncryptedNoPassword { .. } => "encrypted_no_password",
             Error::NotProtected { .. } => "not_protected",
+            Error::EngineUnavailable { .. } => "engine_unavailable",
             Error::WrongPassword { .. } => "wrong_password",
             Error::EmptyDocument { .. } => "empty_document",
             Error::Cancelled => "cancelled",

@@ -3548,6 +3548,7 @@ dependencies = [
  "egui_kittest",
  "egui_table",
  "image",
+ "lopdf",
  "pdf-core",
  "rfd",
  "serde",

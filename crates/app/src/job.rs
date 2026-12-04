@@ -183,6 +183,10 @@ pub struct JobRequest {
     /// means "no password supplied yet" — the runner refuses the
     /// run until the M9 options panel supplies one.
     pub unlock_password: Option<String>,
+    /// OCR PDF (T-OCR-01): languages, resolution, page scope.
+    /// `None` means the spec defaults (English, 300 dpi, all
+    /// pages) until the M9 options panel supplies real options.
+    pub ocr: Option<pdf_core::OcrOptions>,
 }
 
 /// A running job: its progress channel, its cancel flag, and its thread.
@@ -499,6 +503,77 @@ fn run_compress(
     }
 }
 
+/// OCR PDF (T-OCR-01, M9f): add a hidden text layer to scanned
+/// pages. The result note states how many pages gained a layer, and
+/// names the pages that were already text or could not be
+/// recognized (ocr-ai.md rules 3–6, edge case E-01).
+fn run_ocr(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed("OCR needs one input file.".to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "OCR needs exactly one input file.".to_string(),
+        ));
+    }
+    let options = req.ocr.clone().unwrap_or_default();
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::ocr_pdf(input, &tmp_path, &options, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.page_count),
+            );
+            let mut note = String::new();
+            if outcome.ocr_pages.is_empty() && outcome.failed_pages.is_empty() {
+                note.push_str(
+                    "No page needed recognition — every page already has text.",
+                );
+            } else {
+                note.push_str(&format!(
+                    "OCR added a hidden text layer to {} page{}.",
+                    outcome.ocr_pages.len(),
+                    if outcome.ocr_pages.len() == 1 { "" } else { "s" }
+                ));
+            }
+            if !outcome.skipped_text_pages.is_empty() {
+                note.push_str(&format!(
+                    " {} page{} already had text and {} left unchanged.",
+                    outcome.skipped_text_pages.len(),
+                    if outcome.skipped_text_pages.len() == 1 { "" } else { "s" },
+                    if outcome.skipped_text_pages.len() == 1 { "was" } else { "were" }
+                ));
+            }
+            if !outcome.failed_pages.is_empty() {
+                note.push_str(&format!(
+                    " {} page{} could not be recognized and {} copied unchanged.",
+                    outcome.failed_pages.len(),
+                    if outcome.failed_pages.len() == 1 { "" } else { "s" },
+                    if outcome.failed_pages.len() == 1 { "was" } else { "were" }
+                ));
+            }
+            output.note = Some(note);
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+    }
+}
+
 /// Protect PDF (T-SEC-01, M9e): lock the file with a password.
 /// The result note states the output is password-protected and
 /// names the strength (security.md cross-cutting rule 5). The
@@ -643,8 +718,9 @@ fn inputs_are_pdfs(tool_id: &str) -> bool {
 /// adds Compress (T-CMP-01); the target-size variants (T-CMP-02..06)
 /// share its engine and are exercised by engine tests, but have no
 /// registry entry yet, so no tool id maps to them here. M9e adds
-/// Protect (T-SEC-01) and Unlock (T-SEC-02). The remaining M9 tools
-/// arrive in later M9 milestones.
+/// Protect (T-SEC-01) and Unlock (T-SEC-02). M9f adds OCR PDF
+/// (T-OCR-01) — the last of the 10 MVP tools. The remaining M9 work
+/// is the options panels (M9g).
 pub fn is_implemented(tool_id: &str) -> bool {
     matches!(
         tool_id,
@@ -664,6 +740,7 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-CMP-01"
             | "T-SEC-01"
             | "T-SEC-02"
+            | "T-OCR-01"
     )
 }
 
@@ -704,6 +781,7 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-ORG-03" | "T-ORG-04" => ("-organized", "pdf"), // Organize
         "T-SEC-01" => ("-protected", "pdf"),  // Protect
         "T-SEC-02" => ("-unlocked", "pdf"),   // Unlock
+        "T-OCR-01" => ("-ocr", "pdf"),        // OCR PDF
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
         "T-C2P-04" | "T-C2P-11" => ("-images", "pdf"), // Images to PDF
         "T-CFP-01" => ("-1", "jpg"),         // PDF to JPG (first page)
@@ -792,6 +870,9 @@ pub fn map_error(e: &pdf_core::Error) -> String {
                 "\"{}\" has no password to remove.",
                 display_name(path)
             )
+        }
+        pdf_core::Error::EngineUnavailable { detail } => {
+            format!("OCR is unavailable: {}", detail)
         }
         pdf_core::Error::WrongPassword { path, .. } => {
             format!("The password for \"{}\" is wrong.", display_name(path))
@@ -1347,6 +1428,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
             "T-CMP-01" => run_compress(&req, &tx, &cancel_worker),
             "T-SEC-01" => run_protect(&req, &tx, &cancel_worker),
             "T-SEC-02" => run_unlock(&req, &tx, &cancel_worker),
+            "T-OCR-01" => run_ocr(&req, &tx, &cancel_worker),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -1373,6 +1455,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use image::ImageEncoder;
 
     #[test]
     fn default_output_name_merge() {
@@ -1518,14 +1601,14 @@ mod tests {
         for done in [
             "T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-03", "T-ORG-04", "T-C2P-04", "T-C2P-11",
             "T-CFP-01", "T-CFP-02", "T-CFP-03", "T-CFP-04", "T-CFP-05", "T-CFP-12", "T-CMP-01",
-            "T-SEC-01", "T-SEC-02",
+            "T-SEC-01", "T-SEC-02", "T-OCR-01",
         ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
         for other in ["T-CFP-06", "T-CFP-07", "T-EDT-01"] {
             assert!(
                 !is_implemented(other),
-                "{} must not be implemented in M9e",
+                "{} must not be implemented in M9f",
                 other
             );
         }
@@ -1597,6 +1680,7 @@ mod tests {
             compress: None,
             protect: None,
             unlock_password: None,
+            ocr: None,
         }
     }
 
@@ -2202,6 +2286,163 @@ mod tests {
                 assert!(!dir.join("in-unlocked.pdf").exists());
             }
             other => panic!("unlock of an unprotected file must fail, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Build a 1-page Letter scan PDF from the first page of the
+    /// 3-page text fixture: render it at 300 dpi, draw the picture
+    /// full-page into a 612x792 pt page. (Built here with lopdf so
+    /// the page stays Letter — `images_to_pdf` would size the page
+    /// in pixels and the OCR render would explode.)
+    fn make_scan_pdf(dir: &Path) -> PathBuf {
+        let text_pdf = fixture("spike-b-base-3page.pdf");
+        let bitmap = pdf_core::render::render_page_rgba(&text_pdf, 0, 300.0).unwrap();
+        let mut png_buf = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png_buf)
+            .write_image(
+                &bitmap.rgba,
+                bitmap.width,
+                bitmap.height,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        let rgb = image::load_from_memory(&png_buf).unwrap().to_rgb8();
+        let (width_px, height_px) = rgb.dimensions();
+        let mut doc = lopdf::Document::with_version("1.7");
+        let mut img_dict = lopdf::Dictionary::new();
+        img_dict.set(b"Type", lopdf::Object::Name(b"XObject".to_vec()));
+        img_dict.set(b"Subtype", lopdf::Object::Name(b"Image".to_vec()));
+        img_dict.set(b"Width", lopdf::Object::Integer(width_px as i64));
+        img_dict.set(b"Height", lopdf::Object::Integer(height_px as i64));
+        img_dict.set(b"BitsPerComponent", lopdf::Object::Integer(8));
+        img_dict.set(b"ColorSpace", lopdf::Object::Name(b"DeviceRGB".to_vec()));
+        let mut img_stream = lopdf::Stream::new(img_dict, rgb.into_raw());
+        let _ = img_stream.compress();
+        let image_id = doc.add_object(img_stream);
+        let content = b"q 612 0 0 792 0 0 cm /Im1 Do Q".to_vec();
+        let mut content_stream = lopdf::Stream::new(lopdf::Dictionary::new(), content);
+        let _ = content_stream.compress();
+        let content_id = doc.add_object(content_stream);
+        let page_id = doc.add_object(lopdf::Object::Dictionary({
+            let mut d = lopdf::Dictionary::new();
+            d.set(b"Type", lopdf::Object::Name(b"Page".to_vec()));
+            d.set(
+                b"MediaBox",
+                lopdf::Object::Array(vec![
+                    lopdf::Object::Integer(0),
+                    lopdf::Object::Integer(0),
+                    lopdf::Object::Integer(612),
+                    lopdf::Object::Integer(792),
+                ]),
+            );
+            d.set(
+                b"Resources",
+                lopdf::Object::Dictionary({
+                    let mut r = lopdf::Dictionary::new();
+                    r.set(
+                        b"XObject",
+                        lopdf::Object::Dictionary({
+                            let mut x = lopdf::Dictionary::new();
+                            x.set(b"Im1", lopdf::Object::Reference(image_id));
+                            x
+                        }),
+                    );
+                    r
+                }),
+            );
+            d.set(b"Contents", lopdf::Object::Reference(content_id));
+            d
+        }));
+        let pages_id = doc.add_object(lopdf::Object::Dictionary({
+            let mut d = lopdf::Dictionary::new();
+            d.set(b"Type", lopdf::Object::Name(b"Pages".to_vec()));
+            d.set(
+                b"Kids",
+                lopdf::Object::Array(vec![lopdf::Object::Reference(page_id)]),
+            );
+            d.set(b"Count", lopdf::Object::Integer(1));
+            d
+        }));
+        if let Ok(page) = doc.get_dictionary_mut(page_id) {
+            page.set(b"Parent", lopdf::Object::Reference(pages_id));
+        }
+        let catalog_id = doc.add_object(lopdf::Object::Dictionary({
+            let mut d = lopdf::Dictionary::new();
+            d.set(b"Type", lopdf::Object::Name(b"Catalog".to_vec()));
+            d.set(b"Pages", lopdf::Object::Reference(pages_id));
+            d
+        }));
+        doc.trailer.set(b"Root", lopdf::Object::Reference(catalog_id));
+        doc.max_id = doc.objects.keys().map(|(n, _)| *n).max().unwrap_or(0);
+        let scan = dir.join("scan.pdf");
+        doc.save(&scan).expect("save scan pdf");
+        assert!(
+            pdf_core::render::page_text(&scan, 0).unwrap().trim().is_empty(),
+            "scan fixture must have no text layer"
+        );
+        scan
+    }
+
+    #[test]
+    fn start_job_ocr_scan_gains_searchable_text() {
+        // A 1-page scan through the job runner: the output is
+        // named `-ocr.pdf`, the note states a hidden layer was
+        // added, and the page's words are searchable.
+        let dir = unique_temp_dir("ocr-job");
+        let input = make_scan_pdf(&dir);
+        let req = base_request("T-OCR-01", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-ocr.pdf");
+                assert_eq!(outputs[0].pages, Some(1));
+                let note = outputs[0].note.as_ref().expect("ocr note");
+                assert!(note.contains("hidden text layer"), "note: {note}");
+                let text = pdf_core::render::page_text(&outputs[0].path, 0)
+                    .unwrap()
+                    .to_lowercase();
+                assert!(text.contains("alpha"), "missing 'alpha': {text:?}");
+            }
+            other => panic!("ocr job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_ocr_already_searchable_reports_noop() {
+        let dir = unique_temp_dir("ocr-job-noop");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let req = base_request("T-OCR-01", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                let note = outputs[0].note.as_ref().expect("ocr note");
+                assert!(
+                    note.contains("No page needed recognition"),
+                    "note: {note}"
+                );
+            }
+            other => panic!("ocr of a text pdf should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_ocr_unknown_language_fails() {
+        let dir = unique_temp_dir("ocr-job-lang");
+        let input = make_scan_pdf(&dir);
+        let mut req = base_request("T-OCR-01", vec![input], &dir);
+        let mut options = pdf_core::OcrOptions::default();
+        options.languages = vec!["zzz".to_string()];
+        req.ocr = Some(options);
+        match run_to_end(start_job(req)) {
+            JobMsg::Failed { message } => {
+                assert!(message.contains("zzz"), "message: {message}");
+                assert!(!dir.join("in-ocr.pdf").exists());
+            }
+            other => panic!("ocr with an unknown language must fail, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

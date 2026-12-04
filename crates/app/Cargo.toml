@@ -27,6 +27,7 @@ image.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+lopdf.workspace = true
 # egui + image are also regular dependencies; integration tests link only
 # the lib target plus dev-dependencies, so they need them listed here too
 # (spike C: epaint shaping probes + kittest screenshot saves).

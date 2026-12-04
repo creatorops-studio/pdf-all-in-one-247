@@ -36,6 +36,7 @@ pub mod create;
 pub mod document;
 pub mod error;
 pub mod export;
+pub mod ocr;
 pub mod organize;
 pub mod pages;
 pub mod render;
@@ -78,6 +79,9 @@ pub use compress::{
 pub use security::{
     EncryptionStrength, ProtectOutcome, UnlockOutcome, is_protected, protect_pdf, unlock_pdf,
 };
+
+/// M9 public API: OCR PDF (T-OCR-01).
+pub use ocr::{OcrOptions, OcrOutcome, ocr_pdf};
 
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

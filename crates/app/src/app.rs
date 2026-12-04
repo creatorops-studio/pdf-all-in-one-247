@@ -689,6 +689,9 @@ impl PdfApp {
             // `None` rather than running without a password.
             protect: None,
             unlock_password: None,
+            // M9f: `None` OCR means the spec defaults (English,
+            // 300 dpi, all pages).
+            ocr: None,
         };
         self.job = Some(RunningJob {
             tool_id,
