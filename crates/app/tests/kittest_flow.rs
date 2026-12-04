@@ -15,19 +15,24 @@
 //! egui_kittest flow test (spike E, spec/ui-spec.md §9.3 T1 shape).
 //!
 //! Home → open the Merge tool page by clicking its Most Popular card →
-//! add two fake file entries → run the fake job → assert the result
-//! panel appears. Also checks the 1280×800 above-the-fold requirement
-//! (§4.9) from the layout measurements the app records, and the command
-//! palette (Ctrl+K, filter, Enter, Escape) in a second test.
+//! add two real fixture PDFs → run the real Merge job → assert the
+//! result panel appears with a real output file. Also checks the
+//! 1280×800 above-the-fold requirement (§4.9) from the layout
+//! measurements the app records, and the command palette (Ctrl+K,
+//! filter, Enter, Escape) in a second test.
 //!
 //! The tests run headless: no display, no window, no GPU. `cargo test`
-//! is the proof. The fake job runs on a real worker thread in real time
-//! (~2.5 s), so the tests step the harness while sleeping between steps.
+//! is the proof. Jobs run on a real worker thread in real time, so the
+//! tests step the harness while sleeping between steps. Jobs run
+//! against temp-directory copies of the fixtures, never the fixtures
+//! in place, and usage data goes to a temp file (hermetic, §9.3).
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use egui_kittest::{kittest::Queryable, Harness};
+use egui_kittest::{Harness, kittest::Queryable};
 use pdf_all_in_one_247::app::{PdfApp, Screen};
+use tempfile::TempDir;
 
 /// Step the harness until `cond` holds or the timeout expires.
 /// The fake job needs real time, so sleep between steps.
@@ -58,9 +63,31 @@ fn harness_1280x800() -> Harness<'static, PdfApp> {
         .build_eframe(|_cc| PdfApp::default())
 }
 
+/// Copy a repo fixture into the temp dir and return its new path.
+fn copy_fixture(dir: &TempDir, name: &str) -> PathBuf {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name);
+    assert!(src.exists(), "fixture missing: {}", src.display());
+    let dest = dir.path().join(name);
+    std::fs::copy(&src, &dest).expect("copy fixture");
+    dest
+}
+
+/// Point a fresh app at a temp usage file and a temp output folder, so
+/// the test is hermetic (never the real usage file, never the repo
+/// fixtures directory as an output folder).
+fn use_temp_state(harness: &mut Harness<'_, PdfApp>, dir: &TempDir) {
+    let app = harness.state_mut();
+    app.use_test_usage(dir.path().join("usage.json"));
+    app.set_output_dir_for_test(dir.path().to_path_buf());
+}
+
 #[test]
 fn home_above_the_fold_at_1280x800() {
+    let dir = TempDir::new().expect("tempdir");
     let mut harness = harness_1280x800();
+    use_temp_state(&mut harness, &dir);
     harness.step();
     harness.step();
     let m = harness.state().measurements();
@@ -89,7 +116,9 @@ fn home_above_the_fold_at_1280x800() {
 
 #[test]
 fn home_to_merge_run_to_result() {
+    let dir = TempDir::new().expect("tempdir");
     let mut harness = harness_1280x800();
+    use_temp_state(&mut harness, &dir);
     harness.step();
     assert_eq!(harness.state().screen(), Screen::Home);
 
@@ -108,38 +137,62 @@ fn home_to_merge_run_to_result() {
     assert_eq!(harness.state().screen(), Screen::Tool("T-ORG-01"));
 
     // Run is refused until the minimum input is met (Merge: 2 files).
-    assert!(!harness.state_mut().start_run(), "Run with 0 files must fail");
-    harness.state_mut().add_fake_file("T-ORG-01", "a.pdf", 100_000);
+    assert!(
+        !harness.state_mut().start_run(),
+        "Run with 0 files must fail"
+    );
+    let a = copy_fixture(&dir, "spike-b-base-2page.pdf");
+    harness.state_mut().add_paths("T-ORG-01", vec![a]);
     harness.step();
-    assert!(!harness.state_mut().start_run(), "Run with 1 file must fail");
-    harness.state_mut().add_fake_file("T-ORG-01", "b.pdf", 200_000);
+    assert!(
+        !harness.state_mut().start_run(),
+        "Run with 1 file must fail"
+    );
+    // The second input is the 200-page fixture, so the merge takes
+    // long enough for the second-start refusal below to land mid-run.
+    let b = copy_fixture(&dir, "spike-b-big-200page.pdf");
+    harness.state_mut().add_paths("T-ORG-01", vec![b]);
     harness.step();
     assert_eq!(harness.state().files_for("T-ORG-01").len(), 2);
 
     // Start the job; a second start while it runs must be refused.
-    assert!(harness.state_mut().start_run(), "Run with 2 files must start");
+    assert!(
+        harness.state_mut().start_run(),
+        "Run with 2 files must start"
+    );
     assert!(harness.state().job_running());
     assert!(
         !harness.state_mut().start_run(),
         "a second Run while one runs must be refused"
     );
 
-    // Wait for the fake job (~2.5 s) to finish and show the result panel.
-    let done = step_until(&mut harness, Duration::from_secs(10), |app| {
+    // Wait for the real Merge job to finish and show the result panel.
+    let done = step_until(&mut harness, Duration::from_secs(60), |app| {
         app.result_for("T-ORG-01").is_some()
     });
-    assert!(done, "result panel did not appear within 10 s");
+    assert!(done, "result panel did not appear within 60 s");
     assert!(!harness.state().job_running());
-    let result = harness.state().result_for("T-ORG-01").unwrap();
-    assert_eq!(result.output_name, "merged.pdf");
+    let result = harness.state().result_for("T-ORG-01").unwrap().clone();
+    // The output name is derived from the first input (§5.3).
+    assert_eq!(result.output_name, "spike-b-base-2page-merged.pdf");
     assert!(result.output_size > 0);
+    assert_eq!(result.pages, Some(202));
+    assert!(
+        result.path.exists(),
+        "output file must exist: {}",
+        result.path.display()
+    );
+    assert_eq!(result.path.parent().unwrap(), dir.path());
 
     // The result panel is visible: its heading and actions are in the tree.
     harness.step();
     // The heading text also appears inside the status notice, so the
     // query matches more than one node — assert at least one exists.
     assert!(
-        harness.query_all_by_label_contains("Done — your file is ready").count() >= 1,
+        harness
+            .query_all_by_label_contains("Done — your file is ready")
+            .count()
+            >= 1,
         "result panel heading not found"
     );
     assert!(
@@ -150,24 +203,42 @@ fn home_to_merge_run_to_result() {
 
 #[test]
 fn cancel_returns_to_ready_state() {
+    // Cancel is exercised on Merge (the only tool with a real runner
+    // in M7): the 200-page fixture first, so the merge takes long
+    // enough for the cancel to land mid-run.
+    let dir = TempDir::new().expect("tempdir");
     let mut harness = harness_1280x800();
+    use_temp_state(&mut harness, &dir);
     harness.step();
-    harness.state_mut().open_tool("T-CMP-01");
-    harness.state_mut().add_fake_file("T-CMP-01", "doc.pdf", 500_000);
+    harness.state_mut().open_tool("T-ORG-01");
+    let big = copy_fixture(&dir, "spike-b-big-200page.pdf");
+    let small = copy_fixture(&dir, "spike-b-base-3page.pdf");
+    harness.state_mut().add_paths("T-ORG-01", vec![big, small]);
     harness.step();
     assert!(harness.state_mut().start_run());
     assert!(harness.state().job_running());
     harness.state_mut().cancel_run();
-    let stopped = step_until(&mut harness, Duration::from_secs(5), |app| {
-        !app.job_running() && app.result_for("T-CMP-01").is_none()
+    let stopped = step_until(&mut harness, Duration::from_secs(60), |app| {
+        !app.job_running() && app.result_for("T-ORG-01").is_none()
     });
     assert!(stopped, "cancel did not stop the job");
-    // The page is ready again: a fresh Run can start.
-    assert!(harness.state_mut().start_run(), "Run after cancel must start");
-    let done = step_until(&mut harness, Duration::from_secs(10), |app| {
-        app.result_for("T-CMP-01").is_some()
+    // No output file left behind, and the page is ready again: a fresh
+    // Run can start and finishes (203 pages).
+    assert!(
+        !dir.path().join("spike-b-big-200page-merged.pdf").exists(),
+        "cancel must not leave an output file"
+    );
+    assert!(
+        harness.state_mut().start_run(),
+        "Run after cancel must start"
+    );
+    let done = step_until(&mut harness, Duration::from_secs(60), |app| {
+        app.result_for("T-ORG-01").is_some()
     });
     assert!(done, "re-run after cancel did not finish");
+    let result = harness.state().result_for("T-ORG-01").unwrap().clone();
+    assert_eq!(result.pages, Some(203));
+    assert!(result.path.exists());
 }
 
 #[test]
@@ -177,8 +248,8 @@ fn real_pdf_page_count_and_thumbnail() {
     // bitmap (pdf-core -> PDFium) to arrive on worker threads.
     // Needs PDFIUM_LIB pointing at a libpdfium.so (see render_smoke.rs);
     // without it the test asserts the honest failure state instead.
-    let pdf = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/text-4rot.pdf");
+    let pdf =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/text-4rot.pdf");
     assert!(pdf.exists(), "fixture missing: {}", pdf.display());
 
     let mut harness = harness_1280x800();
@@ -228,7 +299,10 @@ fn command_palette_ctrl_k_filter_enter_escape() {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
     harness.step();
     harness.step();
-    assert!(harness.state().palette_open(), "Ctrl+K must open the palette");
+    assert!(
+        harness.state().palette_open(),
+        "Ctrl+K must open the palette"
+    );
 
     // Typing filters: "com" matches Compress (and "Combine PDFs into one"
     // is a chip label, not a palette row — the palette shows tools).

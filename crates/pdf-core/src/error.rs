@@ -19,6 +19,8 @@
 //! that becomes a user-visible message — never a panic and never a
 //! silent failure (spec/architecture-spec.md §2.6 rule 5).
 
+use std::path::PathBuf;
+
 use thiserror::Error;
 
 /// Errors returned by `pdf-core` operations.
@@ -51,3 +53,72 @@ pub enum PdfCoreError {
 
 /// Shorthand result type for `pdf-core`.
 pub type Result<T> = std::result::Result<T, PdfCoreError>;
+
+/// Typed errors for `pdf-core` operations (M7).
+///
+/// This is the error type the document/page operations return. The variants
+/// are part of the cross-agent API: other agents match on them, so they must
+/// not be renamed. `PdfCoreError` above is kept for the pre-existing
+/// `render` module, which uses it; it is not part of the M7 API.
+///
+/// Display wording here is diagnostic (for logs), not user-facing copy —
+/// the app layer maps `kind()` to plain language.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The file could not be opened or read (missing file, permission denied,
+    /// I/O failure while reading or writing).
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// The file is not a PDF (bad or missing `%PDF-` magic header).
+    #[error("not a PDF file: {path}")]
+    NotPdf { path: PathBuf },
+
+    /// The file looks like a PDF but cannot be parsed into a usable document
+    /// (truncated, damaged, or structurally broken beyond recovery).
+    #[error("could not parse PDF {path}: {detail}")]
+    Unparseable { path: PathBuf, detail: String },
+
+    /// The document is encrypted and no password was supplied.
+    /// (Spike B mandatory rule 2: a plain lopdf load of an encrypted file
+    /// succeeds but yields zero objects, so encryption is detected first
+    /// and reported here instead of returning an empty document.)
+    #[error("PDF is encrypted and no password was supplied: {path}")]
+    EncryptedNoPassword { path: PathBuf },
+
+    /// A password was supplied but it is wrong.
+    #[error("wrong password for PDF: {path}")]
+    WrongPassword { path: PathBuf },
+
+    /// The document parsed but has no usable pages (zero-page document, or
+    /// no catalog — e.g. a truncated file lopdf "recovered" as an empty
+    /// shell). See architecture-spec §9.2 as amended by spike B.
+    #[error("PDF has no pages: {path}")]
+    EmptyDocument { path: PathBuf },
+
+    /// The operation was cancelled via the caller's cancellation flag.
+    #[error("operation cancelled")]
+    Cancelled,
+
+    /// Any other error reported by the underlying PDF engine (lopdf).
+    #[error("PDF engine error: {0}")]
+    Lopdf(#[from] lopdf::Error),
+}
+
+impl Error {
+    /// Stable machine-readable kind string for this error, for the app
+    /// layer to map to plain-language messages. One string per variant;
+    /// these strings are part of the API and must not change.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Error::Io(_) => "io",
+            Error::NotPdf { .. } => "not_pdf",
+            Error::Unparseable { .. } => "unparseable",
+            Error::EncryptedNoPassword { .. } => "encrypted_no_password",
+            Error::WrongPassword { .. } => "wrong_password",
+            Error::EmptyDocument { .. } => "empty_document",
+            Error::Cancelled => "cancelled",
+            Error::Lopdf(_) => "lopdf",
+        }
+    }
+}

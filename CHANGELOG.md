@@ -17,6 +17,96 @@ first.
 
 ---
 
+## 2026-12-04 — M7: shell + registry + job runner running (Merge end to end)
+
+- **Registry complete per ui-spec §3.7.** 10 new MVP entries
+  (T-ORG-03, T-ORG-04, T-SEC-01, T-SEC-02, T-C2P-11, T-CFP-02–06);
+  synonyms ≥4/tool; Vietnamese search keys for every tool;
+  diacritic-fold helper + per-word Damerau-Levenshtein ≤1 typo
+  tolerance (fuzzy tiered below exact, §3.4); `search_tools_boosted`
+  + `empty_query_groups` with the exact contracted signatures.
+  Category verification vs §2.7: **0 mismatches** (incl. T-OCR-01
+  "Optimize & Repair", T-EDT-07, T-CFP-07, T-C2P-04).
+- **Decision (coordinator, recorded here): T-EDT-01 keeps the name
+  "Edit PDF".** inventory.md is the ONLY place using "PDF Editor"
+  among the 12 (the other 11 inventory names match the registry
+  exactly); §4.5 Most Popular, i18n.rs and spike E all use "Edit PDF".
+  No boss question needed — a naming discrepancy in the spec, not a
+  product decision.
+- **Decision (coordinator): `empty_query_groups` dedupes.** A tool in
+  both Favourites and Recently used shows once, in Favourites
+  (highest-priority group). The spec is silent; showing the same tool
+  twice in one palette is clearly unintended. The Most Popular six
+  stay complete by design (§4.5) even when they overlap the usage
+  groups.
+- **Known gap: category-name search (§3.3 rank 5) NOT implemented.**
+  Spec rank 5 returns a group heading (a UI concept); it does not fit
+  the `search_tools` return type. Left for a parent decision on M8.
+- **"Did you mean" (§3.6) is now reachable.** New pure function
+  `registry::suggest_tools`: closest tools by minimum
+  Damerau-Levenshtein distance (≤2) over folded name/keyword/synonym/
+  format words, ranked by (distance, registry order); queries shorter
+  than 3 chars never suggest (noise guard). One typo is already a
+  search hit (§3.4), so this band covers the second typo. The palette
+  calls it when the boosted search returns zero rows.
+- **Real job runner (arch §2.2, ui-spec §5.4/§5.5, organize §0.3
+  rules 2, 3, 5, 6, 7, 10).** `JobMsg::{Progress, Done, Failed,
+  Cancelled}`; temp file + rename discipline (`.pdf-all-in-one-247-
+  <random>.tmp`); output naming derived from the first input + suffix
+  (§0.3 rule 5) with visible collision suffix " (2)" (arch §2.2);
+  cancel/failure leave no partial output; real result actions Open /
+  Show in folder / Save as; Continue-with driven by registry types
+  with §5.5 defaults; recents/favourites persisted (Layer 5 JSON
+  `usage.json`); German layout fixes from spike C (chips wrap, grid
+  `wrap_text`). `start_fake_job` + `add_fake_file` deleted.
+- **First real operation wired: Merge minimal.** `pdf_core::
+  merge_pdfs` validates all inputs first via `open_and_validate`
+  (spike-B rules: encrypted only via the password path, post-load
+  validation catalog present + ≥1 page); progress per file; cancel
+  before each file → `Err(Cancelled)`; same file twice = two copies;
+  stored `/Rotate` preserved (`[90, 180, 270, 0]` verified).
+  **Golden SHA-256 (merge 2+3 pages, pinned in test):
+  `8eb99981accca1c802b09b60959ed6d2c08d56d66cc5f404a5068188b6b359c5`.**
+  Merge 3+2 reproduces spike B's published hash `c1b858b1…ccbbf`
+  exactly (independent validation). Deterministic, byte-identical.
+- **Merge is end to end in the UI; other tools show a plain "not
+  built yet — arrives with M8/M9" notice on Run.** No fake job
+  anywhere. Open = open with the OS default app — **PROVISIONAL**
+  (the in-app viewer is not built; recorded here, not hidden).
+- **Merge blank-separator checkbox is disabled with a short reason**
+  ("Blank pages between files are not available yet."). The M7 merge
+  engine has no blank-page parameter; an option that does nothing is
+  a defect (§5.3). M8 wires it (needs a pdf-core API decision).
+- **Tests rewritten from fake files to real temp fixtures.**
+  `kittest_flow.rs` (5 tests) and `kittest_rtl.rs` (7 tests) now run
+  the real Merge job on temp copies of the fixtures, with a temp
+  usage file and temp output dir (hermetic, §9.3). The Arabic merge
+  test asserts a real 5-page `a-merged.pdf`; the German chips test
+  now ASSERTS zero overflow (fix already in place, 0 px). Cancel
+  test merges 200+3 pages, cancels mid-run, asserts no output file,
+  re-runs to Done (203 pages).
+- **Verification (2026-12-04, coordinator): `cargo check --workspace`
+  PASS** (only the 5 known unused-dependency warnings, declared early
+  for M7–M9: egui_table, tracing-subscriber, krilla, printpdf,
+  tracing); **`cargo test --workspace` 59/59 PASS** (app lib 22 —
+  incl. the new `suggest_tools` test — kittest_flow 5, kittest_m7 8,
+  kittest_rtl 7, pdf-core merge_m7 16, render_smoke 1).
+- **Known gaps / later cleanups (not blocking M7):** two error types
+  coexist (`PdfCoreError` old in render.rs + new `Error`) — unify
+  later; `EncryptedNoPassword`/`WrongPassword` implemented but
+  untested (no committed encrypted fixture — spike B §6.7 gap; the
+  on-the-fly in-test encryption was skipped as not worth the
+  ~100-line lopdf setup for a 3-line branch); hand-rolled SHA-256 in
+  tests (~90 lines, verified by known vectors + spike-B cross-check)
+  — replace with the `sha2` dev-dep in a later cleanup; empty input
+  list → `Error::EmptyDocument` (app layer enforces min 2);
+  `render.rs`/`render_smoke.rs` have pre-existing fmt drift at HEAD,
+  left as-is; §3.6 format-not-supported statement NOT built; Recent
+  Files Repeat action (§4.7) + frequent-tool promotion UI (§6.3) not
+  built (only `dismissed_promotion` storage); new M7 strings
+  English-only (i18n.rs out of scope); localised
+  `output_folder_label` no longer used for the folder row.
+
 ## 2026-12-04 — Spike C verdict: egui RTL GO (U12 resolved)
 
 - **Verdict: GO for egui RTL as specified (U12 resolved: GO).**

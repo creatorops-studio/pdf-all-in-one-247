@@ -16,9 +16,10 @@
 //!
 //! Layer 1 (UI shell, egui/eframe) + Layer 2 (tool orchestration) live
 //! in this crate. The shell is the egui prototype of spike E
-//! (docs/spike-e-egui-proto.md): Home, command palette, one per-tool page
-//! pattern, a fake async job, an rfd file picker, and a real PDFium
-//! thumbnail through `pdf-core`.
+//! (docs/spike-e-egui-proto.md), with the M7 real job runner:
+//! Home, command palette, one per-tool page pattern, a real async job
+//! runner (Layer 2) that runs Merge end to end through `pdf-core`, an
+//! rfd file picker, and a real PDFium thumbnail through `pdf-core`.
 //!
 //! `--headless` runs a smoke check without opening a window (registry
 //! loads, no window is created) and exits 0. The real headless UI proof
@@ -65,7 +66,10 @@ fn main() {
                 Some("split") => Some("T-ORG-02"),
                 Some("pdf-to-word") => Some("T-CFP-07"),
                 Some(other) => {
-                    eprintln!("Unknown --tool {:?} (merge, compress, split, pdf-to-word).", other);
+                    eprintln!(
+                        "Unknown --tool {:?} (merge, compress, split, pdf-to-word).",
+                        other
+                    );
                     std::process::exit(2);
                 }
                 None => {

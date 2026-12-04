@@ -23,21 +23,23 @@
 //! threads via `crate::job`.
 //!
 //! Prototype scope (spike E): one real tool page pattern shared by all
-//! stub tools, a fake async job, a real rfd file picker, a real PDFium
+//! tools, a real async job runner (M7: Merge only — other tools report
+//! themselves as not built yet), a real rfd file picker, a real PDFium
 //! thumbnail for the first PDF, and a working command palette. All
 //! display wording is freshly composed for this application.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use crate::dialogs;
 use crate::i18n::{self, Language};
-use crate::job::{self, JobHandle, JobMsg};
+use crate::job::{self, JobHandle, JobMsg, JobRequest};
 use crate::registry::{
-    self, search_tools, tool_by_id, CATEGORIES, MOST_POPULAR, TOOLS,
+    self, CATEGORIES, MOST_POPULAR, TOOLS, empty_query_groups, search_tools_boosted, tool_by_id,
 };
+use crate::storage;
 
 /// One file listed on a tool page (ui-spec §5.2).
 #[derive(Debug, Clone)]
@@ -50,11 +52,15 @@ pub struct InputFile {
     pub pages: Option<u32>,
 }
 
-/// Result of a (fake) successful run, shown in the result panel (§5.5).
+/// Result of a successful run, shown in the result panel (§5.5).
+/// The path is the real output file on disk; `pages` is the output
+/// page count where the tool produces pages.
 #[derive(Debug, Clone)]
 pub struct JobResult {
     pub output_name: String,
+    pub path: PathBuf,
     pub output_size: u64,
+    pub pages: Option<usize>,
 }
 
 /// A running job: the worker handle plus the progress shown so far.
@@ -115,6 +121,42 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+/// Plain-English relative time for a Recent Files row (§4.7):
+/// "just now", "5 minutes ago", "3 hours ago", "2 days ago".
+/// English only in M7 — the same standing limitation as the spike's
+/// other unlocalised strings (see `i18n.rs` module docs).
+pub fn relative_time(unix: u64) -> String {
+    let secs = storage::now_unix().saturating_sub(unix);
+    if secs < 60 {
+        "just now".to_string()
+    } else if secs < 3_600 {
+        let m = secs / 60;
+        format!("{} minute{} ago", m, if m == 1 { "" } else { "s" })
+    } else if secs < 86_400 {
+        let h = secs / 3_600;
+        format!("{} hour{} ago", h, if h == 1 { "" } else { "s" })
+    } else {
+        let d = secs / 86_400;
+        format!("{} day{} ago", d, if d == 1 { "" } else { "s" })
+    }
+}
+
+/// One "Continue with" action (§5.5): another tool, or Save — the
+/// Save-as action, not a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContinueAction {
+    Tool(&'static str),
+    SaveAs,
+}
+
+/// One row in the palette: a small group heading, or a tool.
+/// (The group labels come from the registry: "Favourites",
+/// "Recently used", "Most Popular" — ui-spec §3.6.)
+enum PaletteRow {
+    Heading(&'static str),
+    Tool(&'static registry::Tool),
+}
+
 pub struct PdfApp {
     screen: Screen,
     /// Files per tool page, keyed by tool id. Adding files never clears
@@ -156,6 +198,29 @@ pub struct PdfApp {
     compress_smaller: bool,
     /// Output file name field, pre-filled with a sensible default (§5.3).
     output_name: String,
+    /// Whether the user has typed a custom output name. A user-edited
+    /// name is never overwritten by the automatic pre-fill.
+    output_name_edited: bool,
+    /// Output folder chosen by the user ("Choose folder"). `None` means
+    /// the default: the first input's parent folder, or the home
+    /// folder when no files are listed yet. Changing it only affects
+    /// the next Run.
+    output_dir: Option<PathBuf>,
+    /// Receiver for the native folder picker (rfd, worker thread).
+    folder_rx: Option<Receiver<Option<PathBuf>>>,
+    /// Receiver for the native save dialog (rfd, worker thread).
+    save_as_rx: Option<Receiver<Option<PathBuf>>>,
+    /// The result a pending Save-as dialog is saving a copy of.
+    save_as_for: Option<JobResult>,
+    /// The last run failure, shown in the result area with a retry
+    /// action (§5.4). `None` when the last run did not fail.
+    last_error: Option<String>,
+    /// Persisted usage data: favourites, recently used tools, recent
+    /// files, dismissed promotions (Layer 5, `crate::storage`).
+    usage: storage::Usage,
+    /// Test hook (M7): when set, usage data is stored at this path
+    /// instead of the real location, so tests stay hermetic.
+    usage_path_override: Option<PathBuf>,
     /// One-line notice shown on the current screen (stubs, refusals).
     notice: String,
     /// Interface language (spike C: English / Arabic / German).
@@ -167,10 +232,20 @@ pub struct PdfApp {
 
 impl Default for PdfApp {
     fn default() -> Self {
+        // Usage data is loaded from disk at startup (§6): favourites,
+        // recently used tools, and recent files survive restarts. A
+        // missing or corrupt file loads as empty — never a crash.
+        // Only registry-known ids enter the live favourites set.
+        let usage = storage::load();
+        let favourites: HashSet<&'static str> = usage
+            .favourites
+            .iter()
+            .filter_map(|id| tool_by_id(id).map(|t| t.id))
+            .collect();
         Self {
             screen: Screen::Home,
             tool_files: HashMap::new(),
-            favourites: HashSet::new(),
+            favourites,
             results: HashMap::new(),
             job: None,
             picker_rx: None,
@@ -188,6 +263,14 @@ impl Default for PdfApp {
             merge_blank_separator: false,
             compress_smaller: false,
             output_name: String::new(),
+            output_name_edited: false,
+            output_dir: None,
+            folder_rx: None,
+            save_as_rx: None,
+            save_as_for: None,
+            last_error: None,
+            usage,
+            usage_path_override: None,
             notice: String::new(),
             language: Language::English,
             measure: LayoutMeasurements::default(),
@@ -202,7 +285,11 @@ impl Default for PdfApp {
 /// this helper wraps it in a `top_down` layout whose cross-axis
 /// alignment flips with the language direction.
 fn section_heading(ui: &mut egui::Ui, rtl: bool, text: &str) {
-    let align = if rtl { egui::Align::Max } else { egui::Align::Min };
+    let align = if rtl {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    };
     ui.with_layout(egui::Layout::top_down(align), |ui| {
         ui.heading(text);
     });
@@ -211,7 +298,11 @@ fn section_heading(ui: &mut egui::Ui, rtl: bool, text: &str) {
 /// A one-line label, right-aligned in RTL (same reason as
 /// [`section_heading`]).
 fn aligned_label(ui: &mut egui::Ui, rtl: bool, text: &str) {
-    let align = if rtl { egui::Align::Max } else { egui::Align::Min };
+    let align = if rtl {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    };
     ui.with_layout(egui::Layout::top_down(align), |ui| {
         ui.label(text);
     });
@@ -247,7 +338,11 @@ impl PdfApp {
     /// The row callback gets only `&mut Ui`: app state changes go
     /// through locals collected in the row (the `move_up`-style pattern
     /// already used for file rows), applied after the row returns.
-    fn rtl_row<R>(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    fn rtl_row<R>(
+        &mut self,
+        ui: &mut egui::Ui,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<R> {
         self.rtl_context(ui, |ui| ui.horizontal(add))
     }
 
@@ -303,7 +398,10 @@ impl PdfApp {
 
     /// Files listed on a tool page.
     pub fn files_for(&self, tool_id: &str) -> &[InputFile] {
-        self.tool_files.get(tool_id).map(Vec::as_slice).unwrap_or(&[])
+        self.tool_files
+            .get(tool_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     /// Whether a job is currently running.
@@ -346,6 +444,144 @@ impl PdfApp {
         self.favourites.contains(tool_id)
     }
 
+    /// The current one-line notice, if any.
+    pub fn notice(&self) -> &str {
+        &self.notice
+    }
+
+    /// The last run failure, if the last run failed (§5.4).
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
+    /// Persisted usage data (favourites, recents, recent files).
+    pub fn usage(&self) -> &storage::Usage {
+        &self.usage
+    }
+
+    /// Save usage data now (to the test override path when one is set).
+    fn save_usage(&self) {
+        match &self.usage_path_override {
+            Some(path) => storage::save_to(&self.usage, path),
+            None => storage::save(&self.usage),
+        }
+    }
+
+    /// Test hook (M7, tests only): direct job output to `dir` instead
+    /// of the default folder, so tests write into a temp directory.
+    pub fn set_output_dir_for_test(&mut self, dir: PathBuf) {
+        self.output_dir = Some(dir);
+    }
+
+    /// Test hook (M7, tests only): store usage data at `path` instead
+    /// of the real location, and reset in-memory usage to empty, so
+    /// tests are hermetic and never touch the user's real usage file.
+    pub fn use_test_usage(&mut self, path: PathBuf) {
+        self.usage_path_override = Some(path);
+        self.usage = storage::Usage::default();
+        self.favourites.clear();
+    }
+
+    /// Remove the file at `index` from a tool page (the file-row "x"
+    /// control, and tests). The output name is re-derived when the
+    /// first file changes.
+    pub fn remove_file(&mut self, tool_id: &str, index: usize) {
+        if let Some(list) = self.tool_files.get_mut(tool_id) {
+            if index < list.len() {
+                list.remove(index);
+            }
+        }
+        self.refresh_output_name(tool_id);
+    }
+
+    /// The folder a run on `tool_id` writes to: the chosen folder, else
+    /// the first input's parent folder, else the home folder.
+    fn effective_output_dir(&self, tool_id: &str) -> PathBuf {
+        if let Some(dir) = &self.output_dir {
+            return dir.clone();
+        }
+        if let Some(first) = self.files_for(tool_id).first() {
+            if let Some(parent) = first.path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    return parent.to_path_buf();
+                }
+            }
+        }
+        storage::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    /// Re-fill the output-name field from the first input file (§5.3),
+    /// unless the user has typed a custom name — a user-edited name is
+    /// never overwritten. Called whenever the file list changes.
+    fn refresh_output_name(&mut self, tool_id: &str) {
+        if self.output_name_edited {
+            return;
+        }
+        match self.files_for(tool_id).first() {
+            Some(first) => {
+                let first_path = first.path.clone();
+                self.output_name = job::default_output_name(tool_id, &first_path);
+            }
+            None => self.output_name.clear(),
+        }
+    }
+
+    /// "Continue with" actions for a result (§5.5): the 2–3 most
+    /// likely next tools for that output. The per-tool defaults come
+    /// first; other tools are derived from the registry — only tools
+    /// whose `input_types` accept the output's extension are offered.
+    /// Tools the registry does not know yet (a sibling is still adding
+    /// them) are skipped, never offered broken.
+    fn continue_with_actions(&self, tool_id: &str, result: &JobResult) -> Vec<ContinueAction> {
+        let mut out: Vec<ContinueAction> = Vec::new();
+        let push_tool = |out: &mut Vec<ContinueAction>, id: &'static str| {
+            if tool_by_id(id).is_some()
+                && !out
+                    .iter()
+                    .any(|a| matches!(a, ContinueAction::Tool(t) if *t == id))
+            {
+                out.push(ContinueAction::Tool(id));
+            }
+        };
+        match tool_id {
+            // After Merge: Compress, Protect, Split (§5.5 default).
+            "T-ORG-01" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+            }
+            // After Compress: Protect and Save (§5.5 default).
+            "T-CMP-01" => {
+                push_tool(&mut out, "T-SEC-01");
+                out.push(ContinueAction::SaveAs);
+            }
+            // After a PDF-to-Word conversion: the Editor (§5.5 default).
+            "T-CFP-07" => {
+                push_tool(&mut out, "T-EDT-01");
+            }
+            _ => {
+                if let Some(ext) = result
+                    .path
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                {
+                    for tool in TOOLS.iter() {
+                        if tool.id == tool_id {
+                            continue;
+                        }
+                        if tool.input_types.iter().any(|t| *t == ext) {
+                            push_tool(&mut out, tool.id);
+                            if out.len() >= 3 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Open a tool page. Called by cards, chips, palette, and "Continue with".
     pub fn open_tool(&mut self, tool_id: &'static str) {
         if tool_by_id(tool_id).is_none() {
@@ -354,7 +590,13 @@ impl PdfApp {
         self.screen = Screen::Tool(tool_id);
         self.palette_open = false;
         self.notice.clear();
-        self.output_name = default_output_name(tool_id);
+        self.last_error = None;
+        // A fresh page starts with no custom name: the field is empty
+        // until files are added, then it is pre-filled from the first
+        // input (§5.3). A name the user typed on the previous page
+        // must not leak onto this one.
+        self.output_name.clear();
+        self.output_name_edited = false;
         // The thumbnail belongs to the previous page's first file.
         self.thumb_texture = None;
         self.thumb_status.clear();
@@ -375,28 +617,21 @@ impl PdfApp {
     }
 
     /// Toggle a favourite (ui-spec §6.1). Immediate, no confirmation.
+    /// The change is persisted at once.
     pub fn toggle_favourite(&mut self, tool_id: &'static str) {
         if !self.favourites.remove(tool_id) {
             self.favourites.insert(tool_id);
         }
+        self.usage.toggle_favourite(tool_id);
+        self.save_usage();
     }
 
-    /// Add a fake file entry (tests only: no disk file, the fake job does
-    /// not read it). Production paths go through `add_paths`.
-    pub fn add_fake_file(&mut self, tool_id: &'static str, name: &str, size_bytes: u64) {
-        let files = self.tool_files.entry(tool_id).or_default();
-        files.push(InputFile {
-            name: name.to_string(),
-            path: PathBuf::from(name),
-            size_bytes,
-            pages: None,
-        });
-    }
-
-    /// Start the (fake) job for the current tool page. Returns `false`
-    /// when the Run must not start (no job running, minimum not met, or
-    /// a job is already running) — the button is disabled in those states
-    /// too, so this is a second line of defence, not the only one.
+    /// Start the job for the current tool page, on the real runner.
+    /// Returns `false` when the Run must not start (no job running,
+    /// minimum not met, a job is already running, or the tool is not
+    /// built yet) — the button is disabled in those states too, so
+    /// this is a second line of defence, not the only one. A tool
+    /// that is not built yet sets a notice and never starts a job.
     pub fn start_run(&mut self) -> bool {
         let Screen::Tool(tool_id) = self.screen else {
             return false;
@@ -407,22 +642,40 @@ impl PdfApp {
         let Some(tool) = tool_by_id(tool_id) else {
             return false;
         };
+        if !job::is_implemented(tool_id) {
+            self.notice = format!(
+                "{} is not built yet — it arrives with M8/M9. Merge is the first tool with a real job runner.",
+                tool.name
+            );
+            return false;
+        }
         let files = self.files_for(tool_id);
         if files.len() < tool.min_files {
             return false;
         }
-        let output_size = files.iter().map(|f| f.size_bytes).sum::<u64>().max(1);
+        let inputs: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+        let output_dir = self.effective_output_dir(tool_id);
         let output_name = if self.output_name.trim().is_empty() {
-            default_output_name(tool_id)
+            match inputs.first() {
+                Some(first) => job::default_output_name(tool_id, first),
+                None => return false,
+            }
         } else {
             self.output_name.trim().to_string()
         };
-        let handle = job::start_fake_job(tool_id, output_name, output_size);
+        let req = JobRequest {
+            tool_id,
+            inputs,
+            output_dir,
+            output_name,
+            blank_separator: self.merge_blank_separator,
+        };
         self.job = Some(RunningJob {
             tool_id,
-            handle,
+            handle: job::start_job(req),
             progress: 0.0,
         });
+        self.last_error = None;
         self.notice.clear();
         true
     }
@@ -431,7 +684,10 @@ impl PdfApp {
     /// page returns to its ready state (§5.4, §2.1).
     pub fn cancel_run(&mut self) {
         if let Some(running) = &self.job {
-            running.handle.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            running
+                .handle
+                .cancel
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -458,22 +714,44 @@ impl PdfApp {
                 }
             }
             if let Some(msg) = finished {
+                // `tool_id` is `Copy`, so take it out before touching
+                // other fields of `self` below.
+                let tool_id = running.tool_id;
                 match msg {
-                    JobMsg::Done {
-                        output_name,
-                        output_size,
-                    } => {
+                    JobMsg::Done { output } => {
                         self.results.insert(
-                            running.tool_id,
+                            tool_id,
                             JobResult {
-                                output_name,
-                                output_size,
+                                output_name: output.name.clone(),
+                                path: output.path.clone(),
+                                output_size: output.size,
+                                pages: output.pages,
                             },
                         );
+                        // A successful Run is the event that records
+                        // the tool in Recently Used and the output in
+                        // Recent Files (§5.5, §6.2, §6.4). A failed or
+                        // cancelled run records nothing.
+                        self.usage.record_successful_run(tool_id);
+                        self.usage
+                            .record_output_file(&output.path, tool_id, output.size);
+                        self.save_usage();
+                        self.last_error = None;
                         self.notice = "Done — your file is ready below.".to_string();
                     }
+                    JobMsg::Failed { message } => {
+                        // §5.4: the button returns to enabled, the
+                        // files and options are kept, never cleared.
+                        // The message lives in the result area with a
+                        // retry action; the old notice must not linger
+                        // beside it.
+                        self.notice.clear();
+                        self.last_error = Some(message);
+                    }
                     JobMsg::Cancelled => {
-                        self.notice = "Cancelled — nothing was changed. Ready to run again.".to_string();
+                        self.last_error = None;
+                        self.notice =
+                            "Cancelled — nothing was changed. Ready to run again.".to_string();
                     }
                     JobMsg::Progress(_) => unreachable!(),
                 }
@@ -481,6 +759,60 @@ impl PdfApp {
             } else {
                 // Keep repainting while the job runs so the bar moves.
                 ctx.request_repaint();
+            }
+        }
+
+        // Native folder picker result (output-folder choice).
+        if let Some(rx) = &self.folder_rx {
+            match rx.try_recv() {
+                Ok(Some(dir)) => {
+                    // Changing the folder only affects the next Run.
+                    self.output_dir = Some(dir);
+                    self.folder_rx = None;
+                }
+                Ok(None) => {
+                    // User cancelled the dialog — not an error.
+                    self.folder_rx = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.folder_rx = None;
+                }
+            }
+        }
+
+        // Native save-dialog result (Save as): copy the output file
+        // to the chosen destination. The original is not moved.
+        if let Some(rx) = &self.save_as_rx {
+            match rx.try_recv() {
+                Ok(Some(dest)) => {
+                    let pending = self.save_as_for.take();
+                    self.save_as_rx = None;
+                    if let Some(result) = pending {
+                        match std::fs::copy(&result.path, &dest) {
+                            Ok(_) => {
+                                let name = dest
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| dest.display().to_string());
+                                self.notice = format!("Saved a copy as \"{}\".", name);
+                            }
+                            Err(_) => {
+                                self.notice = "Could not save a copy there.".to_string();
+                            }
+                        }
+                    }
+                }
+                Ok(None) => {
+                    // User cancelled the dialog — not an error.
+                    self.save_as_rx = None;
+                    self.save_as_for = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.save_as_rx = None;
+                    self.save_as_for = None;
+                }
             }
         }
 
@@ -540,9 +872,14 @@ impl PdfApp {
                 }
             }
             if let Some((w, h, rgba)) = thumb_ready {
-                let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                self.thumb_texture = Some(ctx.load_texture("thumb", image, egui::TextureOptions::default()));
-                self.thumb_status = format!("Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px.", w, h);
+                let image =
+                    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                self.thumb_texture =
+                    Some(ctx.load_texture("thumb", image, egui::TextureOptions::default()));
+                self.thumb_status = format!(
+                    "Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px.",
+                    w, h
+                );
             } else if let Some(e) = thumb_failed {
                 self.thumb_status = format!("Thumbnail unavailable: {}.", e);
             }
@@ -602,6 +939,9 @@ impl PdfApp {
         for (path, with_thumb) in to_request {
             self.request_metadata(path, with_thumb);
         }
+        // The output name follows the first input (§5.3), unless the
+        // user typed a custom name.
+        self.refresh_output_name(tool_id);
         self.notice.clear();
     }
 
@@ -647,6 +987,26 @@ impl PdfApp {
         }
         self.picker_rx = Some(dialogs::pick_pdf_files_async());
         self.picker_tool = Some(tool_id);
+    }
+
+    /// Open the native folder picker (rfd async, worker thread) for the
+    /// output-folder choice. Changing the folder only affects the next Run.
+    fn open_folder_picker(&mut self) {
+        if self.folder_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.folder_rx = Some(dialogs::pick_folder_async());
+    }
+
+    /// Start a Save-as flow for a result: open the native save dialog
+    /// pre-filled with the output name; the file is copied (not moved)
+    /// when the user picks a destination.
+    fn start_save_as(&mut self, result: &JobResult) {
+        if self.save_as_rx.is_some() {
+            return; // A save dialog is already open.
+        }
+        self.save_as_for = Some(result.clone());
+        self.save_as_rx = Some(dialogs::save_file_async(&result.output_name));
     }
 
     /// Accept files dropped onto the window from the OS (§2.1).
@@ -757,8 +1117,48 @@ impl PdfApp {
         self.palette_query.clear();
     }
 
-    fn palette_results(&self) -> Vec<&'static registry::Tool> {
-        search_tools(&self.palette_query, 8) // At most 8 results (§3.2).
+    /// Palette rows plus the flat tool list keyboard navigation walks.
+    /// Empty query: grouped Favourites / Recently used / Most Popular
+    /// (§3.6), with empty groups omitted entirely. Query typed:
+    /// boosted search (§3.5) over the stored usage lists.
+    fn palette_rows(&self) -> (Vec<PaletteRow>, Vec<&'static registry::Tool>) {
+        let favs: Vec<&str> = self.usage.favourites.iter().map(String::as_str).collect();
+        let used = self.usage.recently_used_ids();
+        let query = self.palette_query.trim();
+        if query.is_empty() {
+            let groups = empty_query_groups(&favs, &used);
+            let mut rows = Vec::new();
+            let mut tools = Vec::new();
+            for (label, group_tools) in groups {
+                rows.push(PaletteRow::Heading(label));
+                for tool in group_tools {
+                    rows.push(PaletteRow::Tool(tool));
+                    tools.push(tool);
+                }
+            }
+            (rows, tools)
+        } else {
+            let found = search_tools_boosted(query, 8, &used, &favs);
+            let mut rows = Vec::new();
+            let mut tools = Vec::new();
+            for tool in found {
+                rows.push(PaletteRow::Tool(tool));
+                tools.push(tool);
+            }
+            (rows, tools)
+        }
+    }
+
+    /// "Did you mean" suggestions for a zero-match query (§3.6):
+    /// the registry's suggestion band — tools within Damerau-
+    /// Levenshtein distance 2 of the query, i.e. one typo beyond the
+    /// search's own one-typo tolerance. Empty when nothing is close
+    /// enough — then no heading is shown either.
+    fn palette_suggestions(&self) -> Vec<&'static registry::Tool> {
+        if self.palette_query.trim().is_empty() {
+            return Vec::new();
+        }
+        registry::suggest_tools(&self.palette_query, 3)
     }
 
     fn show_palette(&mut self, ctx: &egui::Context) {
@@ -767,8 +1167,13 @@ impl PdfApp {
         }
         let mut close = false;
         let mut open_tool: Option<&'static str> = None;
-        let results = self.palette_results();
-        let result_count = results.len();
+        let (rows, tools) = self.palette_rows();
+        let tool_count = tools.len();
+        let suggestions = if tool_count == 0 {
+            self.palette_suggestions()
+        } else {
+            Vec::new()
+        };
 
         egui::Window::new("command_palette")
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 64.0))
@@ -787,26 +1192,51 @@ impl PdfApp {
                         self.palette_just_opened = false;
                     }
                     ui.separator();
-                    if result_count == 0 {
-                        ui.label(format!(
-                            "No tool matches \"{}\".",
-                            self.palette_query
-                        ));
+                    if tool_count == 0 {
+                        ui.label(format!("No tool matches \"{}\".", self.palette_query));
+                        if !suggestions.is_empty() {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new("Did you mean:").strong());
+                            for tool in &suggestions {
+                                let label = format!(
+                                    "{}  —  {} · {}",
+                                    tool.name, tool.category, tool.one_line
+                                );
+                                if ui.selectable_label(false, label).clicked() {
+                                    open_tool = Some(tool.id);
+                                }
+                            }
+                        }
+                        // KNOWN GAP (M7, ui-spec §3.6): the
+                        // format-not-supported statement is not built —
+                        // the palette cannot yet tell the user that a
+                        // typed format has no conversion tool. See the
+                        // M7 report.
                         if ui.button("Browse all tools").clicked() {
                             self.screen = Screen::Home;
                             close = true;
                         }
                     } else {
-                        for (i, tool) in results.iter().enumerate() {
-                            let selected = i == self.palette_selected;
-                            let label = format!("{}  —  {} · {}", tool.name, tool.category, tool.one_line);
-                            let resp = ui.selectable_label(selected, label);
-                            if resp.clicked() {
-                                open_tool = Some(tool.id);
+                        let mut tool_idx = 0usize;
+                        for row in &rows {
+                            match row {
+                                PaletteRow::Heading(label) => {
+                                    ui.add_space(4.0);
+                                    ui.label(egui::RichText::new(*label).strong());
+                                }
+                                PaletteRow::Tool(tool) => {
+                                    let selected = tool_idx == self.palette_selected;
+                                    let label = format!(
+                                        "{}  —  {} · {}",
+                                        tool.name, tool.category, tool.one_line
+                                    );
+                                    let resp = ui.selectable_label(selected, label);
+                                    if resp.clicked() {
+                                        open_tool = Some(tool.id);
+                                    }
+                                    tool_idx += 1;
+                                }
                             }
-                        }
-                        if self.palette_query.is_empty() {
-                            ui.label("Most Popular — type to search all tools.");
                         }
                     }
                 });
@@ -814,14 +1244,14 @@ impl PdfApp {
 
         // Keyboard navigation (§3.2): Up/Down move, Enter opens, Esc closes.
         ctx.input(|i| {
-            if i.key_pressed(egui::Key::ArrowDown) && result_count > 0 {
-                self.palette_selected = (self.palette_selected + 1).min(result_count - 1);
+            if i.key_pressed(egui::Key::ArrowDown) && tool_count > 0 {
+                self.palette_selected = (self.palette_selected + 1).min(tool_count - 1);
             }
             if i.key_pressed(egui::Key::ArrowUp) {
                 self.palette_selected = self.palette_selected.saturating_sub(1);
             }
-            if i.key_pressed(egui::Key::Enter) && result_count > 0 {
-                open_tool = Some(results[self.palette_selected.min(result_count - 1)].id);
+            if i.key_pressed(egui::Key::Enter) && tool_count > 0 {
+                open_tool = Some(tools[self.palette_selected.min(tool_count - 1)].id);
             }
             if i.key_pressed(egui::Key::Escape) {
                 close = true;
@@ -861,145 +1291,246 @@ impl PdfApp {
         let lang = self.language();
         ui.set_width(ui.available_width());
 
-                // Hero drop zone (§4.2): ~180 px tall. Clicking opens the
-                // system file browser; dropping files has the same effect.
-                // Centred, so it needs no mirroring.
-                let drop_resp = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 180.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.add_space(48.0);
-                            ui.heading(t.drop_heading);
-                            ui.label(t.drop_sub);
-                            if ui.button(t.browse_files).clicked() {
-                                self.open_picker("T-ORG-01");
-                            }
-                        },
-                    )
-                    .response;
-                self.measure.drop_zone_rect = Some(drop_resp.rect);
-                if drop_resp.clicked() {
-                    self.open_picker("T-ORG-01");
-                }
-                ui.add_space(12.0);
+        // Hero drop zone (§4.2): ~180 px tall. Clicking opens the
+        // system file browser; dropping files has the same effect.
+        // Centred, so it needs no mirroring.
+        let drop_resp = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 180.0),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    ui.add_space(48.0);
+                    ui.heading(t.drop_heading);
+                    ui.label(t.drop_sub);
+                    if ui.button(t.browse_files).clicked() {
+                        self.open_picker("T-ORG-01");
+                    }
+                },
+            )
+            .response;
+        self.measure.drop_zone_rect = Some(drop_resp.rect);
+        if drop_resp.clicked() {
+            self.open_picker("T-ORG-01");
+        }
+        ui.add_space(12.0);
 
-                // "I want to…" task chips (§4.3): task language, fixed six.
-                // In RTL the row flips (§8.3) so the first chip sits
-                // rightmost; the logical order is unchanged.
-                let mut open_chip: Option<&'static str> = None;
-                let chips_resp = self
-                    .rtl_row(ui, |ui| {
-                        for (label, tool_id) in t.chips {
-                            if ui.button(label).clicked() {
-                                open_chip = Some(tool_id);
-                            }
-                        }
-                    })
-                    .response;
-                if let Some(tool_id) = open_chip {
-                    self.open_tool(tool_id);
-                }
-                self.measure.chips_rect = Some(chips_resp.rect);
-                ui.add_space(12.0);
-
-                // Most Popular six, fixed order (§4.5). No favourites row
-                // and no recents row while they are empty (§4.8).
-                section_heading(ui, rtl, t.popular_heading);
-                let mut first_rect: Option<egui::Rect> = None;
-                // Mirror the grid in RTL: within each row of three, the
-                // first logical card goes in the rightmost column.
-                let order: [usize; 6] = if rtl {
-                    [2, 1, 0, 5, 4, 3]
-                } else {
-                    [0, 1, 2, 3, 4, 5]
-                };
-                // Most Popular: two rows of three cards (§4.5). In RTL
-                // the row order reverses, so the first card sits in the
-                // right-hand column. The card width is computed ONCE
-                // from the grid's Ui: inside a grid cell
-                // `available_width()` returns the previous frame's
-                // column width, so computing it per cell feeds a
-                // feedback loop and the columns land uneven (spike C:
-                // Arabic Merge card stuck at x 525..819, width 294,
-                // stable across frames).
-                let card_w = (ui.available_width() - 24.0) / 3.0;
-                egui::Grid::new("most_popular")
-                    .num_columns(3)
-                    .spacing([12.0, 12.0])
-                    .show(ui, |ui| {
-                        for (pos, &i) in order.iter().enumerate() {
-                            let tool_id = MOST_POPULAR[i];
-                            let tool = tool_by_id(tool_id).expect("Most Popular id must exist");
-                            let (name, one_line) = i18n::tool_display(lang, tool_id)
-                                .unwrap_or((tool.name, tool.one_line));
-                            let resp = ui.add_sized(
-                                [card_w, 84.0],
-                                egui::Button::new(format!("{}\n{}", name, one_line)),
-                            );
-                            if i == 0 {
-                                first_rect = Some(resp.rect);
-                            }
-                            if resp.clicked() {
-                                self.open_tool(tool.id);
-                            }
-                            if (pos + 1) % 3 == 0 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                self.measure.popular_first_rect = first_rect;
-                self.measure.viewport_height = ui.ctx().viewport_rect().height();
-                ui.add_space(12.0);
-
-                // Browse by category (§4.6): six sections, collapsible,
-                // first one expanded on first opening.
-                //
-                // The CollapsingHeader row mirrors via the RTL context:
-                // its header is a `ui.horizontal`, which flips inside
-                // the context (see `rtl_context`). The tool buttons
-                // inside are right-aligned in RTL by the
-                // `top_down(Max)` wrapper below.
-                //
-                // The tool buttons inside the sections keep the
-                // registry's English names in this spike (only the six
-                // Most Popular tools are localised); the category
-                // headings are localised.
-                section_heading(ui, rtl, t.browse_heading);
-                for (i, category) in CATEGORIES.iter().enumerate() {
-                    let tools: Vec<&registry::Tool> =
-                        TOOLS.iter().filter(|t| t.category == *category).collect();
-                    let heading = format!("{} ({})", t.categories[i], tools.len());
-                    let mut open_cat: Option<&'static str> = None;
-                    self.rtl_context(ui, |ui| {
-                    egui::CollapsingHeader::new(heading)
-                        .default_open(i == 0)
-                        .show(ui, |ui| {
-                            let align = if rtl {
-                                egui::Align::Max
-                            } else {
-                                egui::Align::Min
-                            };
-                            ui.with_layout(egui::Layout::top_down(align), |ui| {
-                                for tool in tools {
-                                    if ui.button(format!("{} — {}", tool.name, tool.one_line)).clicked() {
-                                        open_cat = Some(tool.id);
-                                    }
-                                }
-                            });
-                        });
-                    });
-                    if let Some(tool_id) = open_cat {
-                        self.open_tool(tool_id);
+        // "I want to…" task chips (§4.3): task language, fixed six.
+        // In RTL the row flips (§8.3) so the first chip sits
+        // rightmost; the logical order is unchanged.
+        //
+        // M7 FIX (spike C): the six German labels are long, and
+        // a single horizontal row overflowed the 1280 px
+        // viewport. The row now wraps onto further lines
+        // instead of clipping.
+        let mut open_chip: Option<&'static str> = None;
+        let chips_layout = if rtl {
+            egui::Layout::right_to_left(egui::Align::TOP).with_main_wrap(true)
+        } else {
+            egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true)
+        };
+        let chips_resp = ui
+            .with_layout(chips_layout, |ui| {
+                for (label, tool_id) in t.chips {
+                    if ui.button(label).clicked() {
+                        open_chip = Some(tool_id);
                     }
                 }
+            })
+            .response;
+        if let Some(tool_id) = open_chip {
+            self.open_tool(tool_id);
+        }
+        self.measure.chips_rect = Some(chips_resp.rect);
+        ui.add_space(12.0);
 
-                // Recent Files (§4.7) and Favourites (§4.4) are omitted
-                // entirely while empty — no placeholder text (§4.8).
-                if !self.notice.is_empty() {
-                    ui.separator();
-                    ui.label(&self.notice);
+        // Most Popular six, fixed order (§4.5). No favourites row
+        // and no recents row while they are empty (§4.8).
+        section_heading(ui, rtl, t.popular_heading);
+        let mut first_rect: Option<egui::Rect> = None;
+        // Mirror the grid in RTL: within each row of three, the
+        // first logical card goes in the rightmost column.
+        let order: [usize; 6] = if rtl {
+            [2, 1, 0, 5, 4, 3]
+        } else {
+            [0, 1, 2, 3, 4, 5]
+        };
+        // Most Popular: two rows of three cards (§4.5). In RTL
+        // the row order reverses, so the first card sits in the
+        // right-hand column. The card width is computed ONCE
+        // from the grid's Ui: inside a grid cell
+        // `available_width()` returns the previous frame's
+        // column width, so computing it per cell feeds a
+        // feedback loop and the columns land uneven (spike C:
+        // Arabic Merge card stuck at x 525..819, width 294,
+        // stable across frames).
+        //
+        // M7 FIX (spike C): long labels (German) wrap instead
+        // of clipping the third column, and the cards are tall
+        // enough for the wrapped lines.
+        let card_w = (ui.available_width() - 24.0) / 3.0;
+        egui::Grid::new("most_popular")
+            .num_columns(3)
+            .spacing([12.0, 12.0])
+            .show(ui, |ui| {
+                for (pos, &i) in order.iter().enumerate() {
+                    let tool_id = MOST_POPULAR[i];
+                    let tool = tool_by_id(tool_id).expect("Most Popular id must exist");
+                    let (name, one_line) =
+                        i18n::tool_display(lang, tool_id).unwrap_or((tool.name, tool.one_line));
+                    let resp = ui.add_sized(
+                        [card_w, 108.0],
+                        egui::Button::new(format!("{}\n{}", name, one_line)).wrap(),
+                    );
+                    if i == 0 {
+                        first_rect = Some(resp.rect);
+                    }
+                    if resp.clicked() {
+                        self.open_tool(tool.id);
+                    }
+                    if (pos + 1) % 3 == 0 {
+                        ui.end_row();
+                    }
                 }
+            });
+        self.measure.popular_first_rect = first_rect;
+        self.measure.viewport_height = ui.ctx().viewport_rect().height();
+        ui.add_space(12.0);
+
+        // Recently used tools (§6.2): shown only after the user
+        // has used at least 2 tools. With 0 or 1 used tools the
+        // row is omitted entirely.
+        let used_tools: Vec<&'static str> = self
+            .usage
+            .recently_used
+            .iter()
+            .take(storage::MAX_RECENTLY_USED)
+            .filter_map(|r| tool_by_id(&r.tool_id).map(|t| t.id))
+            .collect();
+        if used_tools.len() >= 2 {
+            section_heading(ui, rtl, "Recently used");
+            let mut open_used: Option<&'static str> = None;
+            self.rtl_row(ui, |ui| {
+                for id in &used_tools {
+                    let tool = tool_by_id(id).expect("recently used id must exist");
+                    if ui.button(tool.name).clicked() {
+                        open_used = Some(tool.id);
+                    }
+                }
+            });
+            if let Some(tool_id) = open_used {
+                self.open_tool(tool_id);
+            }
+            ui.add_space(12.0);
+        }
+
+        // Browse by category (§4.6): six sections, collapsible,
+        // first one expanded on first opening.
+        //
+        // The CollapsingHeader row mirrors via the RTL context:
+        // its header is a `ui.horizontal`, which flips inside
+        // the context (see `rtl_context`). The tool buttons
+        // inside are right-aligned in RTL by the
+        // `top_down(Max)` wrapper below.
+        //
+        // The tool buttons inside the sections keep the
+        // registry's English names in this spike (only the six
+        // Most Popular tools are localised); the category
+        // headings are localised.
+        section_heading(ui, rtl, t.browse_heading);
+        for (i, category) in CATEGORIES.iter().enumerate() {
+            let tools: Vec<&registry::Tool> =
+                TOOLS.iter().filter(|t| t.category == *category).collect();
+            let heading = format!("{} ({})", t.categories[i], tools.len());
+            let mut open_cat: Option<&'static str> = None;
+            self.rtl_context(ui, |ui| {
+                egui::CollapsingHeader::new(heading)
+                    .default_open(i == 0)
+                    .show(ui, |ui| {
+                        let align = if rtl {
+                            egui::Align::Max
+                        } else {
+                            egui::Align::Min
+                        };
+                        ui.with_layout(egui::Layout::top_down(align), |ui| {
+                            for tool in tools {
+                                if ui
+                                    .button(format!("{} — {}", tool.name, tool.one_line))
+                                    .clicked()
+                                {
+                                    open_cat = Some(tool.id);
+                                }
+                            }
+                        });
+                    });
+            });
+            if let Some(tool_id) = open_cat {
+                self.open_tool(tool_id);
+            }
+        }
+
+        // Recent Files (§4.7) at the bottom of Home: the last 6
+        // output files, each with its name, the tool that
+        // produced it, and when it was produced. Clicking a
+        // file opens it with the OS default app. A file that
+        // has been moved or deleted is shown greyed out with a
+        // plain statement that it has moved, and its Open
+        // action is disabled — it is not removed silently.
+        // The section is omitted entirely while empty (§4.8).
+        // (The per-row Repeat action of §4.7 is not M7 scope.)
+        let recent: Vec<(String, String, PathBuf, u64, bool)> = self
+            .usage
+            .recent_files_display()
+            .iter()
+            .map(|e| {
+                let tool_name = tool_by_id(&e.tool_id)
+                    .map(|t| t.name.to_string())
+                    .unwrap_or_else(|| e.tool_id.clone());
+                let name = Path::new(&e.path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| e.path.clone());
+                let exists = Path::new(&e.path).exists();
+                (
+                    name,
+                    tool_name,
+                    PathBuf::from(&e.path),
+                    e.produced_unix,
+                    exists,
+                )
+            })
+            .collect();
+        if !recent.is_empty() {
+            section_heading(ui, rtl, "Recent Files");
+            let mut open_recent: Option<PathBuf> = None;
+            for (name, tool_name, path, produced, exists) in &recent {
+                let mut label = format!(
+                    "{}  —  {}  —  {}",
+                    name,
+                    tool_name,
+                    relative_time(*produced)
+                );
+                if !exists {
+                    label.push_str("  —  file has moved");
+                }
+                let resp = ui.add_enabled(*exists, egui::Button::new(label));
+                if resp.clicked() {
+                    open_recent = Some(path.clone());
+                }
+            }
+            if let Some(path) = open_recent {
+                if let Err(_) = dialogs::open_with_default(&path) {
+                    self.notice = "Could not open the file with its default app.".to_string();
+                }
+            }
+            ui.add_space(12.0);
+        }
+
+        // Favourites (§4.4) are not a Home row in M7: they
+        // appear in the empty-query palette (§3.6) instead.
+        if !self.notice.is_empty() {
+            ui.separator();
+            ui.label(&self.notice);
+        }
     }
 
     fn show_tool_page(&mut self, ui: &mut egui::Ui, tool_id: &'static str) {
@@ -1034,8 +1565,18 @@ impl PdfApp {
                     // The box should sit to the right of the Arabic
                     // label. Recorded as manual work in
                     // docs/spike-c-egui-rtl.md.
-                    ui.checkbox(&mut self.merge_blank_separator, t.merge_blank);
+                    //
+                    // M7: the blank separator is NOT honoured yet —
+                    // the M7 merge engine has no blank-page parameter
+                    // (M8 wires it). An option that does nothing is a
+                    // defect (§5.3), so the checkbox is disabled with
+                    // a short reason instead of silently ignored.
+                    ui.add_enabled(
+                        false,
+                        egui::Checkbox::new(&mut self.merge_blank_separator, t.merge_blank),
+                    );
                     aligned_label(ui, rtl, t.merge_blank_expl);
+                    aligned_label(ui, rtl, "Blank pages between files are not available yet.");
                 }
                 "T-CMP-01" => {
                     ui.checkbox(&mut self.compress_smaller, t.compress_smaller);
@@ -1047,8 +1588,32 @@ impl PdfApp {
             }
             ui.add_space(12.0);
             aligned_label(ui, rtl, t.output_name_label);
-            ui.text_edit_singleline(&mut self.output_name);
-            aligned_label(ui, rtl, t.output_folder_label);
+            // Typing here marks the name as user-edited: the automatic
+            // pre-fill must never overwrite it afterwards (§5.3).
+            if ui.text_edit_singleline(&mut self.output_name).changed() {
+                self.output_name_edited = true;
+            }
+            // Output folder (§5.3): the current folder, with a button
+            // to choose another. Changing it only affects the next Run.
+            // (The localised `output_folder_label` claims the folder
+            // is the input's folder, which stops being true once the
+            // user picks another — so the heading here is a plain
+            // English literal, like the spike's other unlocalised
+            // strings, until the i18n pass covers it.)
+            aligned_label(ui, rtl, "Output folder:");
+            ui.label(self.effective_output_dir(tool_id).display().to_string());
+            {
+                let align = if rtl {
+                    egui::Align::Max
+                } else {
+                    egui::Align::Min
+                };
+                ui.with_layout(egui::Layout::top_down(align), |ui| {
+                    if ui.button("Choose folder…").clicked() {
+                        self.open_folder_picker();
+                    }
+                });
+            }
             ui.add_space(12.0);
             if !self.thumb_status.is_empty() {
                 ui.separator();
@@ -1143,186 +1708,251 @@ impl PdfApp {
         let (tool_name, tool_one_line) = i18n::tool_display(lang, tool_id)
             .map(|(n, o)| (n.to_string(), o.to_string()))
             .unwrap_or_else(|| (tool.name.to_string(), tool.one_line.to_string()));
-                // Header (§5.1): back link, name, one line, star, hint.
-                // In RTL the row flips (see `rtl_row`), so the back
-                // link (with its mirrored ">" arrow, ui-spec §8.3)
-                // sits on the right.
-                let starred = self.is_favourite(tool_id);
-                let mut go_home = false;
-                let mut toggle_fav = false;
-                self.rtl_row(ui, |ui| {
-                    if ui.button(t.back_home).clicked() {
-                        go_home = true;
-                    }
-                    if ui.button(if starred { t.favourite_starred } else { t.favourite }).clicked() {
-                        toggle_fav = true;
-                    }
-                    ui.label(t.search_hint_short);
-                });
-                if go_home {
-                    self.go_home();
-                }
-                if toggle_fav {
-                    self.toggle_favourite(tool_id);
-                }
-                section_heading(ui, rtl, &tool_name);
-                aligned_label(ui, rtl, &tool_one_line);
-                ui.separator();
+        // Header (§5.1): back link, name, one line, star, hint.
+        // In RTL the row flips (see `rtl_row`), so the back
+        // link (with its mirrored ">" arrow, ui-spec §8.3)
+        // sits on the right.
+        let starred = self.is_favourite(tool_id);
+        let mut go_home = false;
+        let mut toggle_fav = false;
+        self.rtl_row(ui, |ui| {
+            if ui.button(t.back_home).clicked() {
+                go_home = true;
+            }
+            if ui
+                .button(if starred {
+                    t.favourite_starred
+                } else {
+                    t.favourite
+                })
+                .clicked()
+            {
+                toggle_fav = true;
+            }
+            ui.label(t.search_hint_short);
+        });
+        if go_home {
+            self.go_home();
+        }
+        if toggle_fav {
+            self.toggle_favourite(tool_id);
+        }
+        section_heading(ui, rtl, &tool_name);
+        aligned_label(ui, rtl, &tool_one_line);
+        ui.separator();
 
-                // Step 1 — Add files (§5.2).
-                section_heading(ui, rtl, t.step1_heading);
-                let drop_resp = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 100.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.add_space(16.0);
-                            ui.label(t.tool_drop_label);
-                            if ui.button(t.browse_files).clicked() {
-                                self.open_picker(tool_id);
-                            }
-                        },
-                    )
-                    .response;
-                if drop_resp.clicked() {
+        // Step 1 — Add files (§5.2).
+        section_heading(ui, rtl, t.step1_heading);
+        let drop_resp = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 100.0),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    ui.add_space(16.0);
+                    ui.label(t.tool_drop_label);
+                    if ui.button(t.browse_files).clicked() {
+                        self.open_picker(tool_id);
+                    }
+                },
+            )
+            .response;
+        if drop_resp.clicked() {
+            self.open_picker(tool_id);
+        }
+
+        let files = self.files_for(tool_id).to_vec();
+        aligned_label(
+            ui,
+            rtl,
+            &i18n::files_status(lang, files.len(), tool.min_files),
+        );
+        let order_matters = tool_id == "T-ORG-01"; // Merge is the defining case (§5.2).
+        let mut move_up: Option<usize> = None;
+        let mut move_down: Option<usize> = None;
+        let mut remove: Option<usize> = None;
+        for (i, file) in files.iter().enumerate() {
+            // In RTL the row flips (see `rtl_row`): the file
+            // name sits rightmost, the remove/reorder controls
+            // to its left. The row text itself is one mixed
+            // string — see the bidi note in
+            // docs/spike-c-egui-rtl.md: egui lays the runs out
+            // in logical order, it does not reorder them.
+            self.rtl_row(ui, |ui| {
+                ui.label(i18n::file_row(
+                    lang,
+                    i + 1,
+                    &file.name,
+                    &format_size(file.size_bytes),
+                    file.pages,
+                ));
+                if order_matters {
+                    if ui.add_enabled(i > 0, egui::Button::new("^")).clicked() {
+                        move_up = Some(i);
+                    }
+                    if ui
+                        .add_enabled(i + 1 < files.len(), egui::Button::new("v"))
+                        .clicked()
+                    {
+                        move_down = Some(i);
+                    }
+                }
+                if ui.button("x").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = move_up {
+            if let Some(list) = self.tool_files.get_mut(tool_id) {
+                list.swap(i, i - 1);
+            }
+        }
+        if let Some(i) = move_down {
+            if let Some(list) = self.tool_files.get_mut(tool_id) {
+                list.swap(i, i + 1);
+            }
+        }
+        if let Some(i) = remove {
+            self.remove_file(tool_id, i);
+        }
+        if move_up.is_some() || move_down.is_some() {
+            // Reordering can change the first file, so the
+            // output name follows it (§5.3).
+            self.refresh_output_name(tool_id);
+        }
+        {
+            let align = if rtl {
+                egui::Align::Max
+            } else {
+                egui::Align::Min
+            };
+            ui.with_layout(egui::Layout::top_down(align), |ui| {
+                if ui.button(t.add_more_files).clicked() {
                     self.open_picker(tool_id);
                 }
+            });
+        }
 
-                let files = self.files_for(tool_id).to_vec();
-                aligned_label(
-                    ui,
-                    rtl,
-                    &i18n::files_status(lang, files.len(), tool.min_files),
-                );
-                let order_matters = tool_id == "T-ORG-01"; // Merge is the defining case (§5.2).
-                let mut move_up: Option<usize> = None;
-                let mut move_down: Option<usize> = None;
-                let mut remove: Option<usize> = None;
-                for (i, file) in files.iter().enumerate() {
-                    // In RTL the row flips (see `rtl_row`): the file
-                    // name sits rightmost, the remove/reorder controls
-                    // to its left. The row text itself is one mixed
-                    // string — see the bidi note in
-                    // docs/spike-c-egui-rtl.md: egui lays the runs out
-                    // in logical order, it does not reorder them.
-                    self.rtl_row(ui, |ui| {
-                            ui.label(i18n::file_row(
-                                lang,
-                                i + 1,
-                                &file.name,
-                                &format_size(file.size_bytes),
-                                file.pages,
-                            ));
-                            if order_matters {
-                                if ui.add_enabled(i > 0, egui::Button::new("^")).clicked() {
-                                    move_up = Some(i);
-                                }
-                                if ui.add_enabled(i + 1 < files.len(), egui::Button::new("v")).clicked() {
-                                    move_down = Some(i);
-                                }
-                            }
-                            if ui.button("x").clicked() {
-                                remove = Some(i);
-                            }
-                        },
-                    );
-                }
-                if let Some(i) = move_up {
-                    if let Some(list) = self.tool_files.get_mut(tool_id) {
-                        list.swap(i, i - 1);
-                    }
-                }
-                if let Some(i) = move_down {
-                    if let Some(list) = self.tool_files.get_mut(tool_id) {
-                        list.swap(i, i + 1);
-                    }
-                }
-                if let Some(i) = remove {
-                    if let Some(list) = self.tool_files.get_mut(tool_id) {
-                        list.remove(i);
-                    }
-                }
-                {
-                    let align = if rtl { egui::Align::Max } else { egui::Align::Min };
-                    ui.with_layout(egui::Layout::top_down(align), |ui| {
-                        if ui.button(t.add_more_files).clicked() {
-                            self.open_picker(tool_id);
-                        }
-                    });
-                }
+        // Thumbnail of the first PDF, rendered through pdf-core.
+        if let Some(tex) = &self.thumb_texture {
+            ui.add_space(8.0);
+            ui.label("First page:");
+            let size = tex.size_vec2();
+            let scale = (220.0 / size.x).min(300.0 / size.y).min(1.0);
+            ui.image((tex.id(), size * scale));
+        }
 
-                // Thumbnail of the first PDF, rendered through pdf-core.
-                if let Some(tex) = &self.thumb_texture {
-                    ui.add_space(8.0);
-                    ui.label("First page:");
-                    let size = tex.size_vec2();
-                    let scale = (220.0 / size.x).min(300.0 / size.y).min(1.0);
-                    ui.image((tex.id(), size * scale));
-                }
+        if !self.notice.is_empty() {
+            ui.separator();
+            ui.label(&self.notice);
+        }
 
-                if !self.notice.is_empty() {
-                    ui.separator();
-                    ui.label(&self.notice);
-                }
-
-                // Result panel (§5.5): in place, same page.
-                if let Some(result) = self.results.get(tool_id).cloned() {
-                    ui.separator();
-                    section_heading(ui, rtl, t.result_heading);
-                    aligned_label(
-                        ui,
-                        rtl,
-                        &format!("{}  —  {}", result.output_name, format_size(result.output_size)),
-                    );
-                    // The three result actions are stubs in this
-                    // prototype (no viewer / output file yet); the row
-                    // records which one was pressed in a local and the
-                    // notice is set after the row, because `rtl_row`
-                    // does not hand `&mut self` to its callback.
-                    let mut result_action: Option<u8> = None;
-                    self.rtl_row(ui, |ui| {
-                        if ui.button(t.open).clicked() {
-                            result_action = Some(0);
-                        }
-                        if ui.button(t.show_in_folder).clicked() {
-                            result_action = Some(1);
-                        }
-                        if ui.button(t.save_as).clicked() {
-                            result_action = Some(2);
-                        }
-                    });
-                    match result_action {
-                        Some(0) => {
-                            self.notice = "Open is a stub in this prototype — the viewer is not built yet.".to_string();
-                        }
-                        Some(1) => {
-                            self.notice = "Show in folder is a stub in this prototype — no output file was written yet.".to_string();
-                        }
-                        Some(2) => {
-                            self.notice = "Save as is a stub in this prototype — no output file was written yet.".to_string();
-                        }
-                        _ => {}
+        // Failure area (§5.4): the error in plain words, with
+        // a retry action. The button is enabled again, and the
+        // files and options are kept — a failed Run never
+        // clears the page.
+        if let Some(err) = self.last_error.clone() {
+            ui.separator();
+            aligned_label(ui, rtl, &err);
+            let mut retry = false;
+            {
+                let align = if rtl {
+                    egui::Align::Max
+                } else {
+                    egui::Align::Min
+                };
+                ui.with_layout(egui::Layout::top_down(align), |ui| {
+                    if ui.button("Try again").clicked() {
+                        retry = true;
                     }
-                    aligned_label(ui, rtl, t.continue_with);
-                    let mut next_tool: Option<&'static str> = None;
-                    self.rtl_row(ui, |ui| {
-                        // Default after Merge (§5.5): Compress, Protect, Split.
-                        // Protect is not in the prototype registry, so the
-                        // prototype offers Compress and Split. Their names
-                        // stay in registry English in this spike.
-                        for next_id in ["T-CMP-01", "T-ORG-02"] {
-                            let next = tool_by_id(next_id).unwrap();
-                            if ui.button(next.name).clicked() {
-                                next_tool = Some(next_id);
-                            }
-                        }
-                    });
-                    if let Some(next_id) = next_tool {
-                        let output = result.clone();
-                        self.open_tool(next_id);
-                        self.add_fake_file(next_id, &output.output_name, output.output_size);
+                });
+            }
+            if retry {
+                self.start_run();
+            }
+        }
+
+        // Result panel (§5.5): in place, same page.
+        if let Some(result) = self.results.get(tool_id).cloned() {
+            ui.separator();
+            section_heading(ui, rtl, t.result_heading);
+            let mut result_line = format!(
+                "{}  —  {}",
+                result.output_name,
+                format_size(result.output_size)
+            );
+            if let Some(pages) = result.pages {
+                result_line.push_str(&format!(
+                    "  —  {} page{}",
+                    pages,
+                    if pages == 1 { "" } else { "s" }
+                ));
+            }
+            aligned_label(ui, rtl, &result_line);
+            // The three result actions are real in M7. Open
+            // hands the file to the OS default app (the
+            // in-app viewer is not built yet — PROVISIONAL).
+            // Every action tolerates failure with a plain
+            // notice, never a panic or a crash.
+            let mut result_action: Option<u8> = None;
+            self.rtl_row(ui, |ui| {
+                if ui.button(t.open).clicked() {
+                    result_action = Some(0);
+                }
+                if ui.button(t.show_in_folder).clicked() {
+                    result_action = Some(1);
+                }
+                if ui.button(t.save_as).clicked() {
+                    result_action = Some(2);
+                }
+            });
+            match result_action {
+                Some(0) => {
+                    if dialogs::open_with_default(&result.path).is_err() {
+                        self.notice = "Could not open the file with its default app.".to_string();
                     }
                 }
+                Some(1) => {
+                    if dialogs::show_in_folder(&result.path).is_err() {
+                        self.notice = "Could not open the folder.".to_string();
+                    }
+                }
+                Some(2) => {
+                    self.start_save_as(&result);
+                }
+                _ => {}
+            }
+            aligned_label(ui, rtl, t.continue_with);
+            let actions = self.continue_with_actions(tool_id, &result);
+            let mut chosen: Option<ContinueAction> = None;
+            self.rtl_row(ui, |ui| {
+                for action in &actions {
+                    let label = match action {
+                        ContinueAction::Tool(next_id) => tool_by_id(next_id)
+                            .map(|t| t.name.to_string())
+                            .unwrap_or_else(|| next_id.to_string()),
+                        // Save is the Save-as action, not a tool.
+                        ContinueAction::SaveAs => t.save_as.to_string(),
+                    };
+                    if ui.button(label).clicked() {
+                        chosen = Some(*action);
+                    }
+                }
+            });
+            match chosen {
+                Some(ContinueAction::Tool(next_id)) => {
+                    // Open the next tool with the output file
+                    // already added as its input (§5.5): the
+                    // user does not re-upload.
+                    let output_path = result.path.clone();
+                    self.open_tool(next_id);
+                    self.add_paths(next_id, vec![output_path]);
+                }
+                Some(ContinueAction::SaveAs) => {
+                    self.start_save_as(&result);
+                }
+                None => {}
+            }
+        }
     }
 }
 
@@ -1362,20 +1992,5 @@ fn accepted_extensions(tool_id: &str) -> Vec<&'static str> {
     match tool_id {
         "T-C2P-04" => vec!["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic"],
         _ => vec!["pdf"],
-    }
-}
-
-/// Sensible default output name for a tool (§5.3).
-fn default_output_name(tool_id: &str) -> String {
-    match tool_id {
-        "T-ORG-01" => "merged.pdf".to_string(),
-        "T-CMP-01" => "compressed.pdf".to_string(),
-        "T-ORG-02" => "split-output.pdf".to_string(),
-        "T-CFP-07" => "converted.docx".to_string(),
-        "T-C2P-04" => "images.pdf".to_string(),
-        "T-EDT-01" => "edited.pdf".to_string(),
-        "T-C2P-01" => "document.pdf".to_string(),
-        "T-EDT-07" => "signed.pdf".to_string(),
-        _ => "output.pdf".to_string(),
     }
 }

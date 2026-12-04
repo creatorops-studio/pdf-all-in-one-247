@@ -26,9 +26,9 @@
 //! on Windows (the target platform) still needs a manual check.
 
 use std::future::Future;
-use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 
@@ -82,4 +82,107 @@ pub fn pick_pdf_files_async() -> Receiver<Option<Vec<PathBuf>>> {
         let _ = tx.send(result);
     });
     rx
+}
+
+/// Open the native folder picker on a worker thread and return a
+/// receiver for the result: `Some(folder)` when a folder was chosen,
+/// `None` when the user cancelled the dialog. Same hand-rolled
+/// `block_on` pattern as [`pick_pdf_files_async`].
+pub fn pick_folder_async() -> Receiver<Option<PathBuf>> {
+    let (tx, rx) = channel::<Option<PathBuf>>();
+    thread::spawn(move || {
+        let future = async { rfd::AsyncFileDialog::new().pick_folder().await };
+        let result: Option<PathBuf> = block_on(future).map(|h| h.path().to_path_buf());
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+/// Open the native save dialog on a worker thread, pre-filled with
+/// `default_name`, and return a receiver for the result: `Some(path)`
+/// when the user picked a destination, `None` when they cancelled.
+/// The caller copies the output file there; the original is not moved.
+pub fn save_file_async(default_name: &str) -> Receiver<Option<PathBuf>> {
+    let default_name = default_name.to_string();
+    let (tx, rx) = channel::<Option<PathBuf>>();
+    thread::spawn(move || {
+        let future = async {
+            rfd::AsyncFileDialog::new()
+                .set_file_name(default_name)
+                .save_file()
+                .await
+        };
+        let result: Option<PathBuf> = block_on(future).map(|h| h.path().to_path_buf());
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+/// Open a file with the operating system's default application.
+///
+/// PROVISIONAL (M7): the in-app viewer is not built yet, so "Open"
+/// hands the output to the OS default app. The mapping is:
+/// Windows `cmd /C start "" <path>`, macOS `open <path>`,
+/// Linux `xdg-open <path>`. Spawning the helper is enough — the
+/// caller reports a spawn failure as a plain notice, never a crash.
+pub fn open_with_default(path: &Path) -> std::io::Result<()> {
+    let path_str = path.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path_str])
+            .spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(&path_str).spawn()?;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path_str)
+            .spawn()?;
+    }
+    Ok(())
+}
+
+/// Open the folder containing `path`, with the file selected where
+/// the platform supports it.
+///
+/// Windows `explorer /select,<path>`, macOS `open <folder>`,
+/// Linux `xdg-open <folder>` (selection is not supported there, so
+/// the folder itself opens). A path with no parent folder is an error.
+pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        let path_str = path.to_string_lossy().to_string();
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path_str))
+            .spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let Some(parent) = path.parent() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path has no parent folder",
+            ));
+        };
+        std::process::Command::new("open")
+            .arg(parent.to_string_lossy().to_string())
+            .spawn()?;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let Some(parent) = path.parent() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path has no parent folder",
+            ));
+        };
+        std::process::Command::new("xdg-open")
+            .arg(parent.to_string_lossy().to_string())
+            .spawn()?;
+    }
+    Ok(())
 }

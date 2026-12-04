@@ -23,3 +23,4 @@ pub mod dialogs;
 pub mod i18n;
 pub mod job;
 pub mod registry;
+pub mod storage;

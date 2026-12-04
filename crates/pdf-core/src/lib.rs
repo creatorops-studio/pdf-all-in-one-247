@@ -36,5 +36,10 @@ pub mod pages;
 pub mod render;
 pub mod text;
 
+/// M7 public API: document validation, merge, and the typed error.
+pub use document::{DocumentInfo, open_and_validate};
+pub use error::Error;
+pub use pages::{MergeOutcome, merge_pdfs};
+
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

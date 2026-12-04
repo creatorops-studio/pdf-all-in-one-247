@@ -15,12 +15,24 @@
 //! Tool registry — the single static source of truth for search, browse,
 //! and listing (spec/architecture-spec.md §2.2, spec/ui-spec.md §3.7).
 //!
-//! Prototype scope (spike E): 12 tools — the 6 Most Popular plus the 6
-//! task-chip targets and a few more for palette filtering. Every entry
-//! carries the fields the UI needs: spec id, display name, category,
-//! one-line description, task sentence (plain task language, not a
-//! restatement of the tool name), keywords, and min/max input files.
-//! All wording is freshly composed for this application.
+//! Scope (M7): 22 tools — the 12 prototype tools plus the 10 missing
+//! MVP entries. Every entry carries the fields the UI needs: spec id,
+//! display name, category (verified against ui-spec §2.7), one-line
+//! description, task sentence (plain task language, not a restatement
+//! of the tool name), keywords, synonyms, input/output file types, and
+//! min/max input files. All wording is freshly composed for this
+//! application. Keywords and synonyms include the common Vietnamese
+//! words a Vietnamese-speaking user would type for each job; they are
+//! search keys and work while the UI language is English (ui-spec
+//! §3.7).
+//!
+//! Search (ui-spec §3.3–§3.5): diacritic-insensitive, one-typo
+//! tolerant (Damerau-Levenshtein distance <= 1 per query word), ranked
+//! by tier — exact/prefix name (0), name substring (1),
+//! keyword/synonym/format (2), task phrase (3), description (4) —
+//! with fuzzy matches ranked strictly below every exact tier. On an
+//! equal text-match tier, favourites rank above used tools, which rank
+//! above unused ones; boosting never hides a better text match.
 
 /// One tool in the registry.
 #[derive(Debug, Clone, Copy)]
@@ -29,7 +41,7 @@ pub struct Tool {
     pub id: &'static str,
     /// Display name.
     pub name: &'static str,
-    /// Exactly one of the six categories (ui-spec §2.2).
+    /// Exactly one of the six categories (ui-spec §2.2, §2.7).
     pub category: &'static str,
     /// One sentence stating what the tool does.
     pub one_line: &'static str,
@@ -37,6 +49,13 @@ pub struct Tool {
     pub task_sentence: &'static str,
     /// Short search terms, including formats the tool accepts or produces.
     pub keywords: &'static [&'static str],
+    /// Alternative words a user might type instead of the tool name.
+    /// Every tool has at least 3 (ui-spec §3.7).
+    pub synonyms: &'static [&'static str],
+    /// File types (extensions, no dot) the tool accepts.
+    pub input_types: &'static [&'static str],
+    /// File types (extensions, no dot) the tool produces.
+    pub output_types: &'static [&'static str],
     /// Minimum number of input files for a Run to be allowed.
     pub min_files: usize,
     /// Maximum number of input files (`None` = unlimited).
@@ -45,7 +64,7 @@ pub struct Tool {
     pub run_label: &'static str,
 }
 
-/// All tools known to the prototype, in registry order.
+/// All tools known to the registry, in registry order.
 pub static TOOLS: &[Tool] = &[
     Tool {
         id: "T-ORG-01",
@@ -53,7 +72,28 @@ pub static TOOLS: &[Tool] = &[
         category: "Organize Pages",
         one_line: "Combine several PDFs into one document, in the order you choose.",
         task_sentence: "Combine PDFs into one",
-        keywords: &["merge", "combine", "join", "pdf"],
+        keywords: &[
+            "merge",
+            "combine",
+            "join",
+            "pdf",
+            "gop",
+            "ghep",
+            "tron",
+            "hop nhat",
+            "gộp",
+            "ghép",
+            "trộn",
+            "hợp nhất",
+        ],
+        synonyms: &[
+            "combine pdfs",
+            "join pdfs",
+            "put pdfs together",
+            "merge files",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
         min_files: 2,
         max_files: None,
         run_label: "Merge PDFs",
@@ -64,7 +104,27 @@ pub static TOOLS: &[Tool] = &[
         category: "Optimize & Repair",
         one_line: "Make a PDF smaller so it is easier to send or store.",
         task_sentence: "Make a PDF smaller",
-        keywords: &["compress", "shrink", "smaller", "reduce", "size", "pdf"],
+        keywords: &[
+            "compress",
+            "shrink",
+            "smaller",
+            "reduce",
+            "size",
+            "pdf",
+            "nen",
+            "giam dung luong",
+            "nén",
+            "giảm dung lượng",
+            "nho hon",
+        ],
+        synonyms: &[
+            "make smaller",
+            "shrink pdf",
+            "reduce size",
+            "reduce file size",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Compress PDF",
@@ -75,7 +135,13 @@ pub static TOOLS: &[Tool] = &[
         category: "Organize Pages",
         one_line: "Split one PDF into separate pages or page ranges.",
         task_sentence: "Split a PDF into pages",
-        keywords: &["split", "separate", "cut", "extract", "pages", "pdf"],
+        keywords: &[
+            "split", "separate", "cut", "extract", "pages", "pdf", "tach", "cat", "chia", "tách",
+            "cắt",
+        ],
+        synonyms: &["separate pages", "cut pdf", "divide pdf", "split pages"],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Split PDF",
@@ -86,7 +152,24 @@ pub static TOOLS: &[Tool] = &[
         category: "Convert from PDF",
         one_line: "Turn a PDF into an editable Word document.",
         task_sentence: "Turn a PDF into Word",
-        keywords: &["pdf", "word", "docx", "doc", "convert"],
+        keywords: &[
+            "pdf",
+            "word",
+            "docx",
+            "doc",
+            "convert",
+            "chuyen sang word",
+            "sang word",
+            "chuyển sang word",
+        ],
+        synonyms: &[
+            "pdf to docx",
+            "convert to word",
+            "turn into word",
+            "export to word",
+        ],
+        input_types: &["pdf"],
+        output_types: &["docx"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to Word",
@@ -97,7 +180,26 @@ pub static TOOLS: &[Tool] = &[
         category: "Convert to PDF",
         one_line: "Turn JPG images into a PDF document.",
         task_sentence: "Turn JPG images into a PDF",
-        keywords: &["jpg", "jpeg", "image", "photo", "pdf", "convert"],
+        keywords: &[
+            "jpg",
+            "jpeg",
+            "image",
+            "photo",
+            "pdf",
+            "convert",
+            "anh",
+            "hinh anh",
+            "ảnh",
+            "hình ảnh",
+        ],
+        synonyms: &[
+            "jpg to pdf",
+            "photo to pdf",
+            "image to pdf",
+            "picture to pdf",
+        ],
+        input_types: &["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: None,
         run_label: "Convert to PDF",
@@ -108,7 +210,21 @@ pub static TOOLS: &[Tool] = &[
         category: "Edit & Annotate",
         one_line: "Open a PDF to read it and mark it up.",
         task_sentence: "Edit a PDF",
-        keywords: &["edit", "editor", "view", "annotate", "pdf"],
+        keywords: &[
+            "edit",
+            "editor",
+            "view",
+            "annotate",
+            "pdf",
+            "sua",
+            "chinh sua",
+            "sửa",
+            "chỉnh sửa",
+            "ghi chu",
+        ],
+        synonyms: &["edit pdf text", "annotate pdf", "mark up pdf", "pdf editor"],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Open Editor",
@@ -119,7 +235,23 @@ pub static TOOLS: &[Tool] = &[
         category: "Convert to PDF",
         one_line: "Turn a Word document into a PDF.",
         task_sentence: "Turn Word into a PDF",
-        keywords: &["word", "docx", "doc", "pdf", "convert"],
+        keywords: &[
+            "word",
+            "docx",
+            "doc",
+            "pdf",
+            "convert",
+            "chuyen word sang pdf",
+            "chuyển word sang pdf",
+        ],
+        synonyms: &[
+            "word to pdf",
+            "docx to pdf",
+            "doc to pdf",
+            "convert word to pdf",
+        ],
+        input_types: &["docx", "doc"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: None,
         run_label: "Convert to PDF",
@@ -130,7 +262,15 @@ pub static TOOLS: &[Tool] = &[
         category: "Edit & Annotate",
         one_line: "Add a visible signature to a PDF.",
         task_sentence: "Sign a PDF",
-        keywords: &["sign", "signature", "pdf"],
+        keywords: &["sign", "signature", "pdf", "ky", "chu ky", "ký", "chữ ký"],
+        synonyms: &[
+            "add signature",
+            "sign document",
+            "electronic signature",
+            "e-sign",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Sign PDF",
@@ -141,7 +281,24 @@ pub static TOOLS: &[Tool] = &[
         category: "Organize Pages",
         one_line: "Turn the pages of a PDF to the right way up.",
         task_sentence: "Rotate a PDF",
-        keywords: &["rotate", "turn", "orientation", "upside", "pdf"],
+        keywords: &[
+            "rotate",
+            "turn",
+            "orientation",
+            "upside",
+            "pdf",
+            "xoay",
+            "lat",
+            "quay",
+        ],
+        synonyms: &[
+            "rotate pages",
+            "turn pages",
+            "fix orientation",
+            "rotate pdf pages",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Rotate PDF",
@@ -152,7 +309,25 @@ pub static TOOLS: &[Tool] = &[
         category: "Convert from PDF",
         one_line: "Turn PDF pages into JPG images.",
         task_sentence: "Turn a PDF into JPG images",
-        keywords: &["pdf", "jpg", "jpeg", "image", "convert"],
+        keywords: &[
+            "pdf",
+            "jpg",
+            "jpeg",
+            "image",
+            "convert",
+            "anh",
+            "hinh anh",
+            "ảnh",
+            "hình ảnh",
+        ],
+        synonyms: &[
+            "pdf to jpg image",
+            "save as jpg",
+            "export jpg",
+            "convert to jpg",
+        ],
+        input_types: &["pdf"],
+        output_types: &["jpg"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to JPG",
@@ -163,7 +338,27 @@ pub static TOOLS: &[Tool] = &[
         category: "Convert from PDF",
         one_line: "Pull the plain text out of a PDF.",
         task_sentence: "Get the text out of a PDF",
-        keywords: &["pdf", "text", "txt", "extract", "convert"],
+        keywords: &[
+            "pdf",
+            "text",
+            "txt",
+            "extract",
+            "convert",
+            "van ban",
+            "trich xuat",
+            "văn bản",
+            "trích xuất",
+            "lay chu",
+            "lấy chữ",
+        ],
+        synonyms: &[
+            "extract text",
+            "pdf to txt",
+            "copy text from pdf",
+            "get text",
+        ],
+        input_types: &["pdf"],
+        output_types: &["txt"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Extract Text",
@@ -174,10 +369,334 @@ pub static TOOLS: &[Tool] = &[
         category: "Optimize & Repair",
         one_line: "Make scanned pages searchable by recognising their text.",
         task_sentence: "Make a scanned PDF searchable",
-        keywords: &["ocr", "scan", "searchable", "recognise", "text", "pdf"],
+        keywords: &[
+            "ocr",
+            "scan",
+            "searchable",
+            "recognise",
+            "text",
+            "pdf",
+            "quet",
+            "nhan dang chu",
+            "quét",
+            "nhận dạng chữ",
+        ],
+        synonyms: &[
+            "scan to text",
+            "recognise text",
+            "make searchable",
+            "ocr scan",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
         min_files: 1,
         max_files: Some(1),
         run_label: "Run OCR",
+    },
+    Tool {
+        id: "T-ORG-03",
+        name: "PDF Multi Tool",
+        category: "Organize Pages",
+        one_line: "Merge, split, reorder, rotate, delete, duplicate and extract pages in one place.",
+        task_sentence: "Fix up pages in one place",
+        keywords: &[
+            "multi",
+            "all in one",
+            "organize",
+            "reorder",
+            "duplicate",
+            "delete",
+            "pages",
+            "pdf",
+            "sap xep",
+            "sao chep",
+            "xoa trang",
+            "doi thu tu",
+            "sắp xếp",
+            "xóa trang",
+            "đổi thứ tự",
+        ],
+        synonyms: &[
+            "page toolkit",
+            "organize pages",
+            "page manager",
+            "all-in-one pages",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Organize Pages",
+    },
+    Tool {
+        id: "T-ORG-04",
+        name: "Duplicate & Organize",
+        category: "Organize Pages",
+        one_line: "Copy pages, put them in the order you want, and remove the ones you do not need.",
+        task_sentence: "Copy and reorder pages",
+        keywords: &[
+            "duplicate",
+            "copy",
+            "reorder",
+            "organize",
+            "delete",
+            "pages",
+            "pdf",
+            "nhan ban",
+            "sao chep",
+            "sap xep",
+            "xoa trang",
+            "nhân bản",
+            "sắp xếp",
+            "xóa trang",
+        ],
+        synonyms: &[
+            "copy pages",
+            "reorder pages",
+            "arrange pages",
+            "duplicate pages",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Organize Pages",
+    },
+    Tool {
+        id: "T-SEC-01",
+        name: "Protect PDF",
+        category: "Secure & Share",
+        one_line: "Lock a PDF with a password so only people who know it can open it.",
+        task_sentence: "Lock a PDF with a password",
+        keywords: &[
+            "protect",
+            "password",
+            "lock",
+            "encrypt",
+            "secure",
+            "pdf",
+            "khoa",
+            "mat khau",
+            "bao mat",
+            "khóa",
+            "mật khẩu",
+            "bảo mật",
+        ],
+        synonyms: &[
+            "lock pdf",
+            "password protect",
+            "encrypt pdf",
+            "set password",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Protect PDF",
+    },
+    Tool {
+        id: "T-SEC-02",
+        name: "Unlock PDF",
+        category: "Secure & Share",
+        one_line: "Remove the open password from a PDF you already know the password for.",
+        task_sentence: "Remove a PDF password",
+        keywords: &[
+            "unlock",
+            "remove password",
+            "decrypt",
+            "pdf",
+            "mo khoa",
+            "go mat khau",
+            "bo khoa",
+            "mở khóa",
+            "gỡ mật khẩu",
+            "bỏ khóa",
+        ],
+        synonyms: &[
+            "remove password",
+            "open locked pdf",
+            "decrypt pdf",
+            "unlock locked pdf",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Unlock PDF",
+    },
+    Tool {
+        id: "T-C2P-11",
+        name: "Images to PDF",
+        category: "Convert to PDF",
+        one_line: "Build one PDF from a set of images, even in mixed formats.",
+        task_sentence: "Turn a set of images into one PDF",
+        keywords: &[
+            "images",
+            "photos",
+            "pictures",
+            "jpg",
+            "png",
+            "webp",
+            "pdf",
+            "convert",
+            "anh",
+            "hinh anh",
+            "chuyen anh",
+            "ảnh",
+            "hình ảnh",
+            "chuyển ảnh",
+        ],
+        synonyms: &[
+            "photos to pdf",
+            "pictures to pdf",
+            "image to pdf",
+            "make pdf from images",
+        ],
+        input_types: &["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic", "gif"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: None,
+        run_label: "Convert to PDF",
+    },
+    Tool {
+        id: "T-CFP-02",
+        name: "PDF to PNG",
+        category: "Convert from PDF",
+        one_line: "Save each page of a PDF as a PNG image.",
+        task_sentence: "Save PDF pages as PNG images",
+        keywords: &[
+            "pdf",
+            "png",
+            "image",
+            "convert",
+            "anh",
+            "chuyen sang png",
+            "ảnh",
+            "chuyển sang png",
+        ],
+        synonyms: &[
+            "pdf to png image",
+            "save as png",
+            "export png",
+            "convert to png",
+        ],
+        input_types: &["pdf"],
+        output_types: &["png"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to PNG",
+    },
+    Tool {
+        id: "T-CFP-03",
+        name: "PDF to WebP",
+        category: "Convert from PDF",
+        one_line: "Save each page of a PDF as a WebP image.",
+        task_sentence: "Save PDF pages as WebP images",
+        keywords: &[
+            "pdf",
+            "webp",
+            "image",
+            "convert",
+            "anh",
+            "chuyen sang webp",
+            "ảnh",
+            "chuyển sang webp",
+        ],
+        synonyms: &[
+            "pdf to webp image",
+            "save as webp",
+            "export webp",
+            "convert to webp",
+        ],
+        input_types: &["pdf"],
+        output_types: &["webp"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to WebP",
+    },
+    Tool {
+        id: "T-CFP-04",
+        name: "PDF to BMP",
+        category: "Convert from PDF",
+        one_line: "Save each page of a PDF as a BMP image.",
+        task_sentence: "Save PDF pages as BMP images",
+        keywords: &[
+            "pdf",
+            "bmp",
+            "image",
+            "convert",
+            "anh",
+            "chuyen sang bmp",
+            "ảnh",
+            "chuyển sang bmp",
+        ],
+        synonyms: &[
+            "pdf to bmp image",
+            "save as bmp",
+            "export bmp",
+            "convert to bmp",
+        ],
+        input_types: &["pdf"],
+        output_types: &["bmp"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to BMP",
+    },
+    Tool {
+        id: "T-CFP-05",
+        name: "PDF to TIFF",
+        category: "Convert from PDF",
+        one_line: "Save each page of a PDF as a TIFF image.",
+        task_sentence: "Save PDF pages as TIFF images",
+        keywords: &[
+            "pdf",
+            "tiff",
+            "image",
+            "convert",
+            "anh",
+            "chuyen sang tiff",
+            "ảnh",
+            "chuyển sang tiff",
+        ],
+        synonyms: &[
+            "pdf to tiff image",
+            "save as tiff",
+            "export tiff",
+            "convert to tiff",
+        ],
+        input_types: &["pdf"],
+        output_types: &["tiff"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to TIFF",
+    },
+    Tool {
+        id: "T-CFP-06",
+        name: "PDF to SVG",
+        category: "Convert from PDF",
+        one_line: "Save each page of a PDF as a scalable vector graphic.",
+        task_sentence: "Save PDF pages as SVG graphics",
+        keywords: &[
+            "pdf",
+            "svg",
+            "vector",
+            "convert",
+            "anh",
+            "chuyen sang svg",
+            "ảnh",
+            "chuyển sang svg",
+        ],
+        synonyms: &[
+            "pdf to svg image",
+            "save as svg",
+            "export svg",
+            "convert to svg",
+        ],
+        input_types: &["pdf"],
+        output_types: &["svg"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to SVG",
     },
 ];
 
@@ -219,46 +738,696 @@ pub fn tool_by_id(id: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.id == id)
 }
 
-/// Case-insensitive search over name, task sentence, one-line
-/// description, and keywords, ranked by the tiers of ui-spec §3.3
-/// (highest to lowest): exact/prefix name match, name-substring match,
-/// keyword/synonym match, task-phrase match, description match. Within
-/// a tier, registry order wins. Returns at most `max` results. An empty
-/// query returns the Most Popular six (ui-spec §3.6: the palette is a
-/// useful launcher with an empty query too).
-///
-/// NOTE: fuzzy tolerance (one typo, §3.4) is NOT implemented in this
-/// prototype — only exact substring matches count. Recorded as a gap.
-pub fn search_tools(query: &str, max: usize) -> Vec<&'static Tool> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
+// ---------------------------------------------------------------------------
+// Matching helpers (ui-spec §3.4)
+// ---------------------------------------------------------------------------
+
+/// Map one character to its diacritic-free base letter, or `None` to drop
+/// it (combining marks). Lowercase input is expected; `fold` lowercases
+/// first. Covers Vietnamese precomposed vowels plus the common Latin
+/// accented letters; anything unlisted passes through unchanged.
+fn fold_char(c: char) -> Option<char> {
+    match c {
+        // Combining diacritical marks (U+0300–U+036F): drop.
+        '\u{0300}'..='\u{036f}' => None,
+        'đ' => Some('d'),
+        'à' | 'á' | 'â' | 'ã' | 'ả' | 'ạ' | 'ă' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' | 'ấ' | 'ầ' | 'ẩ'
+        | 'ẫ' | 'ậ' | 'ä' | 'å' | 'ā' => Some('a'),
+        'è' | 'é' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' | 'ẻ' | 'ẹ' | 'ẽ' | 'ë' | 'ē' => {
+            Some('e')
+        }
+        'ì' | 'í' | 'î' | 'ĩ' | 'ỉ' | 'ị' | 'ï' | 'ī' => Some('i'),
+        'ò' | 'ó' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ở' | 'ỡ' | 'ợ' | 'ỏ'
+        | 'ọ' | 'õ' | 'ö' | 'ō' | 'ø' => Some('o'),
+        'ù' | 'ú' | 'û' | 'ũ' | 'ủ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' | 'ü' | 'ū' => {
+            Some('u')
+        }
+        'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' | 'ÿ' => Some('y'),
+        'ñ' => Some('n'),
+        'ç' => Some('c'),
+        other => Some(other),
+    }
+}
+
+/// Lowercase and strip diacritics, so "gop" matches "gộp" and vice versa
+/// (ui-spec §3.4). No new dependency: a small hand-rolled fold.
+fn fold(s: &str) -> String {
+    s.to_lowercase().chars().filter_map(fold_char).collect()
+}
+
+/// Split folded text into words (anything that is not a letter or digit
+/// is a separator).
+fn words(s: &str) -> Vec<&str> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Damerau-Levenshtein distance (optimal string alignment: one adjacent
+/// transposition costs 1) between two char slices. Query words are
+/// short, so the full table is cheap.
+fn damerau_levenshtein(a: &[char], b: &[char]) -> usize {
+    let n = a.len();
+    let m = b.len();
+    if n == 0 {
+        return m;
+    }
+    if m == 0 {
+        return n;
+    }
+    let mut d = vec![vec![0usize; m + 1]; n + 1];
+    for i in 0..=n {
+        d[i][0] = i;
+    }
+    for j in 0..=m {
+        d[0][j] = j;
+    }
+    for i in 1..=n {
+        for j in 1..=m {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[n][m]
+}
+
+/// One-typo tolerance (ui-spec §3.4): a single wrong, missing, extra, or
+/// transposed character in a query word still matches.
+fn one_typo(a: &str, b: &str) -> bool {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    damerau_levenshtein(&a_chars, &b_chars) <= 1
+}
+
+// ---------------------------------------------------------------------------
+// Ranking (ui-spec §3.3)
+// ---------------------------------------------------------------------------
+
+/// Match tiers, lowest first. Fuzzy (one-typo) matches live at
+/// `base tier + FUZZY_OFFSET`, so they always rank below every exact
+/// match of any tier (ui-spec §3.4: fuzzy never outranks an exact
+/// match).
+const FUZZY_OFFSET: u8 = 5;
+
+/// Best exact (whole-query) tier for a tool, or `None` if the folded
+/// query does not match anywhere. Tier order (ui-spec §3.3):
+/// 0 exact/prefix name, 1 name substring, 2 keyword/synonym/format,
+/// 3 task phrase, 4 description.
+fn whole_query_tier(tool: &Tool, query: &str) -> Option<u8> {
+    let name = fold(tool.name);
+    if name.starts_with(query) {
+        return Some(0);
+    }
+    if name.contains(query) {
+        return Some(1);
+    }
+    let term_matches = |terms: &[&'static str]| terms.iter().any(|t| fold(t).contains(query));
+    if term_matches(tool.keywords)
+        || term_matches(tool.synonyms)
+        || term_matches(tool.input_types)
+        || term_matches(tool.output_types)
+    {
+        return Some(2);
+    }
+    if fold(tool.task_sentence).contains(query) {
+        return Some(3);
+    }
+    if fold(tool.one_line).contains(query) {
+        return Some(4);
+    }
+    None
+}
+
+/// Best tier for one query word against one candidate word, given the
+/// candidate's exact tier. An exact/prefix hit keeps its tier; a
+/// one-typo hit takes the tier + `FUZZY_OFFSET`.
+fn word_tier(query_word: &str, candidate_word: &str, exact_tier: u8) -> Option<u8> {
+    if candidate_word == query_word || candidate_word.starts_with(query_word) {
+        Some(exact_tier)
+    } else if candidate_word.contains(query_word) {
+        // Substring inside a single word only counts for names (tier 1);
+        // for keyword/task/description words it is not an exact hit.
+        if exact_tier == 1 { Some(1) } else { None }
+    } else if one_typo(query_word, candidate_word) {
+        Some(exact_tier + FUZZY_OFFSET)
+    } else {
+        None
+    }
+}
+
+/// Best tier for one query word across all of a tool's candidate words.
+/// Name words are tier 0/1, keyword/synonym/format words tier 2, task
+/// words tier 3, description words tier 4.
+fn best_word_tier(tool: &Tool, query_word: &str) -> Option<u8> {
+    let mut best: Option<u8> = None;
+    let mut consider = |tier: Option<u8>| {
+        if let Some(t) = tier {
+            best = Some(best.map_or(t, |b| b.min(t)));
+        }
+    };
+    for w in words(&fold(tool.name)) {
+        // Name word: exact/prefix is tier 0, substring is tier 1.
+        if w == query_word || w.starts_with(query_word) {
+            consider(Some(0));
+        } else {
+            consider(word_tier(query_word, w, 1));
+        }
+    }
+    for terms in [
+        tool.keywords,
+        tool.synonyms,
+        tool.input_types,
+        tool.output_types,
+    ] {
+        for t in terms {
+            for w in words(&fold(t)) {
+                consider(word_tier(query_word, w, 2));
+            }
+        }
+    }
+    for w in words(&fold(tool.task_sentence)) {
+        consider(word_tier(query_word, w, 3));
+    }
+    for w in words(&fold(tool.one_line)) {
+        consider(word_tier(query_word, w, 4));
+    }
+    best
+}
+
+/// Best tier for a (folded, non-empty) query against a tool, or `None`
+/// if it does not match. Whole-query substring matching is tried first;
+/// if that fails, every query word must match some candidate word
+/// (exactly or with one typo), and the tool's tier is the worst
+/// per-word tier, so a fuzzy word never outranks an exact one.
+fn match_tier(tool: &Tool, folded_query: &str) -> Option<u8> {
+    if let Some(tier) = whole_query_tier(tool, folded_query) {
+        return Some(tier);
+    }
+    let query_words = words(folded_query);
+    if query_words.is_empty() {
+        return None;
+    }
+    let mut worst: u8 = 0;
+    for qw in query_words {
+        match best_word_tier(tool, qw) {
+            Some(t) => worst = worst.max(t),
+            None => return None,
+        }
+    }
+    Some(worst)
+}
+
+/// Boost rank on an equal text-match tier (ui-spec §3.5): favourites
+/// first, then used tools, then unused tools.
+fn boost_rank(id: &str, used: &[&str], favourites: &[&str]) -> u8 {
+    if favourites.contains(&id) {
+        0
+    } else if used.contains(&id) {
+        1
+    } else {
+        2
+    }
+}
+
+/// Shared ranking core: score every tool, sort by (tier, boost,
+/// registry order), take `max`. An empty query returns the Most
+/// Popular six (ui-spec §3.6).
+fn search_ranked(
+    query: &str,
+    max: usize,
+    used: &[&str],
+    favourites: &[&str],
+) -> Vec<&'static Tool> {
+    let folded = fold(query.trim());
+    if folded.is_empty() {
         return MOST_POPULAR
             .iter()
             .filter_map(|id| tool_by_id(id))
             .take(max)
             .collect();
     }
-    let mut scored: Vec<(u8, &Tool)> = TOOLS
+    let mut scored: Vec<(u8, u8, usize, &Tool)> = TOOLS
         .iter()
-        .filter_map(|t| {
-            let name = t.name.to_lowercase();
-            let score = if name.starts_with(&query) {
-                0
-            } else if name.contains(&query) {
-                1
-            } else if t.keywords.iter().any(|k| k.contains(query.as_str())) {
-                2
-            } else if t.task_sentence.to_lowercase().contains(&query) {
-                3
-            } else if t.one_line.to_lowercase().contains(&query) {
-                4
-            } else {
-                return None;
-            };
-            Some((score, t))
+        .enumerate()
+        .filter_map(|(index, tool)| {
+            let tier = match_tier(tool, &folded)?;
+            let boost = boost_rank(tool.id, used, favourites);
+            Some((tier, boost, index, tool))
         })
         .collect();
-    // Stable sort: ties keep registry order.
-    scored.sort_by_key(|(score, _)| *score);
-    scored.into_iter().map(|(_, t)| t).take(max).collect()
+    scored.sort_by_key(|(tier, boost, index, _)| (*tier, *boost, *index));
+    scored
+        .into_iter()
+        .map(|(_, _, _, tool)| tool)
+        .take(max)
+        .collect()
+}
+
+/// Search over name, synonyms, keywords, formats, task sentence, and
+/// one-line description, ranked by the tiers of ui-spec §3.3 (highest
+/// to lowest): exact/prefix name match, name-substring match,
+/// keyword/synonym/format match, task-phrase match, description match.
+/// Matching is case- and diacritic-insensitive and tolerates one typo
+/// per query word (ui-spec §3.4); fuzzy matches always rank below
+/// exact matches. Within a tier, registry order wins. Returns at most
+/// `max` results. An empty query returns the Most Popular six
+/// (ui-spec §3.6: the palette is a useful launcher with an empty query
+/// too).
+pub fn search_tools(query: &str, max: usize) -> Vec<&'static Tool> {
+    search_ranked(query, max, &[], &[])
+}
+
+/// Same as [`search_tools`], but on an equal text-match tier a used
+/// tool ranks above an unused one, and a favourited tool ranks above a
+/// merely-used one (ui-spec §3.5). Boost changes order only; it never
+/// hides a better text match.
+pub fn search_tools_boosted(
+    query: &str,
+    max: usize,
+    used: &[&str],
+    favourites: &[&str],
+) -> Vec<&'static Tool> {
+    search_ranked(query, max, used, favourites)
+}
+
+/// Empty-query palette groups (ui-spec §3.6), in order: Favourites (up
+/// to 6, omitted if none), Recently used (up to 6, omitted if none),
+/// Most Popular (the fixed six). Unknown ids in the input slices are
+/// skipped silently.
+///
+/// A tool already shown in Favourites is not repeated in Recently used
+/// (M7 coordinator decision, recorded in CHANGELOG.md: the spec does
+/// not say to dedupe, but showing the same tool twice in one palette
+/// is clearly unintended). The Most Popular six stay complete by design
+/// (§4.5) even when they overlap the usage groups.
+pub fn empty_query_groups(
+    favourites: &[&str],
+    recently_used: &[&str],
+) -> Vec<(&'static str, Vec<&'static Tool>)> {
+    let mut groups: Vec<(&'static str, Vec<&'static Tool>)> = Vec::new();
+    let favs: Vec<&'static Tool> = favourites
+        .iter()
+        .filter_map(|id| tool_by_id(id))
+        .take(6)
+        .collect();
+    if !favs.is_empty() {
+        groups.push(("Favourites", favs.clone()));
+    }
+    let recents: Vec<&'static Tool> = recently_used
+        .iter()
+        .filter_map(|id| tool_by_id(id))
+        .filter(|t| !favs.iter().any(|f| f.id == t.id))
+        .take(6)
+        .collect();
+    if !recents.is_empty() {
+        groups.push(("Recently used", recents));
+    }
+    let popular: Vec<&'static Tool> = MOST_POPULAR
+        .iter()
+        .filter_map(|id| tool_by_id(id))
+        .collect();
+    groups.push(("Most Popular", popular));
+    groups
+}
+
+/// Closest tools for the "Did you mean" row (ui-spec §3.6).
+///
+/// When a typed query matches nothing — not even fuzzily — the palette
+/// still offers up to `max` closest tools. Closeness is the smallest
+/// Damerau-Levenshtein distance between any folded query word (length
+/// >= 3) and any folded name/keyword/synonym/format word of the tool.
+/// Only tools within distance 2 are offered: one typo is already a
+/// search hit (§3.4), so this band covers the second typo, and anything
+/// farther is not "close". Ranked by (distance, registry order).
+/// Returns an empty vec when nothing is close enough — the palette
+/// then shows only the no-match statement and the browse button.
+pub fn suggest_tools(query: &str, max: usize) -> Vec<&'static Tool> {
+    let folded = fold(query.trim());
+    let query_words: Vec<&str> = words(&folded)
+        .into_iter()
+        .filter(|w| w.chars().count() >= 3)
+        .collect();
+    if query_words.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(usize, usize, &Tool)> = Vec::new();
+    for (index, tool) in TOOLS.iter().enumerate() {
+        let mut best = usize::MAX;
+        let mut consider = |w: &str| {
+            for qw in &query_words {
+                let d = damerau_levenshtein(
+                    &qw.chars().collect::<Vec<_>>(),
+                    &w.chars().collect::<Vec<_>>(),
+                );
+                best = best.min(d);
+            }
+        };
+        for w in words(&fold(tool.name)) {
+            consider(w);
+        }
+        for terms in [
+            tool.keywords,
+            tool.synonyms,
+            tool.input_types,
+            tool.output_types,
+        ] {
+            for t in terms {
+                for w in words(&fold(t)) {
+                    consider(w);
+                }
+            }
+        }
+        if best <= 2 {
+            scored.push((best, index, tool));
+        }
+    }
+    scored.sort_by_key(|(d, index, _)| (*d, *index));
+    scored
+        .into_iter()
+        .map(|(_, _, tool)| tool)
+        .take(max)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids<'a>(tools: &[&'a Tool]) -> Vec<&'a str> {
+        tools.iter().map(|t| t.id).collect()
+    }
+
+    /// Expected category for every registry entry, from ui-spec §2.7.
+    const EXPECTED_CATEGORIES: &[(&str, &str)] = &[
+        ("T-ORG-01", "Organize Pages"),
+        ("T-CMP-01", "Optimize & Repair"),
+        ("T-ORG-02", "Organize Pages"),
+        ("T-CFP-07", "Convert from PDF"),
+        ("T-C2P-04", "Convert to PDF"),
+        ("T-EDT-01", "Edit & Annotate"),
+        ("T-C2P-01", "Convert to PDF"),
+        ("T-EDT-07", "Edit & Annotate"),
+        ("T-ORG-09", "Organize Pages"),
+        ("T-CFP-01", "Convert from PDF"),
+        ("T-CFP-12", "Convert from PDF"),
+        ("T-OCR-01", "Optimize & Repair"),
+        ("T-ORG-03", "Organize Pages"),
+        ("T-ORG-04", "Organize Pages"),
+        ("T-SEC-01", "Secure & Share"),
+        ("T-SEC-02", "Secure & Share"),
+        ("T-C2P-11", "Convert to PDF"),
+        ("T-CFP-02", "Convert from PDF"),
+        ("T-CFP-03", "Convert from PDF"),
+        ("T-CFP-04", "Convert from PDF"),
+        ("T-CFP-05", "Convert from PDF"),
+        ("T-CFP-06", "Convert from PDF"),
+    ];
+
+    #[test]
+    fn registry_definition_of_done() {
+        // §3.7: every entry has all fields filled, >= 3 synonyms, a
+        // task sentence in plain task language, and a §2.7 category.
+        assert_eq!(TOOLS.len(), EXPECTED_CATEGORIES.len());
+        for tool in TOOLS {
+            assert!(!tool.id.is_empty(), "empty id");
+            assert!(!tool.name.is_empty(), "{}: empty name", tool.id);
+            assert!(
+                CATEGORIES.contains(&tool.category),
+                "{}: unknown category {:?}",
+                tool.id,
+                tool.category
+            );
+            assert!(!tool.one_line.is_empty(), "{}: empty one_line", tool.id);
+            assert!(
+                !tool.task_sentence.is_empty(),
+                "{}: empty task_sentence",
+                tool.id
+            );
+            assert!(
+                tool.task_sentence != tool.name,
+                "{}: task_sentence restates the name",
+                tool.id
+            );
+            assert!(
+                !tool.task_sentence.starts_with(tool.name),
+                "{}: task_sentence starts with the name",
+                tool.id
+            );
+            assert!(!tool.keywords.is_empty(), "{}: empty keywords", tool.id);
+            assert!(
+                tool.synonyms.len() >= 3,
+                "{}: only {} synonyms",
+                tool.id,
+                tool.synonyms.len()
+            );
+            assert!(
+                !tool.input_types.is_empty(),
+                "{}: empty input_types",
+                tool.id
+            );
+            assert!(
+                !tool.output_types.is_empty(),
+                "{}: empty output_types",
+                tool.id
+            );
+            assert!(!tool.run_label.is_empty(), "{}: empty run_label", tool.id);
+            assert!(tool.min_files >= 1, "{}: min_files < 1", tool.id);
+            if let Some(max) = tool.max_files {
+                assert!(max >= tool.min_files, "{}: max < min", tool.id);
+            }
+        }
+        // §2.7 mapping table, checked for every entry.
+        for (id, category) in EXPECTED_CATEGORIES {
+            let tool = tool_by_id(id).unwrap_or_else(|| panic!("missing tool {id}"));
+            assert_eq!(
+                tool.category, *category,
+                "{id}: category {:?} != §2.7 {:?}",
+                tool.category, category
+            );
+        }
+        // No duplicate ids.
+        let mut seen: Vec<&str> = Vec::new();
+        for tool in TOOLS {
+            assert!(!seen.contains(&tool.id), "duplicate id {}", tool.id);
+            seen.push(tool.id);
+        }
+    }
+
+    #[test]
+    fn mvp_entries_file_rules() {
+        // Single-input tools take exactly one file; Merge takes >= 2
+        // with no upper limit; Images to PDF takes >= 1, unlimited.
+        let merge = tool_by_id("T-ORG-01").unwrap();
+        assert_eq!(merge.min_files, 2);
+        assert_eq!(merge.max_files, None);
+        let images = tool_by_id("T-C2P-11").unwrap();
+        assert_eq!(images.min_files, 1);
+        assert_eq!(images.max_files, None);
+        for id in [
+            "T-ORG-03", "T-ORG-04", "T-SEC-01", "T-SEC-02", "T-CFP-02", "T-CFP-03", "T-CFP-04",
+            "T-CFP-05", "T-CFP-06",
+        ] {
+            let tool = tool_by_id(id).unwrap();
+            assert_eq!(tool.min_files, 1, "{id}: min_files");
+            assert_eq!(tool.max_files, Some(1), "{id}: max_files");
+        }
+        // Format types from the spec purpose.
+        assert_eq!(tool_by_id("T-C2P-11").unwrap().output_types, &["pdf"]);
+        assert!(tool_by_id("T-C2P-11").unwrap().input_types.contains(&"jpg"));
+        assert_eq!(tool_by_id("T-CFP-02").unwrap().output_types, &["png"]);
+        assert_eq!(tool_by_id("T-CFP-03").unwrap().output_types, &["webp"]);
+        assert_eq!(tool_by_id("T-CFP-04").unwrap().output_types, &["bmp"]);
+        assert_eq!(tool_by_id("T-CFP-05").unwrap().output_types, &["tiff"]);
+        assert_eq!(tool_by_id("T-CFP-06").unwrap().output_types, &["svg"]);
+        assert_eq!(tool_by_id("T-CFP-07").unwrap().output_types, &["docx"]);
+        assert_eq!(
+            tool_by_id("T-C2P-01").unwrap().input_types,
+            &["docx", "doc"]
+        );
+    }
+
+    #[test]
+    fn vietnamese_search_keys_present() {
+        // §3.7: keywords AND synonyms must include the common Vietnamese
+        // words for each job. Spot-check the required examples.
+        let has_vi = |tool: &Tool, word: &str| {
+            let folded = fold(word);
+            tool.keywords.iter().any(|k| fold(k) == folded)
+                || tool.synonyms.iter().any(|s| fold(s).contains(&folded))
+        };
+        let merge = tool_by_id("T-ORG-01").unwrap();
+        for w in ["gop", "ghep", "tron", "hop nhat"] {
+            assert!(has_vi(merge, w), "Merge missing Vietnamese key {w}");
+        }
+        let split = tool_by_id("T-ORG-02").unwrap();
+        for w in ["tach", "cat", "chia"] {
+            assert!(has_vi(split, w), "Split missing Vietnamese key {w}");
+        }
+        let compress = tool_by_id("T-CMP-01").unwrap();
+        for w in ["nen", "giam dung luong"] {
+            assert!(has_vi(compress, w), "Compress missing Vietnamese key {w}");
+        }
+        let rotate = tool_by_id("T-ORG-09").unwrap();
+        assert!(has_vi(rotate, "xoay"), "Rotate missing Vietnamese key xoay");
+        let protect = tool_by_id("T-SEC-01").unwrap();
+        for w in ["khoa", "mat khau"] {
+            assert!(has_vi(protect, w), "Protect missing Vietnamese key {w}");
+        }
+        let unlock = tool_by_id("T-SEC-02").unwrap();
+        assert!(
+            has_vi(unlock, "mo khoa"),
+            "Unlock missing Vietnamese key mo khoa"
+        );
+        let ocr = tool_by_id("T-OCR-01").unwrap();
+        for w in ["quet", "nhan dang chu"] {
+            assert!(has_vi(ocr, w), "OCR missing Vietnamese key {w}");
+        }
+    }
+
+    #[test]
+    fn search_tiers_and_synonyms() {
+        // "merg" is a name prefix: Merge ranks first.
+        let results = search_tools("merg", 8);
+        assert_eq!(results[0].id, "T-ORG-01");
+        // Synonym "combine" finds Merge.
+        assert!(
+            search_tools("combine", 8)
+                .iter()
+                .any(|t| t.id == "T-ORG-01"),
+            "synonym 'combine' did not find Merge"
+        );
+        // Vietnamese query without diacritics finds Merge.
+        assert!(
+            search_tools("gop", 8).iter().any(|t| t.id == "T-ORG-01"),
+            "'gop' did not find Merge"
+        );
+        // Same query with diacritics also finds Merge (§3.4 both ways).
+        assert!(
+            search_tools("gộp", 8).iter().any(|t| t.id == "T-ORG-01"),
+            "'gộp' did not find Merge"
+        );
+        // One typo ("mrege" = transposed "merge") still finds Merge.
+        assert!(
+            search_tools("mrege", 8).iter().any(|t| t.id == "T-ORG-01"),
+            "typo 'mrege' did not find Merge"
+        );
+        // …but a fuzzy match never outranks an exact match (§3.4).
+        let merge = tool_by_id("T-ORG-01").unwrap();
+        let exact = match_tier(merge, "merge").unwrap();
+        let fuzzy = match_tier(merge, "mrege").unwrap();
+        assert!(
+            fuzzy > exact,
+            "fuzzy tier {fuzzy} not below exact tier {exact}"
+        );
+        assert_eq!(search_tools("merge", 8)[0].id, "T-ORG-01");
+    }
+
+    #[test]
+    fn search_diacritic_fold() {
+        assert_eq!(fold("gộp"), "gop");
+        assert_eq!(fold("HỢP NHẤT"), "hop nhat");
+        assert_eq!(fold("mở khóa"), "mo khoa");
+        assert_eq!(fold("quét"), "quet");
+    }
+
+    #[test]
+    fn empty_query_returns_most_popular_in_order() {
+        let results = search_tools("", 8);
+        assert_eq!(ids(&results), MOST_POPULAR);
+        let results = search_tools("   ", 8);
+        assert_eq!(ids(&results), MOST_POPULAR);
+    }
+
+    #[test]
+    fn boosted_search_used_above_unused_same_tier() {
+        // Query "pdf": Split and Merge both match the name (tier 1).
+        // With Split marked used, it must rank above unused Merge.
+        // (max 22: nine tools match the name prefix at tier 0, so a
+        // small max would cut the tier-1 tools off entirely.)
+        let results = search_tools_boosted("pdf", 22, &["T-ORG-02"], &[]);
+        let pos = |id: &str| results.iter().position(|t| t.id == id).unwrap();
+        assert!(
+            pos("T-ORG-02") < pos("T-ORG-01"),
+            "used Split did not outrank unused Merge: {:?}",
+            ids(&results)
+        );
+        // A favourited tool ranks above a merely-used one, same tier.
+        let results = search_tools_boosted("pdf", 22, &["T-ORG-02"], &["T-ORG-01"]);
+        let pos = |id: &str| results.iter().position(|t| t.id == id).unwrap();
+        assert!(
+            pos("T-ORG-01") < pos("T-ORG-02"),
+            "favourited Merge did not outrank used Split: {:?}",
+            ids(&results)
+        );
+        // Boost never hides a better text match: a tier-0 name-prefix
+        // match for an unused tool still outranks a tier-1 used tool.
+        let results = search_tools_boosted("pdf to", 8, &["T-ORG-02"], &[]);
+        assert_eq!(results[0].id, "T-CFP-07");
+    }
+
+    #[test]
+    fn empty_query_groups_ordering_and_omission() {
+        // No favourites / no recents: only Most Popular.
+        let groups = empty_query_groups(&[], &[]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].0, "Most Popular");
+        assert_eq!(ids(&groups[0].1), MOST_POPULAR);
+        // Both present: Favourites, Recently used, Most Popular.
+        let groups = empty_query_groups(&["T-SEC-01"], &["T-ORG-02"]);
+        assert_eq!(
+            groups.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            vec!["Favourites", "Recently used", "Most Popular"]
+        );
+        assert_eq!(ids(&groups[0].1), vec!["T-SEC-01"]);
+        assert_eq!(ids(&groups[1].1), vec!["T-ORG-02"]);
+        assert_eq!(ids(&groups[2].1), MOST_POPULAR);
+        // Unknown ids are skipped silently; groups with nothing are omitted.
+        let groups = empty_query_groups(&["T-NOPE-99"], &["T-ORG-02", "T-NOPE-99"]);
+        assert_eq!(
+            groups.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            vec!["Recently used", "Most Popular"]
+        );
+        assert_eq!(ids(&groups[0].1), vec!["T-ORG-02"]);
+        // Caps at 6 per group.
+        let many = [
+            "T-ORG-01", "T-CMP-01", "T-ORG-02", "T-CFP-07", "T-C2P-04", "T-EDT-01", "T-C2P-01",
+        ];
+        let groups = empty_query_groups(&many, &[]);
+        assert_eq!(groups[0].1.len(), 6);
+        // Dedupe (M7 coordinator decision): a tool in both Favourites
+        // and Recently used shows once, in Favourites.
+        let groups = empty_query_groups(&["T-ORG-01"], &["T-ORG-01", "T-ORG-02"]);
+        assert_eq!(
+            groups.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            vec!["Favourites", "Recently used", "Most Popular"]
+        );
+        assert_eq!(ids(&groups[0].1), vec!["T-ORG-01"]);
+        assert_eq!(ids(&groups[1].1), vec!["T-ORG-02"]);
+    }
+
+    #[test]
+    fn suggest_tools_two_typo_band() {
+        // Two typos away from "merge": the search itself finds nothing
+        // (one-typo tolerance only), but the suggestion band does.
+        assert!(search_tools("mrgee", 8).is_empty());
+        let got = suggest_tools("mrgee", 3);
+        assert_eq!(ids(&got), vec!["T-ORG-01"]);
+        // One typo is a search hit, so suggestions are not needed —
+        // but the function still returns the tool (callers only use
+        // it when search is empty).
+        assert_eq!(ids(&suggest_tools("mrege", 3)), vec!["T-ORG-01"]);
+        // Gibberish: nothing within distance 2 of any tool word.
+        assert!(suggest_tools("zxqv", 3).is_empty());
+        // Short queries never produce suggestions (noise guard).
+        assert!(suggest_tools("pd", 3).is_empty());
+        // Sanity: "gop" (Vietnamese key for Merge) is a search hit,
+        // so suggestions are not needed for it.
+        assert!(search_tools("gop", 8).iter().any(|t| t.id == "T-ORG-01"));
+    }
 }

@@ -48,6 +48,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use pdf_all_in_one_247::app::{PdfApp, Screen};
 use pdf_all_in_one_247::i18n::{self, Language};
 use std::sync::Arc;
+use tempfile::TempDir;
 
 fn docs_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -198,11 +199,15 @@ fn arabic_word_is_shaped_with_naskh_font() {
     // RTL visual order: the leftmost glyph on screen is the LAST
     // logical character (ج), not the first (د).
     assert_eq!(
-        glyphs[0].0, 'ج',
+        glyphs[0].0,
+        'ج',
         "first glyph on screen should be the last logical char (RTL visual order); got {:?}",
         glyphs.iter().map(|g| g.0).collect::<Vec<_>>()
     );
-    assert_eq!(glyphs[2].0, 'د', "last glyph on screen should be the first logical char");
+    assert_eq!(
+        glyphs[2].0, 'د',
+        "last glyph on screen should be the first logical char"
+    );
     // x positions increase left to right.
     assert!(glyphs[0].1 < glyphs[1].1 && glyphs[1].1 < glyphs[2].1);
     // Joining: the shaped word is narrower than its isolated letters.
@@ -215,7 +220,10 @@ fn arabic_word_is_shaped_with_naskh_font() {
         assert_eq!(single.len(), 1);
         isolated += single[0].2;
     }
-    eprintln!("shaped 'دمج' width={:.2} isolated-sum={:.2}", joined, isolated);
+    eprintln!(
+        "shaped 'دمج' width={:.2} isolated-sum={:.2}",
+        joined, isolated
+    );
     assert!(
         joined < isolated,
         "shaped word ({:.2}) should be narrower than isolated letters ({:.2}) — letters did not join",
@@ -230,7 +238,8 @@ fn arabic_word_is_shaped_with_naskh_font() {
     let word2 = "محمد";
     let glyphs2 = layout_glyphs(&mut fonts, word2, id.clone());
     assert_eq!(
-        glyphs2[0].0, 'د',
+        glyphs2[0].0,
+        'د',
         "first glyph on screen should be the last logical char, got {:?}",
         glyphs2.iter().map(|g| g.0).collect::<Vec<_>>()
     );
@@ -241,7 +250,10 @@ fn arabic_word_is_shaped_with_naskh_font() {
         assert_eq!(single.len(), 1);
         isolated2 += single[0].2;
     }
-    eprintln!("shaped 'محمد' width={:.2} isolated-sum={:.2}", joined2, isolated2);
+    eprintln!(
+        "shaped 'محمد' width={:.2} isolated-sum={:.2}",
+        joined2, isolated2
+    );
     assert!(
         joined2 < isolated2,
         "shaped 'محمد' ({:.2}) should be narrower than isolated letters ({:.2})",
@@ -279,7 +291,10 @@ fn default_fonts_cover_latin_cyrillic_vietnamese() {
         ("Russian Я", 'Я'),
     ] {
         let has = fonts.has_glyph(&id, c);
-        eprintln!("default font has {} ({:?} U+{:04X}): {}", label, c, c as u32, has);
+        eprintln!(
+            "default font has {} ({:?} U+{:04X}): {}",
+            label, c, c as u32, has
+        );
         assert!(has, "default font lacks {} {:?}", label, c);
     }
     // Vietnamese: the default font does NOT cover precomposed
@@ -295,8 +310,15 @@ fn default_fonts_cover_latin_cyrillic_vietnamese() {
         ("Vietnamese ơ", 'ơ', true),
     ] {
         let has = fonts.has_glyph(&id, c);
-        eprintln!("default font has {} ({:?} U+{:04X}): {} (expected {})", label, c, c as u32, has, expect);
-        assert_eq!(has, expect, "default font coverage changed for {} {:?}", label, c);
+        eprintln!(
+            "default font has {} ({:?} U+{:04X}): {} (expected {})",
+            label, c, c as u32, has, expect
+        );
+        assert_eq!(
+            has, expect,
+            "default font coverage changed for {} {:?}",
+            label, c
+        );
     }
 }
 
@@ -335,14 +357,28 @@ fn mixed_arabic_latin_is_not_bidi_reordered() {
     eprintln!("mixed layout, left-to-right glyph chars: {:?}", shown);
     // Arabic word first on screen (left), digit last (right) — the
     // logical order, not the bidi visual order.
-    assert_eq!(shown.first(), Some(&'ج'), "Arabic word should be leftmost (no bidi reorder)");
-    assert_eq!(shown.last(), Some(&'2'), "digit should be rightmost (no bidi reorder)");
+    assert_eq!(
+        shown.first(),
+        Some(&'ج'),
+        "Arabic word should be leftmost (no bidi reorder)"
+    );
+    assert_eq!(
+        shown.last(),
+        Some(&'2'),
+        "digit should be rightmost (no bidi reorder)"
+    );
     // Within the Arabic run the letters are still in RTL visual order.
     assert_eq!(&shown[0..3], &['ج', 'م', 'د']);
     // Slots 4-5 are the zero-width continuation glyphs of the Arabic run.
     assert_eq!(&shown[3..5], &['م', 'ج']);
-    assert_eq!(glyphs[3].2, 0.0, "first continuation slot must be zero-width");
-    assert_eq!(glyphs[4].2, 0.0, "second continuation slot must be zero-width");
+    assert_eq!(
+        glyphs[3].2, 0.0,
+        "first continuation slot must be zero-width"
+    );
+    assert_eq!(
+        glyphs[4].2, 0.0,
+        "second continuation slot must be zero-width"
+    );
     // The Latin run keeps its own logical order, after the Arabic run.
     assert_eq!(&shown[5..8], &['P', 'D', 'F']);
 }
@@ -377,6 +413,26 @@ fn save_screenshot(harness: &mut Harness<'_, PdfApp>, name: &str) {
     let path = docs_path(name);
     image.save(&path).expect("screenshot save must succeed");
     eprintln!("screenshot saved: {}", path.display());
+}
+
+/// Copy a repo fixture into the temp dir under `as_name` and return
+/// its new path. Jobs run against temp copies, never the fixtures in
+/// place, and usage data goes to a temp file (hermetic, §9.3).
+fn copy_fixture_as(dir: &TempDir, name: &str, as_name: &str) -> PathBuf {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(name);
+    assert!(src.exists(), "fixture missing: {}", src.display());
+    let dest = dir.path().join(as_name);
+    std::fs::copy(&src, &dest).expect("copy fixture");
+    dest
+}
+
+/// Point a fresh app at a temp usage file and a temp output folder.
+fn use_temp_state(harness: &mut Harness<'_, PdfApp>, dir: &TempDir) {
+    let app = harness.state_mut();
+    app.use_test_usage(dir.path().join("usage.json"));
+    app.set_output_dir_for_test(dir.path().to_path_buf());
 }
 
 fn assert_above_the_fold(harness: &Harness<'_, PdfApp>, lang: &str) {
@@ -414,9 +470,9 @@ fn arabic_home_renders_rtl() {
     // have panicked under the harness's Panic policy).
     for needle in [
         "دمج PDF",            // Merge card
-        "الأكثر استخداماً",  // Most Popular heading
+        "الأكثر استخداماً",     // Most Popular heading
         "أسقط ملفات PDF هنا", // drop zone
-        "الإعدادات",          // Settings button
+        "الإعدادات",           // Settings button
     ] {
         assert!(
             harness.query_by_label_contains(needle).is_some()
@@ -427,7 +483,10 @@ fn arabic_home_renders_rtl() {
     // The app name stays Latin (ui-spec §8.3: format names / the app
     // mark do not flip).
     assert!(
-        harness.query_all_by_label_contains("PDF All in One 247").count() >= 1,
+        harness
+            .query_all_by_label_contains("PDF All in One 247")
+            .count()
+            >= 1,
         "app name must stay Latin"
     );
     // The Most Popular card for Merge is the rightmost card in its row
@@ -452,11 +511,17 @@ fn arabic_home_renders_rtl() {
 
 #[test]
 fn arabic_merge_page_options_left_run_left() {
+    // M7: the fake files are gone — run the real Merge job on temp
+    // copies of the fixtures, named a.pdf / b.pdf so the file-row
+    // assertions below keep working.
+    let dir = TempDir::new().expect("tempdir");
     let mut harness = harness_lang(Language::Arabic);
+    use_temp_state(&mut harness, &dir);
     harness.step();
     harness.state_mut().open_tool("T-ORG-01");
-    harness.state_mut().add_fake_file("T-ORG-01", "a.pdf", 100_000);
-    harness.state_mut().add_fake_file("T-ORG-01", "b.pdf", 200_000);
+    let a = copy_fixture_as(&dir, "spike-b-base-2page.pdf", "a.pdf");
+    let b = copy_fixture_as(&dir, "spike-b-base-3page.pdf", "b.pdf");
+    harness.state_mut().add_paths("T-ORG-01", vec![a, b]);
     harness.step();
     harness.step();
     assert_eq!(harness.state().screen(), Screen::Tool("T-ORG-01"));
@@ -483,7 +548,8 @@ fn arabic_merge_page_options_left_run_left() {
     assert!(
         run.max.x < 640.0,
         "RTL Run button must be in the left half, got x {:.0}..{:.0}",
-        run.min.x, run.max.x
+        run.min.x,
+        run.max.x
     );
     // Arabic Run label + Arabic file rows are present.
     assert!(
@@ -491,7 +557,10 @@ fn arabic_merge_page_options_left_run_left() {
         "Arabic Run label not found"
     );
     assert!(
-        harness.query_all_by_label_contains("الخطوة 1 — إضافة الملفات").count() >= 1,
+        harness
+            .query_all_by_label_contains("الخطوة 1 — إضافة الملفات")
+            .count()
+            >= 1,
         "Arabic Step 1 heading not found"
     );
     // File rows show the Latin file name + LTR size inside RTL text.
@@ -500,10 +569,14 @@ fn arabic_merge_page_options_left_run_left() {
         "file row should keep the Latin file name"
     );
 
-    // Run the job: the result panel appears in Arabic too.
-    assert!(harness.state_mut().start_run(), "Run with 2 files must start");
+    // Run the job: the result panel appears in Arabic too, with a
+    // real merged output file (5 pages, named after the first input).
+    assert!(
+        harness.state_mut().start_run(),
+        "Run with 2 files must start"
+    );
     let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(10) {
+    while start.elapsed() < Duration::from_secs(60) {
         harness.step();
         if harness.state().result_for("T-ORG-01").is_some() {
             break;
@@ -512,11 +585,22 @@ fn arabic_merge_page_options_left_run_left() {
     }
     assert!(
         harness.state().result_for("T-ORG-01").is_some(),
-        "result panel did not appear within 10 s"
+        "result panel did not appear within 60 s"
+    );
+    let result = harness.state().result_for("T-ORG-01").unwrap().clone();
+    assert_eq!(result.output_name, "a-merged.pdf");
+    assert_eq!(result.pages, Some(5));
+    assert!(
+        result.path.exists(),
+        "output file must exist: {}",
+        result.path.display()
     );
     harness.step();
     assert!(
-        harness.query_all_by_label_contains("تم — ملفك جاهز").count() >= 1,
+        harness
+            .query_all_by_label_contains("تم — ملفك جاهز")
+            .count()
+            >= 1,
         "Arabic result heading not found"
     );
     save_screenshot(&mut harness, "spike-c-merge-ar.png");
@@ -542,8 +626,8 @@ fn german_home_long_strings() {
         );
     }
     // Overflow probe: the six long German chips in one horizontal row.
-    // egui does not wrap a horizontal row — report the measured span;
-    // the screenshot shows whether the last chips are clipped.
+    // M7 fix: the chips row wraps instead of overflowing (spike C
+    // defect) — assert zero overflow, not just report it.
     let m = harness.state().measurements();
     let chips = m.chips_rect.expect("chips rect");
     eprintln!(
@@ -551,6 +635,11 @@ fn german_home_long_strings() {
         chips.min.x,
         chips.max.x,
         (chips.max.x - 1280.0).max(0.0)
+    );
+    assert!(
+        chips.max.x <= 1280.0,
+        "German chips row must not overflow the 1280 px viewport, got x ..{:.0}",
+        chips.max.x
     );
     assert_above_the_fold(&harness, "de");
     save_screenshot(&mut harness, "spike-c-home-de.png");
