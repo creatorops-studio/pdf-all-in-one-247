@@ -266,21 +266,52 @@ fn corrupt_input_fails_plainly() {
 }
 
 #[test]
-fn not_built_tool_notice() {
+fn split_runs_in_m8() {
+    // M8: Split is built now, so the run starts and produces one
+    // output (the spec default: a single range covering all pages)
+    // with the input's 2 pages.
     let dir = TempDir::new().expect("tempdir");
     let pdf = copy_fixture(&dir, "spike-b-base-2page.pdf");
     let mut harness = harness_1280x800();
+    harness
+        .state_mut()
+        .use_test_usage(dir.path().join("usage.json"));
+    harness
+        .state_mut()
+        .set_output_dir_for_test(dir.path().to_path_buf());
     harness.step();
     harness.state_mut().open_tool("T-ORG-02");
     harness.state_mut().add_paths("T-ORG-02", vec![pdf]);
     harness.step();
 
+    assert!(harness.state_mut().start_run(), "Split must start in M8");
+    let done = step_until(&mut harness, Duration::from_secs(60), |app| {
+        app.result_for("T-ORG-02").is_some()
+    });
+    assert!(done, "split run did not finish");
+    let result = harness.state().result_for("T-ORG-02").unwrap().clone();
+    assert_eq!(result.pages, Some(2));
+    assert!(result.path.exists());
+}
+
+#[test]
+fn not_built_tool_notice() {
+    // Compress (T-CMP-01) is still not built in M8: the run must not
+    // start and the notice must say so.
+    let dir = TempDir::new().expect("tempdir");
+    let pdf = copy_fixture(&dir, "spike-b-base-2page.pdf");
+    let mut harness = harness_1280x800();
+    harness.step();
+    harness.state_mut().open_tool("T-CMP-01");
+    harness.state_mut().add_paths("T-CMP-01", vec![pdf]);
+    harness.step();
+
     assert!(
         !harness.state_mut().start_run(),
-        "Split must not start in M7"
+        "Compress must not start in M8"
     );
     assert!(!harness.state().job_running());
-    assert!(harness.state().result_for("T-ORG-02").is_none());
+    assert!(harness.state().result_for("T-CMP-01").is_none());
     assert!(
         harness.state().notice().contains("is not built yet"),
         "not-built notice missing, got: {}",

@@ -643,10 +643,7 @@ impl PdfApp {
             return false;
         };
         if !job::is_implemented(tool_id) {
-            self.notice = format!(
-                "{} is not built yet — it arrives with M8/M9. Merge is the first tool with a real job runner.",
-                tool.name
-            );
+            self.notice = format!("{} is not built yet — it arrives with M9.", tool.name);
             return false;
         }
         let files = self.files_for(tool_id);
@@ -669,6 +666,14 @@ impl PdfApp {
             output_dir,
             output_name,
             blank_separator: self.merge_blank_separator,
+            // M8: the runner owns the per-tool options until the M9
+            // options panels exist. An empty range list means "all
+            // pages" for every merge input; `None` split/rotate means
+            // the spec defaults (Split: one range, all pages; Rotate:
+            // manual 90° clockwise, all pages).
+            merge_ranges: Vec::new(),
+            split_mode: None,
+            rotate: None,
         };
         self.job = Some(RunningJob {
             tool_id,
@@ -718,26 +723,38 @@ impl PdfApp {
                 // other fields of `self` below.
                 let tool_id = running.tool_id;
                 match msg {
-                    JobMsg::Done { output } => {
-                        self.results.insert(
-                            tool_id,
-                            JobResult {
-                                output_name: output.name.clone(),
-                                path: output.path.clone(),
-                                output_size: output.size,
-                                pages: output.pages,
-                            },
-                        );
+                    JobMsg::Done { outputs } => {
+                        // The result panel shows one file (the first
+                        // output); every output is recorded in Recent
+                        // Files. Split is the only multi-output tool
+                        // in M8 — its first part keeps the base name.
+                        if let Some(output) = outputs.first() {
+                            self.results.insert(
+                                tool_id,
+                                JobResult {
+                                    output_name: output.name.clone(),
+                                    path: output.path.clone(),
+                                    output_size: output.size,
+                                    pages: output.pages,
+                                },
+                            );
+                            self.notice = if outputs.len() > 1 {
+                                format!("Done — {} files are ready below.", outputs.len())
+                            } else {
+                                "Done — your file is ready below.".to_string()
+                            };
+                        }
                         // A successful Run is the event that records
                         // the tool in Recently Used and the output in
                         // Recent Files (§5.5, §6.2, §6.4). A failed or
                         // cancelled run records nothing.
                         self.usage.record_successful_run(tool_id);
-                        self.usage
-                            .record_output_file(&output.path, tool_id, output.size);
+                        for output in &outputs {
+                            self.usage
+                                .record_output_file(&output.path, tool_id, output.size);
+                        }
                         self.save_usage();
                         self.last_error = None;
-                        self.notice = "Done — your file is ready below.".to_string();
                     }
                     JobMsg::Failed { message } => {
                         // §5.4: the button returns to enabled, the
@@ -1575,17 +1592,13 @@ impl PdfApp {
                     // label. Recorded as manual work in
                     // docs/spike-c-egui-rtl.md.
                     //
-                    // M7: the blank separator is NOT honoured yet —
-                    // the M7 merge engine has no blank-page parameter
-                    // (M8 wires it). An option that does nothing is a
-                    // defect (§5.3), so the checkbox is disabled with
-                    // a short reason instead of silently ignored.
-                    ui.add_enabled(
-                        false,
-                        egui::Checkbox::new(&mut self.merge_blank_separator, t.merge_blank),
-                    );
+                    // M8: the blank separator is honoured by the
+                    // runner now (`merge_pdfs_with_options`), so the
+                    // checkbox is enabled. (In M7 it was disabled
+                    // with a reason because the M7 merge engine had
+                    // no blank-page parameter.)
+                    ui.checkbox(&mut self.merge_blank_separator, t.merge_blank);
                     aligned_label(ui, rtl, t.merge_blank_expl);
-                    aligned_label(ui, rtl, "Blank pages between files are not available yet.");
                 }
                 "T-CMP-01" => {
                     ui.checkbox(&mut self.compress_smaller, t.compress_smaller);

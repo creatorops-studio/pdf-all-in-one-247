@@ -17,6 +17,127 @@ first.
 
 ---
 
+## 2026-12-04 — M8: Merge ranges + Split + Rotate (+ Auto-Rotate) + category search
+
+- **M8a `2f122a3`: merge with page ranges + blank separator
+  (T-ORG-01).** `merge_pdfs_with_options` (new `MergeInput` per file
+  + `MergeOptions`): each input contributes only its selected pages,
+  in the selection's order; a selection past the end of its file, or
+  an empty selection, fails the whole run before anything is written.
+  `blank_separator` inserts one blank page between consecutive input
+  files (never after the last); the blank page takes the MediaBox of
+  the last page of the file standing before it. With default options
+  and `All` selections the output is byte-identical to the M7 merge
+  (the M7 golden hash does not move). Tests: `merge_m8.rs` (8 tests).
+- **M8b `89f56e0`: split plan + extract pages (T-ORG-02).**
+  `split_plan` (ranges / fixed-count / every-page; overlapping ranges
+  are an error naming both ranges, before anything is written) +
+  `extract_pages` (writes exactly the listed pages, in listed order).
+  A page the plan never names appears in no output file. Tests:
+  `split_m8.rs` (7 tests).
+- **M8c `ff5bf9f`: manual quarter-turn rotate (T-ORG-09 rules 1–4).**
+  `rotate_pdf` sets the selected pages' stored `/Rotate` to
+  `(stored + amount) mod 360`; content is never re-encoded and the
+  page count is unchanged. A selected page whose stored `/Rotate` is
+  not a multiple of 90° is left unchanged and listed in
+  `RotateOutcome::skipped_non_quarter_turn` (U-04 still open — the
+  tool never invents a quarter-turn result for it). Tests:
+  `rotate_m8.rs` (7 tests).
+- **M8d `51cc230`: Auto-Rotate — text vote + Tesseract OSD (T-ORG-09
+  rules 5–13).** Per page, first method that answers wins: text-angle
+  vote (PDFium per-character baseline angles, whitespace skipped,
+  tie = page left unchanged, U-03 still open; final `/Rotate` EQUALS
+  the dominant angle θ — the (360−θ) mapping is wrong for 90°/270°
+  and is never used), then Tesseract OSD only for pages with no
+  usable text (rendered ~150 dpi grayscale; rotate only when OSD
+  confidence ≥ 2.0, spike A §2), then no answer = unchanged. The
+  dimension heuristic (rule 5c) is never used to rotate on its own
+  and is not implemented. One bad page never aborts the job (rule
+  11): it is reported `Failed` and processing continues. Rotation is
+  lossless (`/Rotate` only, rule 13). Confidence is `None` for
+  TextVote/Unchanged/Failed pages (U-20 still open — the UI shows
+  "—", it never invents a number). Tests: `auto_rotate_m8.rs`
+  (8 tests).
+- **M8e `e600742`: category-name search groups (ui-spec §3.2 +
+  §3.3 rank 5).** Closes the M7 known gap. `search_tools_grouped`:
+  format-direction groups, then the plain ranked list, then category
+  groups (rank 5, lowest) — each matching category as a heading with
+  ALL its tools beneath it in registry order, minus tools already
+  shown above. Headings are display-only rows: they never enter the
+  flat tool list, so Up/Down/Enter walk tools and the first tool
+  stays selected by default (§3.2). Tests: `kittest_flow.rs`
+  (`command_palette_category_name_shows_group`).
+- **Decision (recorded here): category-name search reuses the
+  format-group heading mechanism.** A query matching a category name
+  shows the category as a group heading with its tools beneath it,
+  via the same `SearchGroup` (heading + tools) the format-direction
+  groups already use — no second heading concept, no new return
+  type. Decided by the M8 team, recorded at cleanup.
+- **Decision (recorded here): the blank-separator API is a team
+  design, then wired to the checkbox.** The spec does not define the
+  separator's size, so the team defined it: the blank page takes the
+  MediaBox of the last page of the file standing before it, and the
+  option lives on `MergeOptions::blank_separator`. M8 wires it end
+  to end: the Merge blank-separator checkbox is enabled now (it was
+  disabled with a reason in M7), and the runner honours it through
+  `merge_pdfs_with_options`. Decided by the M8 team, recorded at
+  cleanup.
+- **App-layer wiring (cleanup, uncommitted M8 work finished here).**
+  The M8 coordinator left `crates/app/src/job.rs` half-updated (new
+  `Done { outputs: Vec<JobOutput> }` shape, `merge_ranges` /
+  `split_mode` / `rotate` request fields, `JobOutput.rotation_results`
+  + `skipped_pages`) while the runner body still called the M7
+  `merge_pdfs` — `cargo check` failed with 4 errors. Fixed by
+  dispatching `start_job` on the tool id to `run_merge` /
+  `run_split` / `run_rotate` (same temp-file + rename discipline,
+  §0.3 rules 2, 7, 10; Split deletes already-written parts on a
+  later failure or cancel). `JobRequest.split_mode` / `rotate` set
+  to `None` mean the spec defaults, resolved by the runner (Split:
+  range mode, one range covering all pages; Rotate: manual 90°
+  clockwise, all pages) until the M9 options panels supply real
+  values. Split part names follow the visible " (n)" collision
+  suffix (`report-split.pdf`, `report-split (2).pdf`, …). The result
+  panel shows the first output; every output is recorded in Recent
+  Files.
+- **Known limit (M8, for M9): the Rotate runner handles one input
+  file** (the UI caps the tool at one input); the multi-file batch
+  of spec rule 9 is not wired yet. Split/Rotate option panels do
+  not exist yet either — the runner uses the spec defaults above.
+- **Fix found during M8 verification: relative `PDFIUM_LIB` did not
+  resolve for test binaries.** `render::candidate_library_paths`
+  used the env value as-is, but cargo runs each test binary with its
+  package directory as the working directory, so the documented
+  `PDFIUM_LIB=spikes/spike-d-pdfium/pdfium/lib/libpdfium.so` (from
+  the repo root) never resolved and `real_pdf_page_count_and_
+  thumbnail` timed out waiting for the page count (pre-existing on
+  committed M8 HEAD, reproduced on a clean stash). Fixed by also
+  trying the same path anchored at the workspace root
+  (`CARGO_MANIFEST_DIR` + `../../`); the as-is path is still tried
+  first and a missing anchored file is skipped like any other miss.
+- **`docs/spike-c-merge-ar.png` re-rendered.** `kittest_rtl` saves
+  this screenshot of the Arabic Merge page on every run, so the file
+  is a generated artifact, not hand-made; this copy matches the M8
+  UI (blank-separator checkbox enabled). It will dirty again on the
+  next RTL run — pre-existing behaviour, left as is.
+- **M7 test updated for M8:** `kittest_m7::not_built_tool_notice`
+  asserted Split must not start — Split is built in M8, so the test
+  is now `split_runs_in_m8` (run starts, one 2-page output) and the
+  not-built check moved to Compress (T-CMP-01), which is still
+  unbuilt. New runner unit tests in `job.rs`: `split_part_name_
+  numbering`, `start_job_split_ranges_writes_parts`,
+  `start_job_split_default_is_one_range_all_pages`,
+  `start_job_rotate_manual_quarter_turn`,
+  `start_job_merge_with_ranges_and_separator`.
+- **Verification (2026-12-04, cleanup): `cargo check --workspace`
+  PASS** (only pre-existing warnings: unused `krilla` / `printpdf`
+  / `tracing` deps in pdf-core, unused `egui_table` /
+  `tracing-subscriber` in the app, unused workspace package fields).
+  **`cargo test --workspace` (env `PDFIUM_LIB=spikes/spike-d-pdfium/
+  pdfium/lib/libpdfium.so CARGO_BUILD_JOBS=1`): 102 passed, 0
+  failed** — app lib 33, kittest_flow 6, kittest_m7 9, kittest_rtl
+  7, auto_rotate_m8 8, merge_m7 16, merge_m8 8, render_smoke 1,
+  rotate_m8 7, split_m8 7.
+
 ## 2026-12-04 — M7: shell + registry + job runner running (Merge end to end)
 
 - **Registry complete per ui-spec §3.7.** 10 new MVP entries

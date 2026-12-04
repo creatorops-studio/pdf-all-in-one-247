@@ -59,7 +59,21 @@ fn candidate_library_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(env_path) = std::env::var("PDFIUM_LIB") {
         if !env_path.is_empty() {
-            paths.push(PathBuf::from(env_path));
+            let env_path = PathBuf::from(env_path);
+            paths.push(env_path.clone());
+            // A relative PDFIUM_LIB is documented from the workspace
+            // root (CHANGELOG Phase 0 / M7 entries), but a test binary
+            // runs with its package directory as the working directory
+            // — so also try the same path anchored at the workspace
+            // root. Harmless when the anchored file does not exist:
+            // the candidate is skipped like any other miss.
+            if env_path.is_relative() {
+                paths.push(
+                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../")
+                        .join(&env_path),
+                );
+            }
         }
     }
     if let Ok(exe) = std::env::current_exe() {

@@ -24,9 +24,11 @@
 //! run never leaves a partial output behind (organize-manage.md §0.3
 //! rules 2, 7, 10). The UI never touches PDF bytes (§2.6).
 //!
-//! Only Merge (T-ORG-01) has a real runner in M7; every other tool
-//! reports itself as not built yet via [`is_implemented`] and the UI
-//! refuses to start a job for it.
+//! M7 ran only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
+//! (T-ORG-09) to the same worker: [`start_job`] dispatches on the tool
+//! id, and a run with no per-tool options in the request uses the spec
+//! defaults (Split: one range covering all pages; Rotate: manual 90°
+//! clockwise, all pages) until the M9 options panels supply real ones.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,8 +43,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum JobMsg {
     /// Progress as a fraction 0.0–1.0.
     Progress(f32),
-    /// The job finished. The output is a real file on disk.
-    Done { output: JobOutput },
+    /// The job finished. Every output file the run produced, in order
+    /// (one element for single-output tools, one per part for Split).
+    Done { outputs: Vec<JobOutput> },
     /// The job failed. `message` is plain language for the result area;
     /// the user's files and options are kept so the run can be retried.
     Failed { message: String },
@@ -61,6 +64,39 @@ pub struct JobOutput {
     pub size: u64,
     /// Output page count, where the tool produces pages.
     pub pages: Option<usize>,
+    /// Per-page Auto-Rotate results (T-ORG-09 auto mode only).
+    /// `None` for every other tool. Confidence is `None` for the
+    /// TextVote/Unchanged/Failed methods (U-20 still open — the UI
+    /// shows "—" there, it never invents a number).
+    pub rotation_results: Option<Vec<pdf_core::PageRotationResult>>,
+    /// Pages manual Rotate left unchanged because their stored
+    /// /Rotate is not a multiple of 90° (U-04). Empty otherwise.
+    pub skipped_pages: Vec<u32>,
+}
+
+impl JobOutput {
+    /// A plain single output with no rotation detail.
+    fn plain(name: String, path: PathBuf, size: u64, pages: Option<usize>) -> Self {
+        Self {
+            name,
+            path,
+            size,
+            pages,
+            rotation_results: None,
+            skipped_pages: Vec::new(),
+        }
+    }
+}
+
+/// What Rotate should do (T-ORG-09): a manual quarter-turn, or the
+/// one-click Auto-Rotate detection pipeline.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RotateRequest {
+    Manual {
+        amount: pdf_core::Rotation,
+        selection: pdf_core::PageSelection,
+    },
+    Auto,
 }
 
 /// Everything a job needs, decided before the worker thread starts.
@@ -75,13 +111,23 @@ pub struct JobRequest {
     /// Output file name (no folder). Already resolved against collisions
     /// by the worker; the caller passes the name the user sees.
     pub output_name: String,
-    /// Merge option: insert a blank page between merged documents.
-    /// NOTE (M7): `pdf-core::merge_pdfs` takes no blank-separator
-    /// parameter, so the runner accepts the flag but cannot honour it
-    /// yet — see the integration note in the M7 report. The flag is
-    /// kept on the request so the option survives until the engine
-    /// gains the parameter; it is never silently treated as applied.
+    /// Merge option: insert a blank page between merged documents
+    /// (T-ORG-01). Honoured by `merge_pdfs_with_options` since M8.
     pub blank_separator: bool,
+    /// Merge (T-ORG-01): the page selection per input, in the same
+    /// order as `inputs`. Shorter than `inputs` means "all pages"
+    /// for the missing entries; empty means all pages everywhere.
+    pub merge_ranges: Vec<pdf_core::PageSelection>,
+    /// Split (T-ORG-02): how to cut the input. `None` for other tools,
+    /// and `None` for Split too — the runner then uses the spec default
+    /// (organize-manage.md §T-ORG-02): range mode, a single range
+    /// covering all pages.
+    pub split_mode: Option<pdf_core::SplitMode>,
+    /// Rotate (T-ORG-09): manual amount + selection, or Auto-Rotate.
+    /// `None` for other tools, and `None` for Rotate too — the runner
+    /// then uses the spec default (organize-manage.md §T-ORG-09):
+    /// manual mode, 90° clockwise, all pages.
+    pub rotate: Option<RotateRequest>,
 }
 
 /// A running job: its progress channel, its cancel flag, and its thread.
@@ -96,9 +142,27 @@ pub struct JobHandle {
 }
 
 /// Whether the tool has a real job runner in this milestone.
-/// M7: only Merge (T-ORG-01). All other tools arrive in M8/M9.
+/// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
+/// (T-ORG-09). All other tools arrive in M9.
 pub fn is_implemented(tool_id: &str) -> bool {
-    tool_id == "T-ORG-01"
+    matches!(tool_id, "T-ORG-01" | "T-ORG-02" | "T-ORG-09")
+}
+
+/// File name of one Split part (T-ORG-02). Part 0 keeps the base
+/// name (for example `report-split.pdf`); part 1 is `report-split
+/// (2).pdf`, part 2 `report-split (3).pdf`, and so on — the same
+/// visible " (n)" suffix `resolve_output_path` uses for collisions,
+/// so a user can read the order off the names alone.
+pub fn split_part_name(base_name: &str, index: usize) -> String {
+    if index == 0 {
+        return base_name.to_string();
+    }
+    match base_name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
+            format!("{} ({}).{}", stem, index + 1, ext)
+        }
+        _ => format!("{} ({})", base_name, index + 1),
+    }
 }
 
 /// Default output name for a tool (organize-manage.md §0.3 rule 5):
@@ -253,22 +317,294 @@ fn temp_suffix() -> String {
     format!("{}-{}", std::process::id(), nanos)
 }
 
+/// A run that ended without outputs: it failed with a user-facing
+/// message, or the user cancelled it.
+enum RunEnd {
+    Failed(String),
+    Cancelled,
+}
+
+/// A successful run: its outputs, in order.
+type RunOk = Vec<JobOutput>;
+
+/// Rename a finished temporary file into place. On failure the
+/// temporary file is deleted and the user-facing message is returned.
+fn finish_output(tmp_path: &Path, final_path: &Path) -> Result<u64, String> {
+    if let Err(e) = fs::rename(tmp_path, final_path) {
+        let _ = fs::remove_file(tmp_path);
+        return Err(format!(
+            "Could not write \"{}\": {}.",
+            display_name(final_path),
+            e
+        ));
+    }
+    Ok(fs::metadata(final_path).map(|m| m.len()).unwrap_or(0))
+}
+
+/// Map a `pdf-core` failure from a single-input run to its end state:
+/// the temporary file is deleted, cancellation wins over any other
+/// error, and anything else names the input file where the error does
+/// not name one itself.
+fn run_error(e: pdf_core::Error, input: &Path, tmp_path: &Path, cancel: &AtomicBool) -> RunEnd {
+    let _ = fs::remove_file(tmp_path);
+    if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+        RunEnd::Cancelled
+    } else {
+        RunEnd::Failed(map_error_for_input(&e, input))
+    }
+}
+
+/// Merge (T-ORG-01, M8): per-input page selections plus the blank
+/// separator, through `merge_pdfs_with_options`. One output file.
+fn run_merge(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    // Resolve the final path now, so the name is fixed for the whole
+    // run even if a file appears mid-run.
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let inputs: Vec<pdf_core::MergeInput> = req
+        .inputs
+        .iter()
+        .enumerate()
+        .map(|(i, p)| pdf_core::MergeInput {
+            path: p.clone(),
+            pages: req
+                .merge_ranges
+                .get(i)
+                .cloned()
+                .unwrap_or(pdf_core::PageSelection::All),
+        })
+        .collect();
+    let options = pdf_core::MergeOptions {
+        blank_separator: req.blank_separator,
+    };
+    let tx_progress = tx.clone();
+    // Index of the last input the merge reported as done. On a
+    // failure that carries no file path of its own (the `Lopdf`
+    // case), the failing input is most likely the next one after
+    // this index, so the error can still name a file.
+    let progress_index = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let progress_index_worker = Arc::clone(&progress_index);
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            progress_index_worker.store(done, Ordering::SeqCst);
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::merge_pdfs_with_options(&inputs, &options, &tmp_path, &mut on_progress, cancel)
+    {
+        Ok(merge) => {
+            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let name = display_name(&final_path);
+            Ok(vec![JobOutput::plain(
+                name,
+                final_path,
+                size,
+                Some(merge.page_count),
+            )])
+        }
+        Err(pdf_core::Error::Cancelled) => {
+            let _ = fs::remove_file(&tmp_path);
+            Err(RunEnd::Cancelled)
+        }
+        Err(_) if cancel.load(Ordering::SeqCst) => {
+            // The engine reported another error, but the user asked
+            // to cancel: cancellation wins, and no output is kept.
+            let _ = fs::remove_file(&tmp_path);
+            Err(RunEnd::Cancelled)
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&tmp_path);
+            // A `Lopdf` failure names no file of its own; name the
+            // input the merge was working on (see above).
+            let message = match &e {
+                pdf_core::Error::Lopdf(_) => {
+                    let idx = progress_index
+                        .load(Ordering::SeqCst)
+                        .min(req.inputs.len().saturating_sub(1));
+                    map_error_for_input(&e, &req.inputs[idx])
+                }
+                _ => map_error(&e),
+            };
+            Err(RunEnd::Failed(message))
+        }
+    }
+}
+
+/// Split (T-ORG-02, M8): plan the cut, then write one output file per
+/// part. A part that is already written is deleted again when a later
+/// part fails or the run is cancelled, so a failed run leaves no
+/// partial output behind (organize-manage.md §0.3 rule 7).
+fn run_split(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed("Split needs one input file.".to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "Split needs exactly one input file.".to_string(),
+        ));
+    }
+    // No mode in the request means the spec default (§T-ORG-02):
+    // range mode, a single range covering all pages.
+    let mode = match &req.split_mode {
+        Some(mode) => mode.clone(),
+        None => {
+            let info = pdf_core::open_and_validate(input)
+                .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+            pdf_core::SplitMode::Ranges(vec![(1, info.page_count as u32)])
+        }
+    };
+    let plan = pdf_core::split_plan(input, &mode)
+        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+    let total = plan.len();
+    let mut outputs: Vec<JobOutput> = Vec::with_capacity(total);
+    let mut created: Vec<PathBuf> = Vec::new();
+    for (index, pages) in plan.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            for path in &created {
+                let _ = fs::remove_file(path);
+            }
+            return Err(RunEnd::Cancelled);
+        }
+        // Resolve each part's name lazily, just before its rename:
+        // part 0 falls back to " (2)" when the base name is taken,
+        // and part 1's own name is " (2)" — resolving all names up
+        // front would hand both parts the same name.
+        let part_name = split_part_name(&req.output_name, index);
+        let final_path = resolve_output_path(&req.output_dir, &part_name);
+        let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+        let tmp_path = req.output_dir.join(tmp_name);
+        match pdf_core::extract_pages(input, pages, &tmp_path, cancel) {
+            Ok(count) => {
+                let size = match finish_output(&tmp_path, &final_path) {
+                    Ok(size) => size,
+                    Err(message) => {
+                        for path in &created {
+                            let _ = fs::remove_file(path);
+                        }
+                        return Err(RunEnd::Failed(message));
+                    }
+                };
+                created.push(final_path.clone());
+                outputs.push(JobOutput::plain(
+                    display_name(&final_path),
+                    final_path,
+                    size,
+                    Some(count),
+                ));
+                let _ = tx.send(JobMsg::Progress((index + 1) as f32 / total as f32));
+            }
+            Err(e) => {
+                for path in &created {
+                    let _ = fs::remove_file(path);
+                }
+                return Err(run_error(e, input, &tmp_path, cancel));
+            }
+        }
+    }
+    Ok(outputs)
+}
+
+/// Rotate (T-ORG-09, M8): manual quarter-turn, or the one-click
+/// Auto-Rotate detection pipeline. One input file, one output file —
+/// the multi-file batch of spec rule 9 is not wired yet (the UI caps
+/// the tool at one input); it arrives with the M9 options/batch work.
+fn run_rotate(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed("Rotate needs one input file.".to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            "Rotate needs exactly one input file.".to_string(),
+        ));
+    }
+    // No rotation in the request means the spec default (§T-ORG-09):
+    // manual mode, 90° clockwise, all pages.
+    let rotate = req.rotate.clone().unwrap_or(RotateRequest::Manual {
+        amount: pdf_core::Rotation::Cw90,
+        selection: pdf_core::PageSelection::All,
+    });
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match rotate {
+        RotateRequest::Manual { amount, selection } => {
+            match pdf_core::rotate_pdf(
+                input,
+                &tmp_path,
+                amount,
+                &selection,
+                &mut on_progress,
+                cancel,
+            ) {
+                Ok(outcome) => {
+                    let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+                    let mut output = JobOutput::plain(
+                        display_name(&final_path),
+                        final_path,
+                        size,
+                        Some(outcome.page_count),
+                    );
+                    output.skipped_pages = outcome.skipped_non_quarter_turn;
+                    Ok(vec![output])
+                }
+                Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+            }
+        }
+        RotateRequest::Auto => {
+            match pdf_core::auto_rotate(input, &tmp_path, &mut on_progress, cancel) {
+                Ok(results) => {
+                    let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+                    let mut output = JobOutput::plain(
+                        display_name(&final_path),
+                        final_path,
+                        size,
+                        Some(results.len()),
+                    );
+                    output.rotation_results = Some(results);
+                    Ok(vec![output])
+                }
+                Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+            }
+        }
+    }
+}
+
 /// Start a real job on a worker thread.
 ///
 /// The worker:
 /// 1. validates every input (exists, and `pdf-core::open_and_validate`
 ///    passes) — on failure it sends `Failed` and writes NOTHING;
-/// 2. resolves the final output path (visible " (2)" suffix on
-///    collision, never a silent overwrite);
-/// 3. merges into a temporary file in the output folder
-///    (`.pdf-all-in-one-247-<random>.tmp`);
-/// 4. renames the temporary file to the final path ONLY on success —
-///    on failure or cancel the temporary file is deleted, so no
-///    partial output is ever left behind.
+/// 2. dispatches on the tool id to [`run_merge`], [`run_split`], or
+///    [`run_rotate`], each of which writes to temporary file(s) in the
+///    output folder (`.pdf-all-in-one-247-<random>.tmp`) and renames
+///    them to the final name(s) only on success — on failure or cancel
+///    the temporary files (and, for Split, any part already written)
+///    are deleted, so no partial output is ever left behind
+///    (organize-manage.md §0.3 rules 2, 7, 10). The UI never touches
+///    PDF bytes (§2.6).
 ///
-/// Progress comes from the merge's per-file callback. The cancel flag
-/// is checked before the merge starts and is passed to `pdf-core`,
-/// which checks it while it works.
+/// Progress comes from the engine's per-file / per-page callback. The
+/// cancel flag is checked before the run starts and is passed to
+/// `pdf-core`, which checks it while it works.
 pub fn start_job(req: JobRequest) -> JobHandle {
     let (tx, rx) = channel::<JobMsg>();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -316,78 +652,24 @@ pub fn start_job(req: JobRequest) -> JobHandle {
             }
         }
 
-        // 2. Resolve the final path now, so the name is fixed for the
-        // whole run even if a file appears mid-run.
-        let final_path = resolve_output_path(&req.output_dir, &req.output_name);
-
-        // 3. Merge into a temporary file in the output folder.
-        let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
-        let tmp_path = req.output_dir.join(tmp_name);
-        let input_refs: Vec<&Path> = req.inputs.iter().map(|p| p.as_path()).collect();
-        let tx_progress = tx.clone();
-        // Index of the last input the merge reported as done. On a
-        // failure that carries no file path of its own (the `Lopdf`
-        // case), the failing input is most likely the next one after
-        // this index, so the error can still name a file.
-        let progress_index = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let progress_index_worker = Arc::clone(&progress_index);
-        let mut on_progress = |done: usize, total: usize| {
-            if total > 0 {
-                progress_index_worker.store(done, Ordering::SeqCst);
-                let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
-            }
+        // 2. Dispatch to the tool's runner; it reports progress on
+        // the same channel and owns its temporary files.
+        let outcome = match req.tool_id {
+            "T-ORG-01" => run_merge(&req, &tx, &cancel_worker),
+            "T-ORG-02" => run_split(&req, &tx, &cancel_worker),
+            "T-ORG-09" => run_rotate(&req, &tx, &cancel_worker),
+            // Guarded by `is_implemented` above.
+            _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
-        let outcome =
-            pdf_core::merge_pdfs(&input_refs, &tmp_path, &mut on_progress, &cancel_worker);
         match outcome {
-            Ok(merge) => {
-                // 4. Success: move the finished file into place.
-                if let Err(e) = fs::rename(&tmp_path, &final_path) {
-                    let _ = fs::remove_file(&tmp_path);
-                    let _ = tx.send(JobMsg::Failed {
-                        message: format!(
-                            "Could not write \"{}\": {}.",
-                            display_name(&final_path),
-                            e
-                        ),
-                    });
-                    return;
-                }
-                let size = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
-                let name = display_name(&final_path);
-                let _ = tx.send(JobMsg::Done {
-                    output: JobOutput {
-                        name,
-                        path: final_path,
-                        size,
-                        pages: Some(merge.page_count),
-                    },
-                });
+            Ok(outputs) => {
+                let _ = tx.send(JobMsg::Done { outputs });
             }
-            Err(pdf_core::Error::Cancelled) => {
-                let _ = fs::remove_file(&tmp_path);
-                let _ = tx.send(JobMsg::Cancelled);
-            }
-            Err(_) if cancel_worker.load(Ordering::SeqCst) => {
-                // The engine reported another error, but the user asked
-                // to cancel: cancellation wins, and no output is kept.
-                let _ = fs::remove_file(&tmp_path);
-                let _ = tx.send(JobMsg::Cancelled);
-            }
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_path);
-                // A `Lopdf` failure names no file of its own; name the
-                // input the merge was working on (see above).
-                let message = match &e {
-                    pdf_core::Error::Lopdf(_) => {
-                        let idx = progress_index
-                            .load(Ordering::SeqCst)
-                            .min(req.inputs.len().saturating_sub(1));
-                        map_error_for_input(&e, &req.inputs[idx])
-                    }
-                    _ => map_error(&e),
-                };
+            Err(RunEnd::Failed(message)) => {
                 let _ = tx.send(JobMsg::Failed { message });
+            }
+            Err(RunEnd::Cancelled) => {
+                let _ = tx.send(JobMsg::Cancelled);
             }
         }
     });
@@ -536,14 +818,176 @@ mod tests {
     }
 
     #[test]
-    fn is_implemented_only_merge_in_m7() {
-        assert!(is_implemented("T-ORG-01"));
-        for other in ["T-ORG-02", "T-CMP-01", "T-SEC-01", "T-CFP-07", "T-EDT-01"] {
+    fn is_implemented_merge_split_rotate_in_m8() {
+        for done in ["T-ORG-01", "T-ORG-02", "T-ORG-09"] {
+            assert!(is_implemented(done), "{} must be implemented in M8", done);
+        }
+        for other in ["T-CMP-01", "T-SEC-01", "T-CFP-07", "T-EDT-01"] {
             assert!(
                 !is_implemented(other),
-                "{} must not be implemented in M7",
+                "{} must not be implemented in M8",
                 other
             );
         }
+    }
+
+    #[test]
+    fn split_part_name_numbering() {
+        assert_eq!(split_part_name("report-split.pdf", 0), "report-split.pdf");
+        assert_eq!(
+            split_part_name("report-split.pdf", 1),
+            "report-split (2).pdf"
+        );
+        assert_eq!(
+            split_part_name("report-split.pdf", 2),
+            "report-split (3).pdf"
+        );
+        // Dotted stems keep their dots; extension-less names get the
+        // suffix at the end.
+        assert_eq!(
+            split_part_name("my.report-split.pdf", 1),
+            "my.report-split (2).pdf"
+        );
+        assert_eq!(split_part_name("notes", 1), "notes (2)");
+    }
+
+    /// Repo fixture path (same layout as the integration tests).
+    fn fixture(name: &str) -> PathBuf {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures")
+            .join(name);
+        assert!(path.exists(), "fixture missing: {}", path.display());
+        path
+    }
+
+    /// Drain a job handle until a terminal message arrives (Done /
+    /// Failed / Cancelled), failing the test on timeout. Progress
+    /// messages are ignored.
+    fn run_to_end(handle: JobHandle) -> JobMsg {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::Duration;
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                panic!("job did not finish within 60s");
+            }
+            match handle.rx.recv_timeout(left) {
+                Ok(JobMsg::Progress(_)) => continue,
+                Ok(msg) => return msg,
+                Err(RecvTimeoutError::Timeout) => panic!("job did not finish within 60s"),
+                Err(RecvTimeoutError::Disconnected) => panic!("job channel closed early"),
+            }
+        }
+    }
+
+    fn base_request(tool_id: &'static str, inputs: Vec<PathBuf>, dir: &Path) -> JobRequest {
+        JobRequest {
+            tool_id,
+            inputs,
+            output_dir: dir.to_path_buf(),
+            output_name: default_output_name(tool_id, Path::new("/tmp/in.pdf")),
+            blank_separator: false,
+            merge_ranges: Vec::new(),
+            split_mode: None,
+            rotate: None,
+        }
+    }
+
+    #[test]
+    fn start_job_split_ranges_writes_parts() {
+        // spike-b-base-3page.pdf has 3 pages: ranges 1-1 and 2-3 must
+        // produce two outputs with 1 and 2 pages.
+        let dir = unique_temp_dir("split-job");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let mut req = base_request("T-ORG-02", vec![input], &dir);
+        req.split_mode = Some(pdf_core::SplitMode::Ranges(vec![(1, 1), (2, 3)]));
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 2);
+                assert_eq!(outputs[0].pages, Some(1));
+                assert_eq!(outputs[1].pages, Some(2));
+                assert_eq!(outputs[0].name, "in-split.pdf");
+                assert_eq!(outputs[1].name, "in-split (2).pdf");
+                for output in &outputs {
+                    assert!(output.path.exists(), "missing {}", output.path.display());
+                    let info = pdf_core::open_and_validate(&output.path).unwrap();
+                    assert_eq!(info.page_count, output.pages.unwrap());
+                }
+            }
+            other => panic!("split job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_split_default_is_one_range_all_pages() {
+        // No split_mode in the request: the spec default (one range
+        // covering all pages) yields a single output identical in
+        // page count to the input.
+        let dir = unique_temp_dir("split-default");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let req = base_request("T-ORG-02", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].pages, Some(3));
+            }
+            other => panic!("split job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_rotate_manual_quarter_turn() {
+        // Manual 90° clockwise on all pages of the 3-page fixture:
+        // one output, same page count, no skipped pages.
+        let dir = unique_temp_dir("rotate-manual");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let mut req = base_request("T-ORG-09", vec![input], &dir);
+        req.rotate = Some(RotateRequest::Manual {
+            amount: pdf_core::Rotation::Cw90,
+            selection: pdf_core::PageSelection::All,
+        });
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].pages, Some(3));
+                assert!(outputs[0].skipped_pages.is_empty());
+                assert!(outputs[0].rotation_results.is_none());
+                let info = pdf_core::open_and_validate(&outputs[0].path).unwrap();
+                assert_eq!(info.page_count, 3);
+            }
+            other => panic!("rotate job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_merge_with_ranges_and_separator() {
+        // Merge the 2-page and 3-page fixtures, taking only page 2 of
+        // the first, with a blank separator: 1 + 1 blank + 3 = 5 pages.
+        let dir = unique_temp_dir("merge-m8");
+        let first = dir.join("a.pdf");
+        let second = dir.join("b.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &first).unwrap();
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &second).unwrap();
+        let mut req = base_request("T-ORG-01", vec![first, second], &dir);
+        req.blank_separator = true;
+        req.merge_ranges = vec![
+            pdf_core::PageSelection::parse("2").unwrap(),
+            pdf_core::PageSelection::All,
+        ];
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].pages, Some(5));
+            }
+            other => panic!("merge job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
