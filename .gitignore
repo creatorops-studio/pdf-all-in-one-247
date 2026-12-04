@@ -24,3 +24,6 @@ lcov.info
 *.pem
 *.key
 .env
+
+# Windows installer artifacts (M10, Velopack) — never committed
+/dist/
