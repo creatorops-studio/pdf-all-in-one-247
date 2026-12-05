@@ -146,18 +146,39 @@ pub fn open_with_default(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Build the single Explorer `/select` argument for `path`.
+///
+/// The path is wrapped in double quotes and the whole token is passed
+/// to Explorer as ONE raw argument (see [`show_in_folder`]): quoting
+/// only the path keeps the `/select` switch itself unquoted, which is
+/// what Explorer needs to recognise it. A path with spaces — e.g. the
+/// ` (2)` suffix added on an output-name collision — would otherwise
+/// make Rust quote the entire `/select,<path>` token and Explorer
+/// would open the folder without selecting the file. Windows forbids
+/// `"` in file names, so no further escaping is needed.
+///
+/// Compiled on Windows and in tests, so it is unit-testable on
+/// every platform; only the Windows branch of [`show_in_folder`]
+/// uses it at runtime.
+#[cfg(any(target_os = "windows", test))]
+fn select_arg(path: &Path) -> String {
+    format!("/select,\"{}\"", path.display())
+}
+
 /// Open the folder containing `path`, with the file selected where
 /// the platform supports it.
 ///
-/// Windows `explorer /select,<path>`, macOS `open <folder>`,
-/// Linux `xdg-open <folder>` (selection is not supported there, so
-/// the folder itself opens). A path with no parent folder is an error.
+/// Windows `explorer /select,"<path>"` (passed via `raw_arg` so Rust
+/// does not re-quote the token — see [`select_arg`]), macOS
+/// `open <folder>`, Linux `xdg-open <folder>` (selection is not
+/// supported there, so the folder itself opens). A path with no
+/// parent folder is an error.
 pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        let path_str = path.to_string_lossy().to_string();
+        use std::os::windows::process::CommandExt; // raw_arg, stable since Rust 1.57
         std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path_str))
+            .raw_arg(select_arg(path))
             .spawn()?;
     }
     #[cfg(target_os = "macos")]
@@ -185,4 +206,32 @@ pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
             .spawn()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_arg_quotes_path_with_spaces() {
+        // The ` (2)` collision suffix (M11a): the switch itself must
+        // stay unquoted and only the path is quoted, so Explorer
+        // still recognises /select.
+        assert_eq!(
+            select_arg(Path::new(
+                r"E:\Downloads\Scan\img-Z03155617-rotated (2).pdf"
+            )),
+            r#"/select,"E:\Downloads\Scan\img-Z03155617-rotated (2).pdf""#
+        );
+    }
+
+    #[test]
+    fn select_arg_quotes_plain_path_too() {
+        // A path without spaces gets the same shape; Explorer accepts
+        // the quoted path either way.
+        assert_eq!(
+            select_arg(Path::new(r"E:\Downloads\Scan\img-Z03155617-rotated.pdf")),
+            r#"/select,"E:\Downloads\Scan\img-Z03155617-rotated.pdf""#
+        );
+    }
 }

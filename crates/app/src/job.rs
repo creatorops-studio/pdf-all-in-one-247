@@ -1859,6 +1859,47 @@ mod tests {
     }
 
     #[test]
+    fn start_job_rotate_twice_same_output_name_second_is_suffixed() {
+        // M11a regression lock: Rotate (T-ORG-09) twice with the SAME
+        // requested output name, like the boss did on 2026-12-05.
+        // The second run's JobOutput.path is the exact value the
+        // "Show in Folder" button receives, so it must be the real
+        // suffixed file on disk (`...-rotated (2).pdf`), not the
+        // already-taken plain name.
+        let dir = unique_temp_dir("rotate-twice");
+        let input = dir.join("img-Z03155617.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let mut req = base_request("T-ORG-09", vec![input.clone()], &dir);
+        req.output_name = "img-Z03155617-rotated.pdf".to_string();
+        req.rotate = Some(RotateRequest::Manual {
+            amount: pdf_core::Rotation::Cw90,
+            selection: pdf_core::PageSelection::All,
+        });
+
+        // Run 1 — no collision.
+        let out1 = match run_to_end(start_job(req.clone())) {
+            JobMsg::Done { outputs } => outputs,
+            other => panic!("run 1 should succeed, got {:?}", other),
+        };
+        assert_eq!(out1.len(), 1);
+        assert_eq!(out1[0].name, "img-Z03155617-rotated.pdf");
+        assert_eq!(out1[0].path, dir.join("img-Z03155617-rotated.pdf"));
+        assert!(out1[0].path.exists(), "run 1 output must exist on disk");
+
+        // Run 2 — same requested name, destination already taken.
+        let out2 = match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => outputs,
+            other => panic!("run 2 should succeed, got {:?}", other),
+        };
+        assert_eq!(out2.len(), 1);
+        assert_eq!(out2[0].name, "img-Z03155617-rotated (2).pdf");
+        assert_eq!(out2[0].path, dir.join("img-Z03155617-rotated (2).pdf"));
+        assert!(out2[0].path.exists(), "run 2 output must exist on disk");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn start_job_images_to_pdf_with_corrupt_file() {
         // Two images plus one corrupt file: one PDF with 2 pages, and
         // the corrupt file is named in the output note.

@@ -17,6 +17,40 @@ first.
 
 ---
 
+## 2026-12-05 — M11a: Fix "Show in Folder" for paths with spaces (raw_arg /select)
+
+- **Bug (smoke test 2026-12-05, báo cáo điều tra mục 3):** nút
+  "Show in Folder" sau khi Rotate lần 2 không hiện file. Đường dẫn
+  thì ĐÚNG (`...-rotated (2).pdf`, file tồn tại) — chỉ sai cách
+  truyền arg cho Explorer: nhánh Windows của `show_in_folder`
+  (`crates/app/src/dialogs.rs`) gọi
+  `.arg(format!("/select,{}", path_str))`. Khi đường dẫn có khoảng
+  trắng (hậu tố ` (2)` do trùng tên đích), Rust std quote cả token
+  `/select,<path>` thành `"/select,..."` nên Explorer không nhận
+  switch `/select` và mở thư mục mặc định thay vì chọn file. Bất kỳ
+  đường dẫn nào có khoảng trắng cũng hỏng, không riêng ` (2)`.
+- **Fix (chỉ 1 file, 1 hàm):** nhánh Windows giờ build token
+  `/select,"<path>"` (chỉ quote phần path) và truyền qua `raw_arg`
+  (`std::os::windows::process::CommandExt`, stable từ Rust 1.57;
+  repo yêu cầu Rust 1.85) để Rust std không quote lại. Windows cấm
+  ký tự `"` trong tên file nên không cần escape thêm. Phần build
+  token tách thành helper KHÔNG cfg `select_arg(path: &Path) ->
+  String` để test được trên mọi nền tảng. `job.rs`/`app.rs` không
+  đổi.
+- **Tests mới (3):** `dialogs::tests::select_arg_quotes_path_with_spaces`
+  (path có ` (2)` → đúng `/select,"E:\...\file (2).pdf"`),
+  `select_arg_quotes_plain_path_too`, và
+  `job::tests::start_job_rotate_twice_same_output_name_second_is_suffixed`
+  (Rotate 2 lần cùng tên đích → output thứ 2 là
+  `img-Z03155617-rotated (2).pdf`, file tồn tại — khóa lại để đường
+  dẫn không hồi quy; tham khảo bản tái hiện tạm
+  `/home/hatch/showfolder-repro-tmp`, chỉ dùng code repo nên không
+  vi phạm clean-room).
+- **Still open:** hành vi Explorer thật (highlight đúng file ` (2)`)
+  KHÔNG kiểm chứng được từ VM Linux — smoke test tay trên máy
+  Windows của boss là bắt buộc: Rotate 2 lần, bấm "Show in Folder"
+  ở lần 2, kiểm tra Explorer chọn đúng file ` (2)`.
+
 ## 2026-12-05 — M10: Setup.exe packed (Velopack 1.2.161, UNSIGNED) + build-script fixes
 
 - **Setup.exe packed and verified.** `vpk 1.2.161` installed (boss
