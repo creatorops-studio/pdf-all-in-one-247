@@ -121,16 +121,17 @@ cargo build --release --target x86_64-pc-windows-gnu
   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RANLIB=x86_64-w64-mingw32-ranlib
         ↓  target/x86_64-pc-windows-gnu/release/pdf-all-in-one-247.exe
 stage  → dist/win-x64-stage/        (exe + pdfium.dll + licenses)
-vpk pack --packId com.senguyen.pdfallinone247
+vpk "[win]" pack --packId com.senguyen.pdfallinone247
          --packVersion <workspace version>   (0.1.0 for M10)
          --packDir dist/win-x64-stage
          --mainExe pdf-all-in-one-247.exe
          --packTitle "PDF All in One 247"
          --packAuthors "CreatorOps Studio"
+         --runtime win-x64
          --outputDir dist/win-x64/
         ↓
 dist/win-x64/
-  PDFAllInOne247Setup.exe      (the installer users run)
+  com.senguyen.pdfallinone247-win-Setup.exe      (the installer users run)
   com.senguyen.pdfallinone247-0.1.0-full.nupkg
   releases.win.json            (update feed manifest)
   *.sha256                     (SHA-256 for every artifact)
@@ -207,7 +208,7 @@ session was stopped to end the repeated approval cards.
 
 Run on the boss's Windows machine, in this order:
 
-1. Run `PDFAllInOne247Setup.exe` (per-user install, no admin prompt
+1. Run `com.senguyen.pdfallinone247-win-Setup.exe` (per-user install, no admin prompt
    expected); confirm Start Menu shortcut + uninstall entry exist.
 2. Confirm `pdfium.dll` is present next to the installed exe (the
    installer check of spec §3.5).

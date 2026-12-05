@@ -17,6 +17,42 @@ first.
 
 ---
 
+## 2026-12-05 — M10: Setup.exe packed (Velopack 1.2.161, UNSIGNED) + build-script fixes
+
+- **Setup.exe packed and verified.** `vpk 1.2.161` installed (boss
+  approved the `dotnet tool install -g vpk` card 2026-12-05 06:56);
+  `scripts/build-windows-installer.sh --skip-build` exits 0 in ~5 s.
+  `dist/win-x64/com.senguyen.pdfallinone247-win-Setup.exe`
+  22,743,610 B, SHA-256
+  `d9c219f7aa7ab95da692898510b5e7bc3473432c52104bcb3a3a0bf7b29cb710`
+  (byte-identical across the re-pack after the script fixes below).
+  Also produced: `com.senguyen.pdfallinone247-0.1.0-full.nupkg`
+  15,229,498 B (contains the 22,557,671 B exe + `pdfium.dll`
+  7,586,816 B, SHA-256 `4b0dec92…` matching spike D + LICENSE),
+  `com.senguyen.pdfallinone247-win-Portable.zip`,
+  `releases.win.json`, `SHA256SUMS.txt`, `BUILD-INFO.txt` (now
+  complete: linker + vpk lines filled). `dist/` git-ignored, no
+  binaries committed.
+- **Decision (boss, 2026-12-05 06:56): NO OV code-signing
+  certificate.** The installer stays UNSIGNED; SmartScreen/Defender
+  warnings at install time are expected behaviour for an unsigned
+  build, not a defect. Spec §8.3 ("An unsigned release is not a
+  release") still stands for a real release — signing would need the
+  OV cert bought and stored in CI secrets.
+- **Build-script fixes (this cleanup).** `BUILD-INFO.txt` `linker:`
+  was empty because the script called the bare
+  `x86_64-w64-mingw32-gcc` (not on PATH) — now uses the `$LINKER`
+  variable (persistent MinGW copy); `vpk:` was empty because
+  `vpk --version` is not a valid vpk command (exits 1) — the version
+  is now read from `vpk --help` ("Velopack CLI 1.2.161, ...") with a
+  `dotnet tool list -g` fallback. `docs/packaging.md` corrected the
+  installer filename to `com.senguyen.pdfallinone247-win-Setup.exe`
+  (was the wrong `PDFAllInOne247Setup.exe`).
+- **Still open:** Windows smoke test on the boss's real machine
+  (checklist `docs/windows-smoke-test-checklist.md`, 60–90 min) —
+  needs scheduling; app-side Velopack wiring + installer icon not
+  done yet.
+
 ## 2026-12-05 — M10: Windows cross-compile + installer packaging (Velopack)
 
 - **Windows binary built on the Linux VM (`x86_64-pc-windows-gnu`,

@@ -69,14 +69,21 @@ cp LICENSE "$STAGE_DIR/LICENSE"
 cp "$PDFIUM_LICENSE" "$STAGE_DIR/THIRD-PARTY-LICENSES/pdfium.txt"
 
 command -v vpk >/dev/null || fail "vpk not on PATH (dotnet tool install -g vpk --version 1.2.161; needs .NET SDK 8)"
-echo "== vpk pack (Velopack $(vpk --version 2>/dev/null || echo '?')) =="
-vpk pack \
+# vpk has no --version flag (it exits 1): read the version from
+# `vpk --help` ("Velopack CLI 1.2.161, ..."), falling back to the
+# dotnet global-tool list.
+VPK_VERSION="$(vpk --help 2>/dev/null | sed -n 's/^ *Velopack CLI \([0-9.]*\).*/\1/p' | head -1)"
+[ -n "$VPK_VERSION" ] || VPK_VERSION="$(dotnet tool list -g 2>/dev/null | awk '$1 == "vpk" { print $2 }')"
+[ -n "$VPK_VERSION" ] || VPK_VERSION="unknown"
+echo "== vpk [win] pack (Velopack $VPK_VERSION) =="
+vpk "[win]" pack \
     --packId "$PACK_ID" \
     --packVersion "$VERSION" \
     --packDir "$STAGE_DIR" \
     --mainExe "$MAIN_EXE" \
     --packTitle "$PACK_TITLE" \
     --packAuthors "$PACK_AUTHORS" \
+    --runtime win-x64 \
     --outputDir "$OUT_DIR"
 
 echo "== checksums + build info =="
@@ -90,8 +97,8 @@ echo "== checksums + build info =="
     echo "git commit: $(git rev-parse HEAD)"
     echo "git status clean: $(git status --porcelain | wc -l) dirty files"
     echo "rustc: $(rustc --version)"
-    echo "linker: $(x86_64-w64-mingw32-gcc --version | head -1)"
-    echo "vpk: $(vpk --version 2>/dev/null || echo unknown)"
+    echo "linker: $("$LINKER" --version | head -1)"
+    echo "vpk: $VPK_VERSION"
     echo "pdfium.dll bytes: $(stat -c%s "$PDFIUM_DLL")"
     echo "pdfium.dll sha256: $(sha256sum "$PDFIUM_DLL" | cut -d' ' -f1)"
     echo "exe bytes: $(stat -c%s "$EXE")"
