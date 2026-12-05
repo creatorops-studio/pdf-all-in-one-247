@@ -81,6 +81,43 @@ fn corrupt_file_is_rejected_as_corrupt() {
 }
 
 #[test]
+fn truncated_spike_dll_is_rejected_as_corrupt() {
+    // The exact smoke-test failure of 2026-12-05: the first 5,566,668 B
+    // (73.4%) of the shipped DLL, byte-identical over the shared prefix.
+    // Its SHA-256 is 2aeb30d5109a87a08cf30ee6ccb906e5f19cdb748ed040b4e98ad9bad224bd8c
+    // (the .bad file measured on the boss's machine). Must be reported
+    // as `corrupt` with expected vs. actual size/hash — never `missing`.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bad = dir.path().join("pdfium.dll");
+    let full = std::fs::read(spike_windows_dll()).expect("read spike DLL");
+    std::fs::write(&bad, &full[..5_566_668]).expect("write truncated dll");
+
+    let err = verify_pdfium_library(&bad).expect_err("truncated DLL must be rejected");
+    let msg = format!("{err}");
+    assert!(msg.contains("corrupt"), "error must say corrupt, got: {msg}");
+    assert!(
+        !msg.contains("missing"),
+        "a present-but-truncated file must not be called missing, got: {msg}"
+    );
+    assert!(
+        msg.contains("5566668 B"),
+        "error must show the actual truncated size, got: {msg}"
+    );
+    assert!(
+        msg.contains("7586816 B"),
+        "error must show the expected size, got: {msg}"
+    );
+    assert!(
+        msg.contains("2aeb30d5109a87a08cf30ee6ccb906e5f19cdb748ed040b4e98ad9bad224bd8c"),
+        "error must show the actual (truncated) hash, got: {msg}"
+    );
+    assert!(
+        msg.contains(EXPECTED_PDFIUM_SHA256),
+        "error must show the expected hash, got: {msg}"
+    );
+}
+
+#[test]
 fn missing_file_is_reported_missing_not_corrupt() {
     let absent = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../no-such-dir/pdfium.dll");

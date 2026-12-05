@@ -176,7 +176,7 @@ fn select_arg(path: &Path) -> String {
 pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt; // raw_arg, stable since Rust 1.57
+        use std::os::windows::process::CommandExt; // raw_arg, stable since Rust 1.62.0
         std::process::Command::new("explorer")
             .raw_arg(select_arg(path))
             .spawn()?;
@@ -232,6 +232,35 @@ mod tests {
         assert_eq!(
             select_arg(Path::new(r"E:\Downloads\Scan\img-Z03155617-rotated.pdf")),
             r#"/select,"E:\Downloads\Scan\img-Z03155617-rotated.pdf""#
+        );
+    }
+
+    #[test]
+    fn select_arg_quotes_output_dir_with_spaces() {
+        // M11 verification: the output DIRECTORY itself contains
+        // spaces, so the path is quoted as a whole — the `/select`
+        // switch stays outside the quotes in both the first run and
+        // the ` (2)` collision run.
+        assert_eq!(
+            select_arg(Path::new(r"E:\My Scans\Test Output\img-rotated.pdf")),
+            r#"/select,"E:\My Scans\Test Output\img-rotated.pdf""#
+        );
+        assert_eq!(
+            select_arg(Path::new(
+                r"E:\My Scans\Test Output\img-rotated (2).pdf"
+            )),
+            r#"/select,"E:\My Scans\Test Output\img-rotated (2).pdf""#
+        );
+    }
+
+    #[test]
+    fn select_arg_quotes_filename_with_spaces_from_first_run() {
+        // A file name with spaces from the very first run (no
+        // collision suffix needed): same shape, switch unquoted,
+        // only the path quoted.
+        assert_eq!(
+            select_arg(Path::new(r"E:\Downloads\My File.pdf")),
+            r#"/select,"E:\Downloads\My File.pdf""#
         );
     }
 }
