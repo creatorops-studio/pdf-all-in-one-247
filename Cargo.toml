@@ -44,7 +44,7 @@ rust-version = "1.85"
 license = "MIT"
 authors = ["CreatorOps Studio"]
 homepage = "https://creatorops-studio.pages.dev/pdf-all-in-one-247/"
-repository = "https://github.com/senguyen/pdf-all-in-one-247"
+repository = "https://github.com/creatorops-studio/pdf-all-in-one-247"
 
 [profile.dev]
 # Keep debug builds usable on low-memory CI/dev VMs.
