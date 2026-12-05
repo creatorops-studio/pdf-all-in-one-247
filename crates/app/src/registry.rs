@@ -62,6 +62,13 @@ pub struct Tool {
     pub max_files: Option<usize>,
     /// Verb + object label for the primary action button (ui-spec §5.4).
     pub run_label: &'static str,
+    /// Intended icon symbol for the tool (M11d, approved palette pass).
+    /// The bundled egui font (Ubuntu-Light) has no glyph for these
+    /// geometric/dingbat characters, so the UI renders the tool's
+    /// two-letter abbreviation in a coloured box instead (see
+    /// `tool_abbrev` in app.rs) and keeps this field as the intended
+    /// symbol for a future font that covers it. Never an emoji.
+    pub glyph: char,
 }
 
 /// All tools known to the registry, in registry order.
@@ -97,6 +104,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 2,
         max_files: None,
         run_label: "Merge PDFs",
+        glyph: '⧉',
     },
     Tool {
         id: "T-CMP-01",
@@ -128,6 +136,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Compress PDF",
+        glyph: '⤣',
     },
     Tool {
         id: "T-ORG-02",
@@ -145,6 +154,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Split PDF",
+        glyph: '✂',
     },
     Tool {
         id: "T-CFP-07",
@@ -173,6 +183,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to Word",
+        glyph: 'W',
     },
     Tool {
         id: "T-C2P-04",
@@ -203,6 +214,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: None,
         run_label: "Convert to PDF",
+        glyph: '▣',
     },
     Tool {
         id: "T-EDT-01",
@@ -228,6 +240,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Open Editor",
+        glyph: '✎',
     },
     Tool {
         id: "T-C2P-01",
@@ -255,6 +268,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: None,
         run_label: "Convert to PDF",
+        glyph: 'W',
     },
     Tool {
         id: "T-EDT-07",
@@ -274,6 +288,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Sign PDF",
+        glyph: '✍',
     },
     Tool {
         id: "T-ORG-09",
@@ -305,6 +320,7 @@ pub static TOOLS: &[Tool] = &[
         // (was Some(1) in M7/M8, when the runner only took one file).
         max_files: None,
         run_label: "Rotate PDF",
+        glyph: '↻',
     },
     Tool {
         id: "T-CFP-01",
@@ -334,6 +350,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to JPG",
+        glyph: '▣',
     },
     Tool {
         id: "T-CFP-12",
@@ -365,6 +382,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Extract Text",
+        glyph: '▤',
     },
     Tool {
         id: "T-OCR-01",
@@ -395,6 +413,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Run OCR",
+        glyph: '◐',
     },
     Tool {
         id: "T-ORG-03",
@@ -433,6 +452,7 @@ pub static TOOLS: &[Tool] = &[
         // them. (Was Some(1) in M7/M8, before the engine existed.)
         max_files: None,
         run_label: "Organize Pages",
+        glyph: '⧉',
     },
     Tool {
         id: "T-ORG-04",
@@ -467,6 +487,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Organize Pages",
+        glyph: '⧉',
     },
     Tool {
         id: "T-SEC-01",
@@ -499,6 +520,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Protect PDF",
+        glyph: '⚿',
     },
     Tool {
         id: "T-SEC-02",
@@ -529,6 +551,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Unlock PDF",
+        glyph: '⚿',
     },
     Tool {
         id: "T-C2P-11",
@@ -563,6 +586,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: None,
         run_label: "Convert to PDF",
+        glyph: '▣',
     },
     Tool {
         id: "T-CFP-02",
@@ -591,6 +615,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to PNG",
+        glyph: '▣',
     },
     Tool {
         id: "T-CFP-03",
@@ -619,6 +644,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to WebP",
+        glyph: '▣',
     },
     Tool {
         id: "T-CFP-04",
@@ -647,6 +673,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to BMP",
+        glyph: '▣',
     },
     Tool {
         id: "T-CFP-05",
@@ -675,6 +702,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to TIFF",
+        glyph: '▣',
     },
     Tool {
         id: "T-CFP-06",
@@ -703,6 +731,7 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Convert to SVG",
+        glyph: '▣',
     },
 ];
 
@@ -1331,6 +1360,28 @@ mod tests {
         tools.iter().map(|t| t.id).collect()
     }
 
+    /// M11d: every tool carries a non-blank icon glyph (never an
+    /// emoji). The glyph is data only — the UI renders the
+    /// two-letter abbreviation because the bundled font has no
+    /// geometric glyphs (see the `glyph` field docs).
+    #[test]
+    fn every_tool_has_a_glyph() {
+        assert_eq!(TOOLS.len(), 22);
+        for tool in TOOLS {
+            assert!(
+                tool.glyph != ' ' && tool.glyph != '\0',
+                "{} must have a glyph",
+                tool.id
+            );
+            assert!(
+                !tool.glyph.is_ascii() || tool.glyph.is_ascii_alphabetic(),
+                "{} glyph must not be ASCII punctuation, got {:?}",
+                tool.id,
+                tool.glyph
+            );
+        }
+    }
+
     /// Expected category for every registry entry, from ui-spec §2.7.
     const EXPECTED_CATEGORIES: &[(&str, &str)] = &[
         ("T-ORG-01", "Organize Pages"),
@@ -1447,8 +1498,8 @@ mod tests {
         assert_eq!(rotate.min_files, 1);
         assert_eq!(rotate.max_files, None);
         for id in [
-            "T-ORG-04", "T-SEC-01", "T-SEC-02", "T-CFP-02", "T-CFP-03", "T-CFP-04",
-            "T-CFP-05", "T-CFP-06",
+            "T-ORG-04", "T-SEC-01", "T-SEC-02", "T-CFP-02", "T-CFP-03", "T-CFP-04", "T-CFP-05",
+            "T-CFP-06",
         ] {
             let tool = tool_by_id(id).unwrap();
             assert_eq!(tool.min_files, 1, "{id}: min_files");

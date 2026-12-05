@@ -379,8 +379,10 @@ fn palette_empty_query_groups_after_run() {
         harness.state().palette_open(),
         "Ctrl+K must open the palette"
     );
+    // M11d: palette group headings render upper-cased (small caps,
+    // accent colour), so the queries use the rendered text.
     assert!(
-        harness.query_all_by_label_contains("Recently used").count() >= 1,
+        harness.query_all_by_label_contains("RECENTLY USED").count() >= 1,
         "empty-query palette must show the Recently used group"
     );
     assert!(

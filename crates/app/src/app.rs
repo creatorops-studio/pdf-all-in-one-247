@@ -33,6 +33,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
+use egui::text::{LayoutJob, TextFormat};
+
 use crate::dialogs;
 use crate::i18n::{self, Language};
 use crate::job::{self, JobHandle, JobMsg, JobRequest};
@@ -112,6 +114,12 @@ pub struct LayoutMeasurements {
     pub options_panel_side: Option<&'static str>,
     /// Rect of the primary Run button on the tool page.
     pub run_button_rect: Option<egui::Rect>,
+    /// Browse cards actually rendered on the last Home frame
+    /// (expanded categories only). The M11d density test asserts
+    /// this is >= 18 once every category is expanded.
+    pub browse_cards_rendered: usize,
+    /// Rect of the status bar, if one was shown.
+    pub status_bar_rect: Option<egui::Rect>,
 }
 
 /// Format a byte count the way a user expects to read it.
@@ -125,6 +133,293 @@ pub fn format_size(bytes: u64) -> String {
     } else {
         format!("{} B", bytes)
     }
+}
+
+// ---------------------------------------------------------------------------
+// M11d — approved palette + theme (boss decision 2026-12-05 10:45,
+// mockup ~/workspace/pdf-ui-mockup/mockup.html).
+//
+// Colours are the approved ones, applied in exactly one place
+// ([`apply_theme`]): accent #2563EB, one colour per category, success
+// #22C55E, warning #F59E0B, error #EF4444, favourite star #FBBF24,
+// background #1E1E1E / panel #262626 / border #3A3A3A.
+//
+// FONT COVERAGE (measured 2026-12-05 with fontTools on the bundled
+// Ubuntu-Light TTF that egui ships): the geometric glyphs the
+// investigation suggested (⧉ U+29C9, ✂ U+2702, ↻ U+21BB, ▣ U+25A3,
+// ★ U+2605, ✓ U+2713, ↑/↓ U+2191/2193, → U+2192) are NOT in the
+// font — rendering any of them is a tofu box in the shipped app and
+// a panic under the kittest harness's Panic policy. The only
+// symbol-like character the font does have is • (U+2022), used for
+// the chip dots. Everything else is drawn with `epaint` (icon boxes
+// with two-letter abbreviations, the favourite star, the result
+// check mark) or kept ASCII (^/v/x on file rows).
+// ---------------------------------------------------------------------------
+
+/// Primary accent: Run button, focused search border, drop zone.
+pub const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x25, 0x63, 0xEB);
+/// Run button hover (mockup).
+pub const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(0x1D, 0x4E, 0xD8);
+/// Lighter accent for small text on dark panels (group headings):
+/// solid #2563EB is too dark for 12 px text on #262626.
+pub const ACCENT_LIGHT_TEXT: egui::Color32 = egui::Color32::from_rgb(0x60, 0xA5, 0xFA);
+/// Success green (also the Optimize & Repair category colour).
+pub const SUCCESS: egui::Color32 = egui::Color32::from_rgb(0x22, 0xC5, 0x5E);
+/// Warning amber.
+pub const WARNING: egui::Color32 = egui::Color32::from_rgb(0xF5, 0x9E, 0x0B);
+/// Error red.
+pub const ERROR: egui::Color32 = egui::Color32::from_rgb(0xEF, 0x44, 0x44);
+/// Favourite star gold.
+pub const STAR: egui::Color32 = egui::Color32::from_rgb(0xFB, 0xBF, 0x24);
+/// App background.
+pub const BG: egui::Color32 = egui::Color32::from_rgb(0x1E, 0x1E, 0x1E);
+/// Panel / card background.
+pub const PANEL: egui::Color32 = egui::Color32::from_rgb(0x26, 0x26, 0x26);
+/// Border grey.
+pub const BORDER: egui::Color32 = egui::Color32::from_rgb(0x3A, 0x3A, 0x3A);
+/// Faint accent fill for the selected palette row.
+pub fn accent_faint() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 60)
+}
+
+/// Category colour (M11d, approved palette). Unknown categories fall
+/// back to the accent so a miscategorised tool is visible, not grey.
+pub fn category_color(category: &str) -> egui::Color32 {
+    match category {
+        "Organize Pages" => egui::Color32::from_rgb(0x8B, 0x5C, 0xF6),
+        "Convert to PDF" => egui::Color32::from_rgb(0x3B, 0x82, 0xF6),
+        "Convert from PDF" => egui::Color32::from_rgb(0x06, 0xB6, 0xD4),
+        "Edit & Annotate" => egui::Color32::from_rgb(0xF5, 0x9E, 0x0B),
+        "Optimize & Repair" => egui::Color32::from_rgb(0x22, 0xC5, 0x5E),
+        "Secure & Share" => egui::Color32::from_rgb(0xF4, 0x3F, 0x5E),
+        _ => ACCENT,
+    }
+}
+
+/// Apply the approved theme to a context, in the one place that does
+/// it. Built on `Visuals::dark()` with the approved background /
+/// panel / border colours; hovered and active widgets fill accent
+/// with a white label (egui 0.37 paints button frames from
+/// `weak_bg_fill`, so both fills are set — setting only `bg_fill`
+/// would leave hovered buttons grey); the selection is accent, and
+/// the selection stroke is accent too, which is what gives the
+/// search field its accent border while focused (egui 0.37 paints a
+/// focused `TextEdit` frame with `selection.stroke`). Text sizes are
+/// the spec sizes (Body 14, Heading 19, Button 14) and the spacing
+/// is the denser M11d spacing.
+pub fn apply_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = BG;
+    visuals.window_fill = PANEL;
+    visuals.extreme_bg_color = egui::Color32::from_rgb(0x19, 0x19, 0x19);
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    visuals.widgets.hovered.bg_fill = ACCENT;
+    visuals.widgets.hovered.weak_bg_fill = ACCENT;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.active.bg_fill = ACCENT;
+    visuals.widgets.active.weak_bg_fill = ACCENT;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, ACCENT);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.selection.bg_fill = ACCENT;
+    visuals.selection.stroke = egui::Stroke::new(1.5, ACCENT);
+    ctx.set_visuals(visuals);
+    // Text sizes are the spec sizes (Body 14, Heading 19, Button 14)
+    // and the spacing is the denser M11d spacing. In egui 0.37 the
+    // text styles live on `Style`, not on `Visuals`.
+    ctx.style_mut_of(ctx.theme(), |style| {
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Heading, egui::FontId::proportional(19.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        style.spacing.button_padding = egui::vec2(10.0, 6.0);
+    });
+}
+
+/// Two-letter abbreviation for a tool icon box: the first letters of
+/// the first two significant words ("to"/"a"/"an"/"&" skipped),
+/// upper-cased. "Merge PDF" -> "MP", "PDF to Word" -> "PW".
+/// Geometric glyphs would be tofu in the bundled font (see the M11d
+/// note above), so the icon box shows this instead.
+pub fn tool_abbrev(name: &str) -> String {
+    name.split_whitespace()
+        .filter(|w| !matches!(*w, "to" | "a" | "an" | "&"))
+        .take(2)
+        .filter_map(|w| w.chars().next())
+        .collect::<String>()
+        .to_uppercase()
+}
+
+/// Paint a five-point star inside `rect` (favourite marker): filled
+/// gold when favourited, grey outline when not. Drawn with `epaint`
+/// because ★ (U+2605) is not in the bundled font.
+fn paint_star(painter: &egui::Painter, rect: egui::Rect, filled: bool) {
+    let c = rect.center();
+    let outer = rect.width() / 2.0;
+    let inner = outer * 0.42;
+    let mut points = Vec::with_capacity(10);
+    for i in 0..10 {
+        let r = if i % 2 == 0 { outer } else { inner };
+        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+        points.push(egui::pos2(c.x + r * a.cos(), c.y + r * a.sin()));
+    }
+    if filled {
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            STAR,
+            egui::Stroke::new(1.0, STAR),
+        ));
+    } else {
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(0x66, 0x66, 0x66)),
+        ));
+    }
+}
+
+/// Paint a check mark inside `rect` (result heading): two line
+/// segments. Drawn with `epaint` because ✓ (U+2713) is not in the
+/// bundled font.
+fn paint_check(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let stroke = egui::Stroke::new(2.5, color);
+    painter.line_segment(
+        [
+            egui::pos2(rect.min.x + 2.0, rect.center().y),
+            egui::pos2(rect.min.x + rect.width() * 0.42, rect.max.y - 3.0),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(rect.min.x + rect.width() * 0.42, rect.max.y - 3.0),
+            egui::pos2(rect.max.x - 2.0, rect.min.y + 3.0),
+        ],
+        stroke,
+    );
+}
+
+/// A tool card (M11d): coloured icon box with the two-letter
+/// abbreviation + name + one-line, in a clickable frame. `star`
+/// paints the favourite star at the top corner when `Some(filled)`;
+/// the star's rect is returned so the caller can tell a star click
+/// (toggle favourite) from a card click (open the tool).
+///
+/// A free function, not a method, so it can be called from inside
+/// the `rtl_context` closures (which already hold `&mut self`).
+///
+/// The card is a manual `interact` region, not a `Button`: the icon
+/// box and the star are painted, and a `Button` cannot carry them.
+/// The name and one-line are real `Label` widgets, so the card
+/// still appears in the accesskit tree under the tool name (the
+/// kittest flow test clicks the "Merge PDF" node and the click lands
+/// on this region).
+#[allow(clippy::too_many_arguments)]
+fn tool_card(
+    ui: &mut egui::Ui,
+    tool: &registry::Tool,
+    name: &str,
+    one_line: &str,
+    size: egui::Vec2,
+    icon: f32,
+    star: Option<bool>,
+    rtl: bool,
+) -> (egui::Response, Option<egui::Rect>) {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter_at(rect);
+    let hovered = resp.hovered();
+    painter.rect_filled(rect, 9.0, PANEL);
+    painter.rect_stroke(
+        rect,
+        9.0,
+        egui::Stroke::new(1.0, if hovered { ACCENT } else { BORDER }),
+        egui::StrokeKind::Middle,
+    );
+    // Icon box: category colour, two-letter abbreviation in white.
+    let icon_rect = if rtl {
+        egui::Rect::from_min_size(
+            egui::pos2(rect.max.x - 10.0 - icon, rect.min.y + (size.y - icon) / 2.0),
+            egui::vec2(icon, icon),
+        )
+    } else {
+        egui::Rect::from_min_size(
+            egui::pos2(rect.min.x + 10.0, rect.min.y + (size.y - icon) / 2.0),
+            egui::vec2(icon, icon),
+        )
+    };
+    painter.rect_filled(icon_rect, 8.0, category_color(tool.category));
+    painter.text(
+        icon_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        tool_abbrev(name),
+        egui::FontId::proportional(if icon >= 40.0 { 15.0 } else { 13.0 }),
+        egui::Color32::WHITE,
+    );
+    // Star (Most Popular only): top corner, mirrored in RTL.
+    let star_rect = star.map(|filled| {
+        let r = if rtl {
+            egui::Rect::from_min_size(
+                egui::pos2(rect.min.x + 8.0, rect.min.y + 8.0),
+                egui::vec2(18.0, 18.0),
+            )
+        } else {
+            egui::Rect::from_min_size(
+                egui::pos2(rect.max.x - 26.0, rect.min.y + 8.0),
+                egui::vec2(18.0, 18.0),
+            )
+        };
+        paint_star(&painter, r, filled);
+        r
+    });
+    // Text: name (strong) + one-line (small, muted), wrapped.
+    let text_min_x = if rtl {
+        rect.min.x + 10.0 + if star.is_some() { 28.0 } else { 0.0 }
+    } else {
+        rect.min.x + 10.0 + icon + 11.0
+    };
+    let text_max_x = if rtl {
+        rect.max.x - 10.0 - icon - 11.0
+    } else {
+        rect.max.x - 10.0 - if star.is_some() { 28.0 } else { 0.0 }
+    };
+    let text_rect = egui::Rect::from_min_max(
+        egui::pos2(text_min_x, rect.min.y + 10.0),
+        egui::pos2(text_max_x.max(text_min_x + 10.0), rect.max.y - 10.0),
+    );
+    // Text: name (strong) + one-line (small, muted), wrapped.
+    // Real `Label` widgets (not painted text) so the card still
+    // appears in the accesskit tree under the tool name.
+    let align = if rtl {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    };
+    let mut text_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(egui::Layout::top_down(align)),
+    );
+    // Non-selectable: a selectable label senses click-and-drag for
+    // text selection and would steal the card's click wherever the
+    // text sits (found by the kittest star test — a click on the
+    // one-line label did not open the tool).
+    text_ui.add(egui::Label::new(egui::RichText::new(name).strong().size(14.0)).selectable(false));
+    text_ui.add(
+        egui::Label::new(
+            egui::RichText::new(one_line)
+                .size(12.0)
+                .color(text_ui.visuals().weak_text_color()),
+        )
+        .selectable(false),
+    );
+    (resp, star_rect)
 }
 
 /// Method label for the Auto-Rotate results table (M11c B, C5b).
@@ -281,6 +576,10 @@ pub struct PdfApp {
     language: Language,
     /// Layout measurements from the last Home frame.
     measure: LayoutMeasurements,
+    /// Whether the M11d theme has been applied to the context
+    /// (once, on the first frame — `set_style` every frame would
+    /// request a repaint every frame).
+    theme_applied: bool,
 }
 
 impl Default for PdfApp {
@@ -340,16 +639,19 @@ impl Default for PdfApp {
             notice: String::new(),
             language: Language::English,
             measure: LayoutMeasurements::default(),
+            theme_applied: false,
         }
     }
 }
 
 /// A section heading, right-aligned in RTL.
 ///
-/// egui has no automatic RTL text alignment (see
-/// docs/spike-c-egui-rtl.md): a heading must be placed explicitly, so
-/// this helper wraps it in a `top_down` layout whose cross-axis
-/// alignment flips with the language direction.
+/// M11d: a 4 px accent bar in front of a strong heading. The row is
+/// a `ui.horizontal` (sizes to its content — a `with_layout`
+/// horizontal row inside a `ScrollArea` swallows the full available
+/// height, see `rtl_row`) inside the same `top_down` wrapper the
+/// old heading used, so RTL right-alignment is unchanged: in RTL
+/// the heading comes first and the bar lands at the far right.
 fn section_heading(ui: &mut egui::Ui, rtl: bool, text: &str) {
     let align = if rtl {
         egui::Align::Max
@@ -357,8 +659,40 @@ fn section_heading(ui: &mut egui::Ui, rtl: bool, text: &str) {
         egui::Align::Min
     };
     ui.with_layout(egui::Layout::top_down(align), |ui| {
-        ui.heading(text);
+        ui.horizontal(|ui| {
+            let bar = |ui: &mut egui::Ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(4.0, 18.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, ACCENT);
+            };
+            if rtl {
+                ui.heading(egui::RichText::new(text).strong());
+                bar(ui);
+            } else {
+                bar(ui);
+                ui.heading(egui::RichText::new(text).strong());
+            }
+        });
     });
+}
+
+/// A small option-group heading: uppercase, light accent, with a
+/// divider underneath (M11d, mockup Options panel).
+fn option_group_heading(ui: &mut egui::Ui, rtl: bool, text: &str, color: egui::Color32) {
+    let align = if rtl {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    };
+    ui.with_layout(egui::Layout::top_down(align), |ui| {
+        ui.label(
+            egui::RichText::new(text.to_uppercase())
+                .small()
+                .strong()
+                .color(color),
+        );
+    });
+    ui.separator();
+    ui.add_space(4.0);
 }
 
 /// A one-line label, right-aligned in RTL (same reason as
@@ -732,8 +1066,7 @@ impl PdfApp {
                     .iter()
                     .any(|l| self.ocr_available_languages.contains(l))
             {
-                self.ocr_selected_languages =
-                    vec![self.ocr_available_languages[0].clone()];
+                self.ocr_selected_languages = vec![self.ocr_available_languages[0].clone()];
             }
         }
         // M11c A3: refresh the cached Tesseract check when the
@@ -1062,9 +1395,7 @@ impl PdfApp {
                                     total += rows.len();
                                     failed += rows
                                         .iter()
-                                        .filter(|r| {
-                                            r.method == pdf_core::DetectionMethod::Failed
-                                        })
+                                        .filter(|r| r.method == pdf_core::DetectionMethod::Failed)
                                         .count();
                                     unchanged += rows
                                         .iter()
@@ -1428,12 +1759,28 @@ impl PdfApp {
                     egui::Layout::left_to_right(egui::Align::Center)
                 },
                 |ui| {
+                    // M11d: logo mark — a 26 px accent box with a white
+                    // "P" — next to the app name. The name stays Latin
+                    // in every language (ui-spec §8.3).
+                    let (mark_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                    ui.painter().rect_filled(mark_rect, 7.0, ACCENT);
+                    ui.painter().text(
+                        mark_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "P",
+                        egui::FontId::proportional(13.0),
+                        egui::Color32::WHITE,
+                    );
                     ui.heading("PDF All in One 247");
                     // Centre: search field, the most prominent element (§4.1).
                     // Clicking it — or typing in it — opens the palette (§3.1).
+                    // M11d: 36 px tall; the accent border while focused
+                    // comes from the theme (`selection.stroke`, see
+                    // `apply_theme`).
                     let search_width = (ui.available_width() - 170.0).max(200.0);
                     let resp = ui.add_sized(
-                        [search_width, 28.0],
+                        [search_width, 36.0],
                         egui::TextEdit::singleline(&mut self.home_search)
                             .hint_text(t.search_hint)
                             .align(if rtl {
@@ -1588,8 +1935,14 @@ impl PdfApp {
                         for row in &rows {
                             match row {
                                 PaletteRow::Heading(label) => {
+                                    // M11d: small caps, accent colour.
                                     ui.add_space(4.0);
-                                    ui.label(egui::RichText::new(*label).strong());
+                                    ui.label(
+                                        egui::RichText::new(label.to_uppercase())
+                                            .small()
+                                            .strong()
+                                            .color(ACCENT_LIGHT_TEXT),
+                                    );
                                 }
                                 PaletteRow::Tool(tool) => {
                                     let selected = tool_idx == self.palette_selected;
@@ -1597,7 +1950,26 @@ impl PdfApp {
                                         "{}  —  {} · {}",
                                         tool.name, tool.category, tool.one_line
                                     );
-                                    let resp = ui.selectable_label(selected, label);
+                                    // M11d: the selected row gets a faint
+                                    // accent fill. A `selectable_label`
+                                    // would paint the solid selection
+                                    // colour instead, so the row is a
+                                    // clickable label inside a frame.
+                                    let resp = if selected {
+                                        egui::Frame::new()
+                                            .fill(accent_faint())
+                                            .corner_radius(4.0)
+                                            .inner_margin(egui::Margin::ZERO)
+                                            .show(ui, |ui| {
+                                                ui.add(
+                                                    egui::Label::new(label)
+                                                        .sense(egui::Sense::click()),
+                                                )
+                                            })
+                                            .inner
+                                    } else {
+                                        ui.add(egui::Label::new(label).sense(egui::Sense::click()))
+                                    };
                                     if resp.clicked() {
                                         open_tool = Some(tool.id);
                                     }
@@ -1632,6 +2004,72 @@ impl PdfApp {
         }
     }
 
+    /// Status bar (M11d, mockup): 26 px at the bottom edge — Ready
+    /// state, tool count / current tool, offline note, language.
+    /// The green dot is painted: ● (U+25CF) is not in the bundled
+    /// font. Mirrors in RTL (dot + Ready + middle, language at the
+    /// far end).
+    fn show_status_bar(&mut self, ui: &mut egui::Ui) {
+        let rtl = self.is_rtl();
+        let lang_label = self.language().button_label();
+        let (middle, _tool) = match self.screen {
+            Screen::Home => (
+                format!(
+                    "{} tools · Offline — files stay on this computer",
+                    registry::TOOLS.len()
+                ),
+                None,
+            ),
+            Screen::Tool(tool_id) => (
+                format!(
+                    "{} · {} file{} added",
+                    tool_by_id(tool_id).map(|t| t.name).unwrap_or(tool_id),
+                    self.files_for(tool_id).len(),
+                    if self.files_for(tool_id).len() == 1 {
+                        ""
+                    } else {
+                        "s"
+                    }
+                ),
+                Some(tool_id),
+            ),
+        };
+        let resp = egui::Panel::bottom("status_bar")
+            .exact_size(26.0)
+            .show(ui, |ui| {
+                let layout = if rtl {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                } else {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                };
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 26.0), layout, |ui| {
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_rect.center(), 4.0, SUCCESS);
+                    ui.label(egui::RichText::new("Ready").strong().color(SUCCESS));
+                    ui.label(
+                        egui::RichText::new(middle)
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                    // Language at the far end (mirrored in RTL).
+                    let inner = if rtl {
+                        egui::Layout::left_to_right(egui::Align::Center)
+                    } else {
+                        egui::Layout::right_to_left(egui::Align::Center)
+                    };
+                    ui.with_layout(inner, |ui| {
+                        ui.label(
+                            egui::RichText::new(lang_label)
+                                .small()
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    });
+                });
+            });
+        self.measure.status_bar_rect = Some(resp.response.rect);
+    }
+
     fn show_home(&mut self, ui: &mut egui::Ui) {
         // Spike C: Home renders from the language table; in RTL the
         // Most Popular grid is mirrored by reversing the card order
@@ -1658,15 +2096,15 @@ impl PdfApp {
         let lang = self.language();
         ui.set_width(ui.available_width());
 
-        // Hero drop zone (§4.2): ~180 px tall. Clicking opens the
-        // system file browser; dropping files has the same effect.
-        // Centred, so it needs no mirroring.
+        // Hero drop zone (§4.2): 120 px tall (M11d, was ~180 px).
+        // Clicking opens the system file browser; dropping files has
+        // the same effect. Centred, so it needs no mirroring.
         let drop_resp = ui
             .allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 180.0),
+                egui::vec2(ui.available_width(), 120.0),
                 egui::Layout::top_down(egui::Align::Center),
                 |ui| {
-                    ui.add_space(48.0);
+                    ui.add_space(16.0);
                     ui.heading(t.drop_heading);
                     ui.label(t.drop_sub);
                     if ui.button(t.browse_files).clicked() {
@@ -1679,7 +2117,7 @@ impl PdfApp {
         if drop_resp.clicked() {
             self.open_picker("T-ORG-01");
         }
-        ui.add_space(12.0);
+        ui.add_space(8.0);
 
         // "I want to…" task chips (§4.3): task language, fixed six.
         // In RTL the row flips (§8.3) so the first chip sits
@@ -1689,26 +2127,56 @@ impl PdfApp {
         // a single horizontal row overflowed the 1280 px
         // viewport. The row now wraps onto further lines
         // instead of clipping.
+        //
+        // M11d: 32 px tall, 6 px gaps, each chip with a dot in its
+        // tool's category colour. The dot is • (U+2022) — the one
+        // symbol-like glyph the bundled font actually has.
         let mut open_chip: Option<&'static str> = None;
         let chips_layout = if rtl {
             egui::Layout::right_to_left(egui::Align::TOP).with_main_wrap(true)
         } else {
             egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true)
         };
-        let chips_resp = ui
-            .with_layout(chips_layout, |ui| {
+        let chips_resp = ui.scope(|ui| {
+            ui.style_mut().spacing.item_spacing = egui::vec2(6.0, 6.0);
+            ui.with_layout(chips_layout, |ui| {
                 for (label, tool_id) in t.chips {
-                    if ui.button(label).clicked() {
+                    let dot_color = tool_by_id(tool_id)
+                        .map(|t| category_color(t.category))
+                        .unwrap_or(ACCENT);
+                    let mut job = LayoutJob::default();
+                    job.append(
+                        "• ",
+                        0.0,
+                        TextFormat {
+                            font_id: egui::FontId::proportional(14.0),
+                            color: dot_color,
+                            ..Default::default()
+                        },
+                    );
+                    job.append(
+                        label,
+                        0.0,
+                        TextFormat {
+                            font_id: egui::FontId::proportional(14.0),
+                            color: ui.visuals().text_color(),
+                            ..Default::default()
+                        },
+                    );
+                    if ui
+                        .add(egui::Button::new(job).min_size(egui::vec2(0.0, 32.0)))
+                        .clicked()
+                    {
                         open_chip = Some(tool_id);
                     }
                 }
             })
-            .response;
+        });
         if let Some(tool_id) = open_chip {
             self.open_tool(tool_id);
         }
-        self.measure.chips_rect = Some(chips_resp.rect);
-        ui.add_space(12.0);
+        self.measure.chips_rect = Some(chips_resp.response.rect);
+        ui.add_space(8.0);
 
         // Most Popular six, fixed order (§4.5). No favourites row
         // and no recents row while they are empty (§4.8).
@@ -1734,25 +2202,47 @@ impl PdfApp {
         // M7 FIX (spike C): long labels (German) wrap instead
         // of clipping the third column, and the cards are tall
         // enough for the wrapped lines.
-        let card_w = (ui.available_width() - 24.0) / 3.0;
+        //
+        // M11d: 84 px cards (was 108 px), 8 px gaps, a 40 px
+        // category-colour icon box and a favourite star. The
+        // star is painted (★ is tofu in the bundled font); a
+        // click on it toggles the favourite instead of opening
+        // the tool. The card rect is recorded for the
+        // above-the-fold check (§4.9) exactly as before.
+        let card_w = (ui.available_width() - 16.0) / 3.0;
         egui::Grid::new("most_popular")
             .num_columns(3)
-            .spacing([12.0, 12.0])
+            .spacing([8.0, 8.0])
             .show(ui, |ui| {
                 for (pos, &i) in order.iter().enumerate() {
                     let tool_id = MOST_POPULAR[i];
                     let tool = tool_by_id(tool_id).expect("Most Popular id must exist");
                     let (name, one_line) =
                         i18n::tool_display(lang, tool_id).unwrap_or((tool.name, tool.one_line));
-                    let resp = ui.add_sized(
-                        [card_w, 108.0],
-                        egui::Button::new(format!("{}\n{}", name, one_line)).wrap(),
+                    let starred = self.favourites.contains(tool_id);
+                    let (resp, star_rect) = tool_card(
+                        ui,
+                        tool,
+                        name,
+                        one_line,
+                        egui::vec2(card_w, 84.0),
+                        40.0,
+                        Some(starred),
+                        rtl,
                     );
                     if i == 0 {
                         first_rect = Some(resp.rect);
                     }
                     if resp.clicked() {
-                        self.open_tool(tool.id);
+                        let star_clicked = resp
+                            .interact_pointer_pos()
+                            .zip(star_rect)
+                            .is_some_and(|(pos, star)| star.contains(pos));
+                        if star_clicked {
+                            self.toggle_favourite(tool_id);
+                        } else {
+                            self.open_tool(tool.id);
+                        }
                     }
                     if (pos + 1) % 3 == 0 {
                         ui.end_row();
@@ -1761,7 +2251,7 @@ impl PdfApp {
             });
         self.measure.popular_first_rect = first_rect;
         self.measure.viewport_height = ui.ctx().viewport_rect().height();
-        ui.add_space(12.0);
+        ui.add_space(8.0);
 
         // Recently used tools (§6.2): shown only after the user
         // has used at least 2 tools. With 0 or 1 used tools the
@@ -1787,7 +2277,7 @@ impl PdfApp {
             if let Some(tool_id) = open_used {
                 self.open_tool(tool_id);
             }
-            ui.add_space(12.0);
+            ui.add_space(8.0);
         }
 
         // Browse by category (§4.6): six sections, collapsible,
@@ -1795,45 +2285,93 @@ impl PdfApp {
         //
         // The CollapsingHeader row mirrors via the RTL context:
         // its header is a `ui.horizontal`, which flips inside
-        // the context (see `rtl_context`). The tool buttons
-        // inside are right-aligned in RTL by the
-        // `top_down(Max)` wrapper below.
+        // the context (see `rtl_context`). The cards inside are
+        // a 3-column grid (M11d, was one long text button per
+        // row): 64 px cards with a 32 px icon box, name and
+        // one-line. The grid itself stays in an LTR context
+        // (egui's Grid has no RTL mode) and mirrors by reversing
+        // the card order inside each row of three, like Most
+        // Popular. The header shows the category count.
         //
-        // The tool buttons inside the sections keep the
-        // registry's English names in this spike (only the six
-        // Most Popular tools are localised); the category
-        // headings are localised.
+        // The tool names inside the sections keep the registry's
+        // English names in this spike (only the six Most Popular
+        // tools are localised); the category headings are
+        // localised.
         section_heading(ui, rtl, t.browse_heading);
+        let mut browse_rendered = 0usize;
         for (i, category) in CATEGORIES.iter().enumerate() {
             let tools: Vec<&registry::Tool> =
                 TOOLS.iter().filter(|t| t.category == *category).collect();
             let heading = format!("{} ({})", t.categories[i], tools.len());
             let mut open_cat: Option<&'static str> = None;
+            // M11d: the header carries the category colour (a
+            // coloured • — the one symbol glyph the bundled font
+            // has) plus the tool count.
+            let mut header_job = LayoutJob::default();
+            header_job.append(
+                "• ",
+                0.0,
+                TextFormat {
+                    font_id: egui::FontId::proportional(14.0),
+                    color: category_color(category),
+                    ..Default::default()
+                },
+            );
+            header_job.append(
+                &heading,
+                0.0,
+                TextFormat {
+                    font_id: egui::FontId::proportional(14.0),
+                    color: ui.visuals().text_color(),
+                    ..Default::default()
+                },
+            );
             self.rtl_context(ui, |ui| {
-                egui::CollapsingHeader::new(heading)
+                egui::CollapsingHeader::new(header_job)
                     .default_open(i == 0)
                     .show(ui, |ui| {
-                        let align = if rtl {
-                            egui::Align::Max
-                        } else {
-                            egui::Align::Min
-                        };
-                        ui.with_layout(egui::Layout::top_down(align), |ui| {
-                            for tool in tools {
-                                if ui
-                                    .button(format!("{} — {}", tool.name, tool.one_line))
-                                    .clicked()
-                                {
-                                    open_cat = Some(tool.id);
-                                }
+                        let card_w = (ui.available_width() - 16.0) / 3.0;
+                        // Mirror in RTL: reverse the card order
+                        // inside each row of three.
+                        let mut display: Vec<&registry::Tool> = Vec::with_capacity(tools.len());
+                        for chunk in tools.chunks(3) {
+                            if rtl {
+                                display.extend(chunk.iter().rev());
+                            } else {
+                                display.extend(chunk.iter());
                             }
-                        });
+                        }
+                        egui::Grid::new(*category)
+                            .num_columns(3)
+                            .spacing([8.0, 8.0])
+                            .show(ui, |ui| {
+                                for (pos, tool) in display.iter().enumerate() {
+                                    let (resp, _) = tool_card(
+                                        ui,
+                                        tool,
+                                        tool.name,
+                                        tool.one_line,
+                                        egui::vec2(card_w, 64.0),
+                                        32.0,
+                                        None,
+                                        rtl,
+                                    );
+                                    browse_rendered += 1;
+                                    if resp.clicked() {
+                                        open_cat = Some(tool.id);
+                                    }
+                                    if (pos + 1) % 3 == 0 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
                     });
             });
             if let Some(tool_id) = open_cat {
                 self.open_tool(tool_id);
             }
         }
+        self.measure.browse_cards_rendered = browse_rendered;
 
         // Recent Files (§4.7) at the bottom of Home: the last 6
         // output files, each with its name, the tool that
@@ -1889,7 +2427,7 @@ impl PdfApp {
                     self.notice = "Could not open the file with its default app.".to_string();
                 }
             }
-            ui.add_space(12.0);
+            ui.add_space(8.0);
         }
 
         // Favourites (§4.4) are not a Home row in M7: they
@@ -1922,11 +2460,14 @@ impl PdfApp {
         } else {
             egui::Panel::right("options_panel")
         };
-        let panel_resp = panel.default_size(300.0).show(ui, |ui| {
+        let panel_resp = panel.default_size(320.0).show(ui, |ui| {
             section_heading(ui, rtl, t.options_heading);
             ui.separator();
             match tool_id {
                 "T-ORG-01" => {
+                    // M11d: option groups get a coloured title
+                    // (the tool's category colour) + divider.
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // SPIKE C LIMIT: egui's Checkbox always draws the
                     // box to the LEFT of its label text, even in RTL.
                     // The box should sit to the right of the Arabic
@@ -1942,12 +2483,18 @@ impl PdfApp {
                     aligned_label(ui, rtl, t.merge_blank_expl);
                 }
                 "T-CMP-01" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     ui.checkbox(&mut self.compress_smaller, t.compress_smaller);
                     aligned_label(ui, rtl, t.compress_smaller_expl);
                 }
                 "T-ORG-09" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: Auto-Rotate, or a manual quarter-turn.
-                    ui.radio_value(&mut self.rotate_auto, true, "Auto-Rotate (detect each page)");
+                    ui.radio_value(
+                        &mut self.rotate_auto,
+                        true,
+                        "Auto-Rotate (detect each page)",
+                    );
                     ui.radio_value(&mut self.rotate_auto, false, "Manual turn");
                     if !self.rotate_auto {
                         ui.add_space(4.0);
@@ -1977,6 +2524,7 @@ impl PdfApp {
                     }
                 }
                 "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: render resolution for every image format;
                     // JPEG quality for JPG only.
                     aligned_label(ui, rtl, "Resolution:");
@@ -1988,24 +2536,20 @@ impl PdfApp {
                     if tool_id == "T-CFP-01" {
                         aligned_label(ui, rtl, "JPEG quality:");
                         ui.add(
-                            egui::Slider::new(&mut self.pdf_images_quality, 10..=100)
-                                .suffix("%"),
+                            egui::Slider::new(&mut self.pdf_images_quality, 10..=100).suffix("%"),
                         );
                     }
                 }
                 "T-SEC-01" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: the password gates the run — Run stays
                     // disabled until it is set and confirmed (see
                     // `options_ready`). Password fields never show
                     // their contents.
                     aligned_label(ui, rtl, "New password:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.protect_password).password(true),
-                    );
+                    ui.add(egui::TextEdit::singleline(&mut self.protect_password).password(true));
                     aligned_label(ui, rtl, "Confirm password:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.protect_confirm).password(true),
-                    );
+                    ui.add(egui::TextEdit::singleline(&mut self.protect_confirm).password(true));
                     if !self.protect_confirm.is_empty()
                         && self.protect_password != self.protect_confirm
                     {
@@ -2013,10 +2557,13 @@ impl PdfApp {
                     }
                     aligned_label(ui, rtl, "Permissions password (optional):");
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.protect_owner_password)
-                            .password(true),
+                        egui::TextEdit::singleline(&mut self.protect_owner_password).password(true),
                     );
-                    aligned_label(ui, rtl, "Current password (if the file is already protected):");
+                    aligned_label(
+                        ui,
+                        rtl,
+                        "Current password (if the file is already protected):",
+                    );
                     ui.add(
                         egui::TextEdit::singleline(&mut self.protect_current_password)
                             .password(true),
@@ -2033,14 +2580,14 @@ impl PdfApp {
                     );
                 }
                 "T-SEC-02" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: the password gates the run (see
                     // `options_ready`).
                     aligned_label(ui, rtl, "Current password:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.unlock_password).password(true),
-                    );
+                    ui.add(egui::TextEdit::singleline(&mut self.unlock_password).password(true));
                 }
                 "T-OCR-01" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: only languages with installed data are
                     // offered (the list is refreshed in `open_tool`).
                     // At least one must stay picked; unpicking the
@@ -2055,8 +2602,7 @@ impl PdfApp {
                         aligned_label(ui, rtl, "Document languages:");
                         let mut changed = false;
                         for lang in self.ocr_available_languages.clone() {
-                            let mut picked =
-                                self.ocr_selected_languages.contains(&lang);
+                            let mut picked = self.ocr_selected_languages.contains(&lang);
                             if ui.checkbox(&mut picked, &lang).changed() {
                                 changed = true;
                                 if picked {
@@ -2080,7 +2626,8 @@ impl PdfApp {
                     aligned_label(ui, rtl, t.no_options);
                 }
             }
-            ui.add_space(12.0);
+            ui.add_space(8.0);
+            option_group_heading(ui, rtl, "Output", ACCENT_LIGHT_TEXT);
             aligned_label(ui, rtl, t.output_name_label);
             // Typing here marks the name as user-edited: the automatic
             // pre-fill must never overwrite it afterwards (§5.3).
@@ -2108,7 +2655,7 @@ impl PdfApp {
                     }
                 });
             }
-            ui.add_space(12.0);
+            ui.add_space(8.0);
             if !self.thumb_status.is_empty() {
                 ui.separator();
                 ui.label(&self.thumb_status);
@@ -2141,7 +2688,19 @@ impl PdfApp {
                     // reason stated beside it (§5.4). A second press while
                     // running cannot start a second job: the button is
                     // disabled and `start_run` refuses when a job exists.
-                    let run_btn = ui.add_enabled(ready, egui::Button::new(run_label));
+                    //
+                    // M11d: accent fill, white bold label, at least
+                    // 190×40 px (mockup action bar).
+                    let run_btn = ui.add_enabled(
+                        ready,
+                        egui::Button::new(
+                            egui::RichText::new(run_label)
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(ACCENT)
+                        .min_size(egui::vec2(190.0, 40.0)),
+                    );
                     if run_btn.clicked() {
                         self.start_run();
                     }
@@ -2178,7 +2737,19 @@ impl PdfApp {
                         // reason stated beside it (§5.4). A second press while
                         // running cannot start a second job: the button is
                         // disabled and `start_run` refuses when a job exists.
-                        let run_btn = ui.add_enabled(ready, egui::Button::new(run_label));
+                        //
+                        // M11d: accent fill, white bold label, at least
+                        // 190×40 px (mockup action bar).
+                        let run_btn = ui.add_enabled(
+                            ready,
+                            egui::Button::new(
+                                egui::RichText::new(run_label)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(ACCENT)
+                            .min_size(egui::vec2(190.0, 40.0)),
+                        );
                         if run_btn.clicked() {
                             self.start_run();
                         }
@@ -2238,14 +2809,15 @@ impl PdfApp {
         aligned_label(ui, rtl, &tool_one_line);
         ui.separator();
 
-        // Step 1 — Add files (§5.2).
+        // Step 1 — Add files (§5.2). M11d: drop zone 84 px
+        // (was 100 px).
         section_heading(ui, rtl, t.step1_heading);
         let drop_resp = ui
             .allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 100.0),
+                egui::vec2(ui.available_width(), 84.0),
                 egui::Layout::top_down(egui::Align::Center),
                 |ui| {
-                    ui.add_space(16.0);
+                    ui.add_space(12.0);
                     ui.label(t.tool_drop_label);
                     if ui.button(t.browse_files).clicked() {
                         self.open_picker(tool_id);
@@ -2268,35 +2840,69 @@ impl PdfApp {
         let mut move_down: Option<usize> = None;
         let mut remove: Option<usize> = None;
         for (i, file) in files.iter().enumerate() {
-            // In RTL the row flips (see `rtl_row`): the file
-            // name sits rightmost, the remove/reorder controls
-            // to its left. The row text itself is one mixed
-            // string — see the bidi note in
-            // docs/spike-c-egui-rtl.md: egui lays the runs out
-            // in logical order, it does not reorder them.
-            self.rtl_row(ui, |ui| {
-                ui.label(i18n::file_row(
-                    lang,
-                    i + 1,
-                    &file.name,
-                    &format_size(file.size_bytes),
-                    file.pages,
-                ));
-                if order_matters {
-                    if ui.add_enabled(i > 0, egui::Button::new("^")).clicked() {
-                        move_up = Some(i);
-                    }
-                    if ui
-                        .add_enabled(i + 1 < files.len(), egui::Button::new("v"))
-                        .clicked()
-                    {
-                        move_down = Some(i);
-                    }
-                }
-                if ui.button("x").clicked() {
-                    remove = Some(i);
-                }
-            });
+            // M11d: file rows are 40 px frames on the panel colour:
+            // a white "PDF" badge, name + size/pages, and (for
+            // Merge) reorder + remove controls. The row flips in
+            // RTL. The controls stay ASCII (^/v/x): ↑/↓/✕ are tofu
+            // in the bundled font (see the M11d note at the top).
+            let row_layout = if rtl {
+                egui::Layout::right_to_left(egui::Align::Center)
+            } else {
+                egui::Layout::left_to_right(egui::Align::Center)
+            };
+            egui::Frame::new()
+                .fill(PANEL)
+                .stroke(egui::Stroke::new(1.0, BORDER))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(10, 0))
+                .show(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 40.0),
+                        row_layout,
+                        |ui| {
+                            // "PDF" badge: white box, red letters.
+                            let (badge, _) = ui
+                                .allocate_exact_size(egui::vec2(26.0, 32.0), egui::Sense::hover());
+                            ui.painter().rect_filled(badge, 3.0, egui::Color32::WHITE);
+                            ui.painter().text(
+                                badge.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "PDF",
+                                egui::FontId::proportional(8.0),
+                                egui::Color32::from_rgb(0xC0, 0x39, 0x2B),
+                            );
+                            // In RTL the row flips (see `rtl_row`):
+                            // the file name sits rightmost, the
+                            // remove/reorder controls to its left.
+                            // The row text itself is one mixed
+                            // string — see the bidi note in
+                            // docs/spike-c-egui-rtl.md: egui lays the
+                            // runs out in logical order, it does not
+                            // reorder them.
+                            ui.label(i18n::file_row(
+                                lang,
+                                i + 1,
+                                &file.name,
+                                &format_size(file.size_bytes),
+                                file.pages,
+                            ));
+                            if order_matters {
+                                if ui.add_enabled(i > 0, egui::Button::new("^")).clicked() {
+                                    move_up = Some(i);
+                                }
+                                if ui
+                                    .add_enabled(i + 1 < files.len(), egui::Button::new("v"))
+                                    .clicked()
+                                {
+                                    move_down = Some(i);
+                                }
+                            }
+                            if ui.button("x").clicked() {
+                                remove = Some(i);
+                            }
+                        },
+                    );
+                });
         }
         if let Some(i) = move_up {
             if let Some(list) = self.tool_files.get_mut(tool_id) {
@@ -2371,114 +2977,151 @@ impl PdfApp {
         // Result panel (§5.5): in place, same page.
         if let Some(result) = self.results.get(tool_id).cloned() {
             ui.separator();
-            section_heading(ui, rtl, t.result_heading);
-            let mut result_line = format!(
-                "{}  —  {}",
-                result.output_name,
-                format_size(result.output_size)
-            );
-            if let Some(pages) = result.pages {
-                result_line.push_str(&format!(
-                    "  —  {} page{}",
-                    pages,
-                    if pages == 1 { "" } else { "s" }
-                ));
-            }
-            aligned_label(ui, rtl, &result_line);
-            // M11c B: the per-page Auto-Rotate table (C5b). Only
-            // Auto-Rotate runs carry rows; every other tool has
-            // None, so the table never appears there. Confidence
-            // shows "—" when there is none (U-20 still open — no
-            // number is invented for text-vote / unchanged / failed
-            // pages).
-            if let Some(rows) = &result.rotation_results {
-                ui.add_space(8.0);
-                aligned_label(ui, rtl, "Rotation results:");
-                egui::Grid::new("rotation_results")
-                    .num_columns(4)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        ui.label("Page");
-                        ui.label("Final angle");
-                        ui.label("Confidence");
-                        ui.label("Method");
-                        ui.end_row();
-                        for row in rows {
-                            ui.label(row.page.to_string());
-                            ui.label(format!("{}°", row.rotation));
-                            ui.label(match row.confidence {
-                                Some(c) => format!("{c:.2}"),
-                                None => "—".to_string(),
+            // M11d: the result panel is a green-bordered frame on a
+            // faint green fill (mockup). The check mark is painted:
+            // ✓ (U+2713) is tofu in the bundled font.
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 25))
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    egui::Color32::from_rgb(0x14, 0x53, 0x2D),
+                ))
+                .corner_radius(9.0)
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    // Heading with a painted check in front of it
+                    // (right-aligned in RTL, like `section_heading`).
+                    let heading = egui::RichText::new(t.result_heading)
+                        .strong()
+                        .color(egui::Color32::from_rgb(0x4A, 0xDE, 0x80));
+                    if rtl {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                            ui.horizontal(|ui| {
+                                ui.heading(heading);
+                                let (check_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(18.0, 18.0),
+                                    egui::Sense::hover(),
+                                );
+                                paint_check(ui.painter(), check_rect, SUCCESS);
                             });
-                            ui.label(rotation_method_label(row.method));
-                            ui.end_row();
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            let (check_rect, _) = ui
+                                .allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                            paint_check(ui.painter(), check_rect, SUCCESS);
+                            ui.heading(heading);
+                        });
+                    }
+                    let mut result_line = format!(
+                        "{}  —  {}",
+                        result.output_name,
+                        format_size(result.output_size)
+                    );
+                    if let Some(pages) = result.pages {
+                        result_line.push_str(&format!(
+                            "  —  {} page{}",
+                            pages,
+                            if pages == 1 { "" } else { "s" }
+                        ));
+                    }
+                    aligned_label(ui, rtl, &result_line);
+                    // M11c B: the per-page Auto-Rotate table (C5b). Only
+                    // Auto-Rotate runs carry rows; every other tool has
+                    // None, so the table never appears there. Confidence
+                    // shows "—" when there is none (U-20 still open — no
+                    // number is invented for text-vote / unchanged / failed
+                    // pages).
+                    if let Some(rows) = &result.rotation_results {
+                        ui.add_space(8.0);
+                        aligned_label(ui, rtl, "Rotation results:");
+                        egui::Grid::new("rotation_results")
+                            .num_columns(4)
+                            .striped(true)
+                            .show(ui, |ui| {
+                                ui.label("Page");
+                                ui.label("Final angle");
+                                ui.label("Confidence");
+                                ui.label("Method");
+                                ui.end_row();
+                                for row in rows {
+                                    ui.label(row.page.to_string());
+                                    ui.label(format!("{}°", row.rotation));
+                                    ui.label(match row.confidence {
+                                        Some(c) => format!("{c:.2}"),
+                                        None => "—".to_string(),
+                                    });
+                                    ui.label(rotation_method_label(row.method));
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                    // The three result actions are real in M7. Open
+                    // hands the file to the OS default app (the
+                    // in-app viewer is not built yet — PROVISIONAL).
+                    // Every action tolerates failure with a plain
+                    // notice, never a panic or a crash.
+                    let mut result_action: Option<u8> = None;
+                    self.rtl_row(ui, |ui| {
+                        if ui.button(t.open).clicked() {
+                            result_action = Some(0);
+                        }
+                        if ui.button(t.show_in_folder).clicked() {
+                            result_action = Some(1);
+                        }
+                        if ui.button(t.save_as).clicked() {
+                            result_action = Some(2);
                         }
                     });
-            }
-            // The three result actions are real in M7. Open
-            // hands the file to the OS default app (the
-            // in-app viewer is not built yet — PROVISIONAL).
-            // Every action tolerates failure with a plain
-            // notice, never a panic or a crash.
-            let mut result_action: Option<u8> = None;
-            self.rtl_row(ui, |ui| {
-                if ui.button(t.open).clicked() {
-                    result_action = Some(0);
-                }
-                if ui.button(t.show_in_folder).clicked() {
-                    result_action = Some(1);
-                }
-                if ui.button(t.save_as).clicked() {
-                    result_action = Some(2);
-                }
-            });
-            match result_action {
-                Some(0) => {
-                    if dialogs::open_with_default(&result.path).is_err() {
-                        self.notice = "Could not open the file with its default app.".to_string();
+                    match result_action {
+                        Some(0) => {
+                            if dialogs::open_with_default(&result.path).is_err() {
+                                self.notice =
+                                    "Could not open the file with its default app.".to_string();
+                            }
+                        }
+                        Some(1) => {
+                            if dialogs::show_in_folder(&result.path).is_err() {
+                                self.notice = "Could not open the folder.".to_string();
+                            }
+                        }
+                        Some(2) => {
+                            self.start_save_as(&result);
+                        }
+                        _ => {}
                     }
-                }
-                Some(1) => {
-                    if dialogs::show_in_folder(&result.path).is_err() {
-                        self.notice = "Could not open the folder.".to_string();
+                    aligned_label(ui, rtl, t.continue_with);
+                    let actions = self.continue_with_actions(tool_id, &result);
+                    let mut chosen: Option<ContinueAction> = None;
+                    self.rtl_row(ui, |ui| {
+                        for action in &actions {
+                            let label = match action {
+                                ContinueAction::Tool(next_id) => tool_by_id(next_id)
+                                    .map(|t| t.name.to_string())
+                                    .unwrap_or_else(|| next_id.to_string()),
+                                // Save is the Save-as action, not a tool.
+                                ContinueAction::SaveAs => t.save_as.to_string(),
+                            };
+                            if ui.button(label).clicked() {
+                                chosen = Some(*action);
+                            }
+                        }
+                    });
+                    match chosen {
+                        Some(ContinueAction::Tool(next_id)) => {
+                            // Open the next tool with the output file
+                            // already added as its input (§5.5): the
+                            // user does not re-upload.
+                            let output_path = result.path.clone();
+                            self.open_tool(next_id);
+                            self.add_paths(next_id, vec![output_path]);
+                        }
+                        Some(ContinueAction::SaveAs) => {
+                            self.start_save_as(&result);
+                        }
+                        None => {}
                     }
-                }
-                Some(2) => {
-                    self.start_save_as(&result);
-                }
-                _ => {}
-            }
-            aligned_label(ui, rtl, t.continue_with);
-            let actions = self.continue_with_actions(tool_id, &result);
-            let mut chosen: Option<ContinueAction> = None;
-            self.rtl_row(ui, |ui| {
-                for action in &actions {
-                    let label = match action {
-                        ContinueAction::Tool(next_id) => tool_by_id(next_id)
-                            .map(|t| t.name.to_string())
-                            .unwrap_or_else(|| next_id.to_string()),
-                        // Save is the Save-as action, not a tool.
-                        ContinueAction::SaveAs => t.save_as.to_string(),
-                    };
-                    if ui.button(label).clicked() {
-                        chosen = Some(*action);
-                    }
-                }
-            });
-            match chosen {
-                Some(ContinueAction::Tool(next_id)) => {
-                    // Open the next tool with the output file
-                    // already added as its input (§5.5): the
-                    // user does not re-upload.
-                    let output_path = result.path.clone();
-                    self.open_tool(next_id);
-                    self.add_paths(next_id, vec![output_path]);
-                }
-                Some(ContinueAction::SaveAs) => {
-                    self.start_save_as(&result);
-                }
-                None => {}
-            }
+                });
         }
     }
 }
@@ -2486,6 +3129,13 @@ impl PdfApp {
 impl eframe::App for PdfApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // M11d: apply the approved theme once, on the first frame.
+        // `set_style` every frame would request a repaint every
+        // frame; once is enough (the style lives on the context).
+        if !self.theme_applied {
+            apply_theme(&ctx);
+            self.theme_applied = true;
+        }
         // Global shortcuts: Ctrl+K / Cmd+K opens the palette from anywhere
         // (§3.1). "/" opens it from Home only.
         let command_k = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::K));
@@ -2506,6 +3156,11 @@ impl eframe::App for PdfApp {
         self.accept_dropped_files(&ctx);
 
         self.show_top_bar(ui);
+        // M11d: status bar (26 px) on every screen, created before
+        // the central panel so it reserves the bottom edge; the
+        // tool page's action bar is created later and sits above it
+        // (mockup order: action bar, then status bar).
+        self.show_status_bar(ui);
         match self.screen {
             Screen::Home => self.show_home(ui),
             Screen::Tool(tool_id) => self.show_tool_page(ui, tool_id),
