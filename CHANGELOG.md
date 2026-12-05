@@ -17,6 +17,13 @@ first.
 
 ---
 
+## 2026-12-05 — M11-verify: OSD measured on bundled Tesseract 5.4.0 — item 3(d) CLOSED
+
+- **Đo OSD bằng đúng engine bundle trong installer M11 (Tesseract 5.4.0.20240606 UB Mannheim, leptonica 1.84.1) trên máy thật của boss (DESKTOP-L5QR0BN, qua SSH, main chat)** — thay vì cài lặng Setup.exe, main chat copy thư mục tesseract từ `dist/win-x64-stage/` (tesseract.exe + 26 DLL + tessdata eng/osd) sang `Downloads\osd-540-test\` rồi chạy `tesseract <ảnh> stdout --psm 0` trên ảnh render 200 dpi (pdftoppm, VM) của file scan thật 6 trang + `scan-4rot.pdf` 4 trang. Kết quả đầy đủ: `spikes/spike-a-osd/osd-540-results.json`.
+- **File scan thật 6/6 đúng hướng:** cả 6 trang OSD 90° → Rotate 270°, confidence 4.55 / 20.24 / 10.34 / 18.32 / 4.89 / 9.17 — tất cả trên ngưỡng 2.0 (thấp nhất 4.55, trang 1). So với đo 5.3.4 trước đó (4.16 / 15.30 / 10.79 / 13.94 / 9.38 / 6.61): hướng không đổi, confidence dao động vài điểm theo từng lần render — không có trang nào đổi hướng hay rơi dưới ngưỡng.
+- **scan-4rot 4/4 đúng:** 0°/90°/180°/270° theo đúng thứ tự, confidence 15.45 / 13.05 / 14.99 / 14.82 (5.3.4: 15.47 / 15.71 / 12.51 / 15.31).
+- **Kết luận: item 3(d) ĐÓNG.** Bundle 5.4.0 đo thật trên máy boss cho kết quả đúng hướng trên cả 10 trang; biên an toàn so với ngưỡng 2.0 vẫn còn (thấp nhất 4.55, gấp ~2,3 lần ngưỡng; ngưỡng U16 2.09 đo trên 5.3.4). Lưu ý script detection nhiễu trên file thật (trang 2–5 nhận "Cyrillic", confidence script chỉ 0.48–4.48) — không ảnh hưởng hướng xoay.
+
 ## 2026-12-05 — M11: Final Setup.exe (M11a–M11d) — bản build cuối
 
 - **Bản build cuối M11, từ HEAD `decddd1` (M11d), working tree sạch.** Version 0.1.0, installer **UNSIGNED** (chưa có chứng chỉ OV — spec §8.3; SmartScreen/Defender sẽ cảnh báo khi cài, là đúng như dự kiến). Chứa đủ M11a (Show in Folder), M11b (verify pdfium hash lúc khởi động + sau pack), M11c (Auto-Rotate preflight + bundle Tesseract), M11d (UI pass: palette duyệt, density, status bar, Browse grid). Không nộp đi đâu; boss test lại trên máy thật.

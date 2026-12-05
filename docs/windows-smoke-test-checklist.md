@@ -208,6 +208,7 @@ Quy tắc chung cho mọi tool (ghi nhớ khi test, khỏi lặp lại từng b�
   xoay bừa**, và được liệt kê là `unchanged`.
 - **Cách xác nhận (C5a–c):** mở output bằng trình đọc PDF khác, xem từng
   trang có thẳng không; đối chiếu bảng kết quả từng trang trong app.
+- **Đã đo thật trên bundle 5.4.0 (2026-12-05, máy boss):** OSD đúng hướng cả 4 trang scan-4rot (0°/90°/180°/270°, confidence 13.05–15.45) và đúng 6/6 trang file scan thật (đều 90° → Rotate 270°, confidence 4.55–20.24, đều trên ngưỡng 2.0). Chi tiết: `spikes/spike-a-osd/osd-540-results.json` (xem thêm CHANGELOG 2026-12-05, mục M11-verify).
 
 ### C6. Images → PDF (T-C2P-11) — gộp ảnh thành PDF
 
