@@ -104,7 +104,7 @@ fn copy_fixture(dir: &TempDir, name: &str) -> PathBuf {
 
 fn prereqs_ok(tag: &str) -> bool {
     if std::env::var("PDFIUM_LIB").is_err() {
-        eprintln!("SKIPPED protect note ({tag}): PDFIUM_LIB is unset");
+        eprintln!("SKIPPED note test ({tag}): PDFIUM_LIB is unset");
         return false;
     }
     true
@@ -271,4 +271,124 @@ fn evidence_screenshot_protect_note_ar() {
         "AR protect note must be rendered before the screenshot"
     );
     save_shot(&mut harness, "protect-note-ar.png");
+}
+
+/// Run Compress (T-CMP-01) on the 3-page fixture in `lang` and
+/// return the temp dir (kept alive by the caller) and the harness
+/// with the finished run. Defaults are enough: the job always
+/// reports input size, output size and reduction in its note.
+fn run_compress(lang: Language) -> (TempDir, Harness<'static, PdfApp>) {
+    let dir = TempDir::new().expect("tempdir");
+    let mut harness = harness_sized([1280.0, 800.0], lang);
+    use_temp_state(&mut harness, &dir);
+    harness.step();
+    let pdf = copy_fixture(&dir, "spike-b-base-3page.pdf");
+    harness.state_mut().open_tool("T-CMP-01");
+    harness.state_mut().add_paths("T-CMP-01", vec![pdf]);
+    harness.step();
+    assert!(harness.state_mut().start_run(), "compress run must start");
+    let done = step_until(&mut harness, Duration::from_secs(60), |app| {
+        app.result_for("T-CMP-01").is_some()
+    });
+    assert!(done, "result panel did not appear within 60 s");
+    assert!(!harness.state().job_running());
+    (dir, harness)
+}
+
+/// The Compress size-report note, taken from the finished result.
+fn compress_note(harness: &Harness<'static, PdfApp>) -> (String, String) {
+    let result = harness
+        .state()
+        .result_for("T-CMP-01")
+        .expect("compress result must exist")
+        .clone();
+    assert_eq!(result.output_name, "spike-b-base-3page-compressed.pdf");
+    assert!(result.path.exists());
+    assert!(result.rotation_results.is_none());
+    assert!(result.rotation_by_file.is_none());
+    let notes = result
+        .notes_by_file
+        .expect("compress run must carry its note into the result");
+    assert_eq!(notes.len(), 1, "expected exactly one note entry");
+    assert_eq!(notes[0].0, "spike-b-base-3page-compressed.pdf");
+    notes.into_iter().next().unwrap()
+}
+
+#[test]
+fn compress_note_carried_per_file() {
+    // State: the Compress size report survives poll_channels into
+    // `JobResult.notes_by_file` — the input size, the output size
+    // and the reduction, in the localised template.
+    if !prereqs_ok("compress state") {
+        return;
+    }
+    let (_dir, harness) = run_compress(Language::English);
+    let (_name, note) = compress_note(&harness);
+    assert!(
+        note.contains("Compressed from"),
+        "note must state the compression: {note}"
+    );
+    assert!(
+        note.contains("bytes to"),
+        "note must give both sizes: {note}"
+    );
+    assert!(
+        note.contains("smaller"),
+        "note must give the reduction: {note}"
+    );
+}
+
+#[test]
+fn compress_note_rendered_en() {
+    // Rendered: the EN size-report note is a label in the result
+    // panel — the exact sentence the job produced, found after
+    // scrolling the panel into view.
+    if !prereqs_ok("compress render en") {
+        return;
+    }
+    let (_dir, mut harness) = run_compress(Language::English);
+    let (_name, note) = compress_note(&harness);
+    harness.step();
+    scroll_down(&mut harness, 10);
+    assert!(
+        harness.query_by_label(&note).is_some(),
+        "EN compress note must be rendered as a panel label: {note}"
+    );
+}
+
+#[test]
+fn compress_note_rendered_ar() {
+    // Rendered: the AR size-report note is a label in the result
+    // panel — the job already localised it (M11f); the panel
+    // displays it as-is, no re-translation at render time.
+    if !prereqs_ok("compress render ar") {
+        return;
+    }
+    let (_dir, mut harness) = run_compress(Language::Arabic);
+    let (_name, note) = compress_note(&harness);
+    harness.step();
+    scroll_down(&mut harness, 10);
+    assert!(
+        harness.query_by_label(&note).is_some(),
+        "AR compress note must be rendered as a panel label: {note}"
+    );
+}
+
+#[test]
+fn evidence_screenshot_compress_note_en() {
+    // Screenshot evidence (English, 1280x800): the Compress result
+    // panel with its size-report note visible, saved to
+    // ~/workspace/your_files/PDF-M11-test-evidence/M11-note/.
+    if !prereqs_ok("compress screenshot en") {
+        return;
+    }
+    let (_dir, mut harness) = run_compress(Language::English);
+    let (_name, note) = compress_note(&harness);
+    harness.step();
+    scroll_down(&mut harness, 10);
+    assert!(
+        harness.query_by_label(&note).is_some(),
+        "EN compress note must be rendered before the screenshot: {note}"
+    );
+    save_shot(&mut harness, "compress-note-en.png");
 }
