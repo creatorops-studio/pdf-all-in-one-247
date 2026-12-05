@@ -85,6 +85,16 @@ pub struct JobResult {
     /// | Confidence | Method) from this field, so the batch is
     /// visible in one place instead of only the first file's table.
     pub rotation_by_file: Option<Vec<(String, Vec<pdf_core::PageRotationResult>)>>,
+    /// Per-file result notes (M11-note): one (output name, note)
+    /// entry per output file that carried a note, in run order.
+    /// `None` when no output carried a note. The note strings are
+    /// already localised when the job produces them (M11f: job.rs
+    /// renders them in the run language), so the panel displays
+    /// them as-is. The panel renders one note per file — a batch
+    /// run prefixes each note with its file name so no file's
+    /// note is lost, the way the merged table (M11e) keeps every
+    /// file's rows instead of only the first file's.
+    pub notes_by_file: Option<Vec<(String, String)>>,
 }
 
 /// A running job: the worker handle plus the progress shown so far.
@@ -1423,6 +1433,19 @@ impl PdfApp {
                                 Some(groups)
                             }
                         };
+                        // M11-note: same shape as `rotation_by_file` —
+                        // one (output name, note) per output that
+                        // carried a note, so a batch run keeps every
+                        // file's note instead of only the first file's
+                        // (the old panel dropped them all: `JobResult`
+                        // had no note field at all).
+                        let notes_by_file: Option<Vec<(String, String)>> = {
+                            let notes: Vec<_> = outputs
+                                .iter()
+                                .filter_map(|o| o.note.clone().map(|note| (o.name.clone(), note)))
+                                .collect();
+                            if notes.is_empty() { None } else { Some(notes) }
+                        };
                         if let Some(output) = outputs.first() {
                             self.results.insert(
                                 tool_id,
@@ -1436,6 +1459,7 @@ impl PdfApp {
                                     // every other tool.
                                     rotation_results: output.rotation_results.clone(),
                                     rotation_by_file,
+                                    notes_by_file,
                                 },
                             );
                             self.notice = i18n::done_notice(self.language(), outputs.len());
@@ -3182,6 +3206,24 @@ impl PdfApp {
                                     ui.end_row();
                                 }
                             });
+                    }
+                    // M11-note: per-file result notes. The strings
+                    // are already localised by the job (M11f), so
+                    // the panel displays them as-is. A single-file
+                    // run shows its note on its own; a batch run
+                    // prefixes each note with its file name, so no
+                    // file's note is lost — the same rule as the
+                    // merged table (M11e). No note, no extra space.
+                    if let Some(notes) = &result.notes_by_file {
+                        ui.add_space(8.0);
+                        for (file_name, note) in notes {
+                            let text = if notes.len() > 1 {
+                                format!("{file_name}: {note}")
+                            } else {
+                                note.clone()
+                            };
+                            aligned_label(ui, rtl, &text);
+                        }
                     }
                     // The three result actions are real in M7. Open
                     // hands the file to the OS default app (the

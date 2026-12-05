@@ -17,6 +17,12 @@ first.
 
 ---
 
+## 2026-12-05 — M11-note: render `JobOutput.note` in the result panel (boss decision 17:35)
+
+- **Boss quyết 5/12 17:35 (WhatsApp, "Làm hết đi em"): làm luôn mục hiển thị note, không để riêng.** `JobOutput.note` đã được runner sinh đúng ngôn ngữ từ M11f (9 note template + 4 câu OCR) nhưng UI không bao giờ render vì `JobResult` không có field `note` — user không thấy tên file ảnh hỏng, báo cáo nén, hay ghi chú OCR.
+- **Đổi:** thêm `JobResult.notes_by_file: Option<Vec<(String, String)>>` — một (tên output, note) cho mỗi output có note, theo thứ tự chạy (cùng hình dạng với `rotation_by_file` M11e); `poll_channels` thu thập note của đủ outputs thay vì chỉ file đầu; panel kết quả render note sau bảng xoay, trước nút hành động — job 1 file hiện note riêng, batch tiền tố mỗi note bằng tên file để không mất note của file nào. Bản dịch dùng lại từ M11f, không dịch lại. Test mới `kittest_note_m11.rs` (5 test: state + render EN + render AR + 2 screenshot bằng chứng, xe Protect T-SEC-01 AES-256).
+- **Kiểm chứng:** `cargo test --workspace` xanh hết (xem log trong thư mục bằng chứng); `git diff --check` sạch.
+
 ## 2026-12-05 — License: free core Apache-2.0 → MIT; Pro = Commercial License (boss decision 17:01)
 
 - **Boss quyết 5/12 17:01 (main chat): (1) bản free đổi giấy phép từ Apache-2.0 sang MIT** ("pdf cho mit luôn em nhé"); **(2) bản Pro dùng Commercial License** (đóng mã nguồn, thương mại; giá boss quyết sau; điều khoản chi tiết soạn khi build Pro — chưa soạn lúc này). **Free = MIT, Pro = Commercial License.**
