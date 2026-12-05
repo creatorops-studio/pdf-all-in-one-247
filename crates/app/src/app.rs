@@ -39,7 +39,8 @@ use crate::dialogs;
 use crate::i18n::{self, Language};
 use crate::job::{self, JobHandle, JobMsg, JobRequest};
 use crate::registry::{
-    self, CATEGORIES, MOST_POPULAR, TOOLS, empty_query_groups, search_tools_grouped, tool_by_id,
+    self, CATEGORIES, MOST_POPULAR, TOOLS, empty_query_groups_in, search_tools_grouped_in,
+    tool_by_id,
 };
 use crate::storage;
 
@@ -433,33 +434,25 @@ fn tool_card(
 
 /// Method label for the Auto-Rotate results table (M11c B, C5b).
 /// The short spec ids, not sentences: the table shows one per row.
-fn rotation_method_label(method: pdf_core::DetectionMethod) -> &'static str {
+/// M11f: the two engine codes (`text-vote`, `osd`) stay identical
+/// in every language (like the tool ids); the two outcome words
+/// (`unchanged`, `failed`) are translated.
+fn rotation_method_label(lang: Language, method: pdf_core::DetectionMethod) -> &'static str {
+    let t = i18n::app_strings(lang);
     match method {
-        pdf_core::DetectionMethod::TextVote => "text-vote",
-        pdf_core::DetectionMethod::Osd => "osd",
-        pdf_core::DetectionMethod::Unchanged => "unchanged",
-        pdf_core::DetectionMethod::Failed => "failed",
+        pdf_core::DetectionMethod::TextVote => t.method_text_vote,
+        pdf_core::DetectionMethod::Osd => t.method_osd,
+        pdf_core::DetectionMethod::Unchanged => t.method_unchanged,
+        pdf_core::DetectionMethod::Failed => t.method_failed,
     }
 }
 
-/// Plain-English relative time for a Recent Files row (§4.7):
+/// Plain-language relative time for a Recent Files row (§4.7):
 /// "just now", "5 minutes ago", "3 hours ago", "2 days ago".
-/// English only in M7 — the same standing limitation as the spike's
-/// other unlocalised strings (see `i18n.rs` module docs).
+/// English entry point — [`i18n::relative_time_in`] is the
+/// localised version (M11f).
 pub fn relative_time(unix: u64) -> String {
-    let secs = storage::now_unix().saturating_sub(unix);
-    if secs < 60 {
-        "just now".to_string()
-    } else if secs < 3_600 {
-        let m = secs / 60;
-        format!("{} minute{} ago", m, if m == 1 { "" } else { "s" })
-    } else if secs < 86_400 {
-        let h = secs / 3_600;
-        format!("{} hour{} ago", h, if h == 1 { "" } else { "s" })
-    } else {
-        let d = secs / 86_400;
-        format!("{} day{} ago", d, if d == 1 { "" } else { "s" })
-    }
+    i18n::relative_time_in(Language::English, unix)
 }
 
 /// One "Continue with" action (§5.5): another tool, or Save — the
@@ -476,6 +469,16 @@ enum ContinueAction {
 enum PaletteRow {
     Heading(&'static str),
     Tool(&'static registry::Tool),
+}
+
+/// One palette row label (name — category · one-line) with the
+/// localised parts (M11f final wiring): the tool name/one-line come
+/// from `i18n::tool_display`, the category from
+/// `i18n::category_name`. The separators are punctuation only.
+fn palette_row_label(lang: Language, tool: &registry::Tool) -> String {
+    let (name, one_line) = i18n::tool_display(lang, tool.id).unwrap_or((tool.name, tool.one_line));
+    let category = i18n::category_name(lang, tool.category).unwrap_or(tool.category);
+    format!("{name}  —  {category} · {one_line}")
 }
 
 pub struct PdfApp {
@@ -1103,7 +1106,9 @@ impl PdfApp {
     /// in progress blocks leaving via this button and must be cancelled.
     pub fn go_home(&mut self) {
         if self.job.is_some() {
-            self.notice = "A job is still running — cancel it before leaving this page.".into();
+            self.notice = i18n::app_strings(self.language())
+                .job_still_running
+                .to_string();
             return;
         }
         self.screen = Screen::Home;
@@ -1137,7 +1142,11 @@ impl PdfApp {
             return false;
         };
         if !job::is_implemented(tool_id) {
-            self.notice = format!("{} is not built yet — it arrives with M9.", tool.name);
+            // The notice names the tool in the interface language.
+            let tool_name = i18n::tool_display(self.language(), tool_id)
+                .map(|(n, _)| n.to_string())
+                .unwrap_or_else(|| tool.name.to_string());
+            self.notice = i18n::tool_not_built_m9(self.language(), &tool_name);
             return false;
         }
         let files = self.files_for(tool_id);
@@ -1163,16 +1172,22 @@ impl PdfApp {
         // defence for callers that bypass the button.
         if tool_id == "T-SEC-01" {
             if self.protect_password.is_empty() {
-                self.notice = "Enter a password to protect this file.".to_string();
+                self.notice = i18n::job_strings(self.language())
+                    .enter_protect_password
+                    .to_string();
                 return false;
             }
             if self.protect_password != self.protect_confirm {
-                self.notice = "The two passwords do not match.".to_string();
+                self.notice = i18n::app_strings(self.language())
+                    .passwords_do_not_match
+                    .to_string();
                 return false;
             }
         }
         if tool_id == "T-SEC-02" && self.unlock_password.is_empty() {
-            self.notice = "Enter the current password to unlock this file.".to_string();
+            self.notice = i18n::job_strings(self.language())
+                .enter_unlock_password
+                .to_string();
             return false;
         }
         // M11c A3 (second line of defence — the button is already
@@ -1287,7 +1302,7 @@ impl PdfApp {
         };
         self.job = Some(RunningJob {
             tool_id,
-            handle: job::start_job(req),
+            handle: job::start_job_in(req, self.language()),
             progress: 0.0,
         });
         self.last_error = None;
@@ -1306,26 +1321,30 @@ impl PdfApp {
     /// The check reads the value cached in `open_tool`, never a
     /// live process spawn — this runs every frame.
     fn options_ready(&self, tool_id: &str) -> Option<String> {
+        // The reason is shown beside the Run button, so it is in the
+        // interface language (M11f). The Tesseract message repeats
+        // the pdf-core const's wording from the string table.
+        let lang = self.language();
         match tool_id {
             "T-SEC-01" => {
                 if self.protect_password.is_empty() {
-                    Some("Enter a password to protect this file.".to_string())
+                    Some(i18n::job_strings(lang).enter_protect_password.to_string())
                 } else if self.protect_password != self.protect_confirm {
-                    Some("The two passwords do not match.".to_string())
+                    Some(i18n::app_strings(lang).passwords_do_not_match.to_string())
                 } else {
                     None
                 }
             }
             "T-SEC-02" => {
                 if self.unlock_password.is_empty() {
-                    Some("Enter the current password to unlock this file.".to_string())
+                    Some(i18n::job_strings(lang).enter_unlock_password.to_string())
                 } else {
                     None
                 }
             }
             "T-ORG-09" => {
                 if self.rotate_auto && self.rotate_tesseract_available == Some(false) {
-                    Some(pdf_core::TESSERACT_MISSING_MESSAGE.to_string())
+                    Some(i18n::app_strings(lang).tesseract_missing.to_string())
                 } else {
                     None
                 }
@@ -1413,11 +1432,7 @@ impl PdfApp {
                                     rotation_by_file,
                                 },
                             );
-                            self.notice = if outputs.len() > 1 {
-                                format!("Done — {} files are ready below.", outputs.len())
-                            } else {
-                                "Done — your file is ready below.".to_string()
-                            };
+                            self.notice = i18n::done_notice(self.language(), outputs.len());
                             // M11c A4: when some pages could not be
                             // rotated, say so in the notice — a plain
                             // "Done" would hide that those pages are
@@ -1444,13 +1459,11 @@ impl PdfApp {
                                 }
                             }
                             if failed + unchanged > 0 {
-                                self.notice.push_str(&format!(
-                                    " Note: {} of {} page{} left unchanged ({} failed, {} could not be determined) — see the table below.",
-                                    failed + unchanged,
-                                    total,
-                                    if total == 1 { "" } else { "s" },
+                                self.notice.push_str(&i18n::rotation_unchanged_note(
+                                    self.language(),
                                     failed,
-                                    unchanged
+                                    unchanged,
+                                    total,
                                 ));
                             }
                         }
@@ -1477,8 +1490,9 @@ impl PdfApp {
                     }
                     JobMsg::Cancelled => {
                         self.last_error = None;
-                        self.notice =
-                            "Cancelled — nothing was changed. Ready to run again.".to_string();
+                        self.notice = i18n::app_strings(self.language())
+                            .cancelled_notice
+                            .to_string();
                     }
                     JobMsg::Progress(_) => unreachable!(),
                 }
@@ -1522,10 +1536,12 @@ impl PdfApp {
                                     .file_name()
                                     .map(|n| n.to_string_lossy().to_string())
                                     .unwrap_or_else(|| dest.display().to_string());
-                                self.notice = format!("Saved a copy as \"{}\".", name);
+                                self.notice = i18n::save_copy_as(self.language(), &name);
                             }
                             Err(_) => {
-                                self.notice = "Could not save a copy there.".to_string();
+                                self.notice = i18n::app_strings(self.language())
+                                    .save_copy_failed
+                                    .to_string();
                             }
                         }
                     }
@@ -1603,12 +1619,9 @@ impl PdfApp {
                     egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                 self.thumb_texture =
                     Some(ctx.load_texture("thumb", image, egui::TextureOptions::default()));
-                self.thumb_status = format!(
-                    "Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px.",
-                    w, h
-                );
+                self.thumb_status = i18n::thumb_rendered(self.language(), w, h);
             } else if let Some(e) = thumb_failed {
-                self.thumb_status = format!("Thumbnail unavailable: {}.", e);
+                self.thumb_status = i18n::thumb_unavailable(self.language(), &e);
             }
         }
     }
@@ -1622,6 +1635,10 @@ impl PdfApp {
             return;
         };
         let accepted = accepted_extensions(tool_id);
+        // The language is captured before the `files` borrow below:
+        // the notices inside the loop cannot borrow `self` while
+        // `files` is borrowed.
+        let lang = self.language();
         let files = self.tool_files.entry(tool_id).or_default();
         // Metadata (page count / thumbnail) is requested after the loop:
         // the borrow of `files` above must end before `&mut self` is used.
@@ -1636,20 +1653,12 @@ impl PdfApp {
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
             if !accepted.iter().any(|a| *a == ext) {
-                self.notice = format!(
-                    "\"{}\" cannot be used here — this tool accepts {}.",
-                    name,
-                    accepted.join(", ")
-                );
+                self.notice = i18n::cannot_use_here(lang, &name, &accepted.join(", "));
                 continue;
             }
             if let Some(max) = tool.max_files {
                 if files.len() >= max {
-                    self.notice = format!(
-                        "Only {} file{} allowed here — remove a file to add another.",
-                        max,
-                        if max == 1 { "" } else { "s" }
-                    );
+                    self.notice = i18n::only_n_files(lang, max);
                     continue;
                 }
             }
@@ -1712,7 +1721,7 @@ impl PdfApp {
         if self.picker_rx.is_some() {
             return; // A picker is already open.
         }
-        self.picker_rx = Some(dialogs::pick_pdf_files_async());
+        self.picker_rx = Some(dialogs::pick_pdf_files_async_in(self.language()));
         self.picker_tool = Some(tool_id);
     }
 
@@ -1767,7 +1776,9 @@ impl PdfApp {
                 if !pdfs.is_empty() {
                     self.open_tool("T-ORG-01");
                     self.add_paths("T-ORG-01", pdfs);
-                    self.notice = "Dropped PDFs were added to Merge. (The file-type sheet of ui-spec §7.3 is not built yet.)".to_string();
+                    self.notice = i18n::app_strings(self.language())
+                        .dropped_pdfs_notice
+                        .to_string();
                 }
             }
             Screen::Tool(tool_id) => {
@@ -1837,7 +1848,9 @@ impl PdfApp {
                     // Settings is a stub in the prototype; the language
                     // button cycles EN → AR → DE (spike scaffolding).
                     if ui.button(t.settings).clicked() {
-                        self.notice = "Settings is not built in this prototype.".to_string();
+                        self.notice = i18n::app_strings(self.language())
+                            .settings_not_built
+                            .to_string();
                     }
                     let lang_label = self.language().button_label();
                     if ui.button(lang_label).clicked() {
@@ -1873,7 +1886,9 @@ impl PdfApp {
         let used = self.usage.recently_used_ids();
         let query = self.palette_query.trim();
         if query.is_empty() {
-            let groups = empty_query_groups(&favs, &used);
+            // M11f: the group headings come back in the interface
+            // language (`empty_query_groups_in`).
+            let groups = empty_query_groups_in(&favs, &used, self.language());
             let mut rows = Vec::new();
             let mut tools = Vec::new();
             for (label, group_tools) in groups {
@@ -1885,7 +1900,9 @@ impl PdfApp {
             }
             (rows, tools)
         } else {
-            let groups = search_tools_grouped(query, 8, &used, &favs);
+            // M11f: search groups + direction/category headings in
+            // the interface language (`search_tools_grouped_in`).
+            let groups = search_tools_grouped_in(query, 8, &used, &favs, self.language());
             let mut rows = Vec::new();
             let mut tools = Vec::new();
             for group in groups {
@@ -1926,6 +1943,9 @@ impl PdfApp {
         } else {
             Vec::new()
         };
+        // M11f: every palette string comes from the table.
+        let t = i18n::app_strings(self.language());
+        let lang = self.language();
 
         egui::Window::new("command_palette")
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 64.0))
@@ -1937,7 +1957,7 @@ impl PdfApp {
                 ui.vertical(|ui| {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.palette_query)
-                            .hint_text("Type what you want to do…  (Esc to close)"),
+                            .hint_text(t.palette_hint),
                     );
                     if self.palette_just_opened {
                         resp.request_focus();
@@ -1945,15 +1965,12 @@ impl PdfApp {
                     }
                     ui.separator();
                     if tool_count == 0 {
-                        ui.label(format!("No tool matches \"{}\".", self.palette_query));
+                        ui.label(i18n::no_tool_matches(lang, &self.palette_query));
                         if !suggestions.is_empty() {
                             ui.add_space(6.0);
-                            ui.label(egui::RichText::new("Did you mean:").strong());
+                            ui.label(egui::RichText::new(t.did_you_mean).strong());
                             for tool in &suggestions {
-                                let label = format!(
-                                    "{}  —  {} · {}",
-                                    tool.name, tool.category, tool.one_line
-                                );
+                                let label = palette_row_label(lang, tool);
                                 if ui.selectable_label(false, label).clicked() {
                                     open_tool = Some(tool.id);
                                 }
@@ -1964,7 +1981,7 @@ impl PdfApp {
                         // the palette cannot yet tell the user that a
                         // typed format has no conversion tool. See the
                         // M7 report.
-                        if ui.button("Browse all tools").clicked() {
+                        if ui.button(t.browse_all_tools).clicked() {
                             self.screen = Screen::Home;
                             close = true;
                         }
@@ -1984,10 +2001,7 @@ impl PdfApp {
                                 }
                                 PaletteRow::Tool(tool) => {
                                     let selected = tool_idx == self.palette_selected;
-                                    let label = format!(
-                                        "{}  —  {} · {}",
-                                        tool.name, tool.category, tool.one_line
-                                    );
+                                    let label = palette_row_label(lang, tool);
                                     // M11d: the selected row gets a faint
                                     // accent fill. A `selectable_label`
                                     // would paint the solid selection
@@ -2049,28 +2063,26 @@ impl PdfApp {
     /// far end).
     fn show_status_bar(&mut self, ui: &mut egui::Ui) {
         let rtl = self.is_rtl();
+        let lang = self.language();
+        let t = i18n::app_strings(lang);
         let lang_label = self.language().button_label();
         let (middle, _tool) = match self.screen {
-            Screen::Home => (
-                format!(
-                    "{} tools · Offline — files stay on this computer",
-                    registry::TOOLS.len()
-                ),
-                None,
-            ),
-            Screen::Tool(tool_id) => (
-                format!(
-                    "{} · {} file{} added",
-                    tool_by_id(tool_id).map(|t| t.name).unwrap_or(tool_id),
-                    self.files_for(tool_id).len(),
-                    if self.files_for(tool_id).len() == 1 {
-                        ""
-                    } else {
-                        "s"
-                    }
-                ),
-                Some(tool_id),
-            ),
+            Screen::Home => (i18n::status_home(lang, registry::TOOLS.len()), None),
+            Screen::Tool(tool_id) => {
+                // The tool name is localised (M11f).
+                let tool_name = i18n::tool_display(lang, tool_id)
+                    .map(|(n, _)| n.to_string())
+                    .unwrap_or_else(|| {
+                        tool_by_id(tool_id)
+                            .map(|t| t.name)
+                            .unwrap_or(tool_id)
+                            .to_string()
+                    });
+                (
+                    i18n::status_tool(lang, &tool_name, self.files_for(tool_id).len()),
+                    Some(tool_id),
+                )
+            }
         };
         let resp = egui::Panel::bottom("status_bar")
             .exact_size(26.0)
@@ -2084,7 +2096,7 @@ impl PdfApp {
                     let (dot_rect, _) =
                         ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot_rect.center(), 4.0, SUCCESS);
-                    ui.label(egui::RichText::new("Ready").strong().color(SUCCESS));
+                    ui.label(egui::RichText::new(t.ready).strong().color(SUCCESS));
                     ui.label(
                         egui::RichText::new(middle)
                             .small()
@@ -2302,12 +2314,17 @@ impl PdfApp {
             .filter_map(|r| tool_by_id(&r.tool_id).map(|t| t.id))
             .collect();
         if used_tools.len() >= 2 {
-            section_heading(ui, rtl, "Recently used");
+            // M11f: the heading comes from the registry table, and
+            // the buttons show the localised tool names.
+            section_heading(ui, rtl, i18n::registry_strings(lang).heading_recently_used);
             let mut open_used: Option<&'static str> = None;
             self.rtl_row(ui, |ui| {
                 for id in &used_tools {
                     let tool = tool_by_id(id).expect("recently used id must exist");
-                    if ui.button(tool.name).clicked() {
+                    let name = i18n::tool_display(lang, id)
+                        .map(|(n, _)| n)
+                        .unwrap_or(tool.name);
+                    if ui.button(name).clicked() {
                         open_used = Some(tool.id);
                     }
                 }
@@ -2331,10 +2348,9 @@ impl PdfApp {
         // the card order inside each row of three, like Most
         // Popular. The header shows the category count.
         //
-        // The tool names inside the sections keep the registry's
-        // English names in this spike (only the six Most Popular
-        // tools are localised); the category headings are
-        // localised.
+        // M11f: the card names and one-lines are localised too
+        // (via `i18n::tool_display`), like the Most Popular cards
+        // above — the spike's English-only Browse cards are gone.
         section_heading(ui, rtl, t.browse_heading);
         let mut browse_rendered = 0usize;
         for (i, category) in CATEGORIES.iter().enumerate() {
@@ -2384,11 +2400,13 @@ impl PdfApp {
                             .spacing([8.0, 8.0])
                             .show(ui, |ui| {
                                 for (pos, tool) in display.iter().enumerate() {
+                                    let (name, one_line) = i18n::tool_display(lang, tool.id)
+                                        .unwrap_or((tool.name, tool.one_line));
                                     let (resp, _) = tool_card(
                                         ui,
                                         tool,
-                                        tool.name,
-                                        tool.one_line,
+                                        name,
+                                        one_line,
                                         egui::vec2(card_w, 64.0),
                                         32.0,
                                         None,
@@ -2425,9 +2443,14 @@ impl PdfApp {
             .recent_files_display()
             .iter()
             .map(|e| {
-                let tool_name = tool_by_id(&e.tool_id)
-                    .map(|t| t.name.to_string())
-                    .unwrap_or_else(|| e.tool_id.clone());
+                // M11f: the tool name is localised.
+                let tool_name = i18n::tool_display(lang, &e.tool_id)
+                    .map(|(n, _)| n.to_string())
+                    .unwrap_or_else(|| {
+                        tool_by_id(&e.tool_id)
+                            .map(|t| t.name.to_string())
+                            .unwrap_or_else(|| e.tool_id.clone())
+                    });
                 let name = Path::new(&e.path)
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
@@ -2443,18 +2466,18 @@ impl PdfApp {
             })
             .collect();
         if !recent.is_empty() {
-            section_heading(ui, rtl, "Recent Files");
+            section_heading(ui, rtl, i18n::app_strings(lang).recent_files_heading);
             let mut open_recent: Option<PathBuf> = None;
             for (name, tool_name, path, produced, exists) in &recent {
-                let mut label = format!(
-                    "{}  —  {}  —  {}",
+                // M11f: the whole row is one localised sentence
+                // (name — tool — relative time, plus the moved note).
+                let label = i18n::recent_file_label(
+                    lang,
                     name,
                     tool_name,
-                    relative_time(*produced)
+                    &i18n::relative_time_in(lang, *produced),
+                    !exists,
                 );
-                if !exists {
-                    label.push_str("  —  file has moved");
-                }
                 let resp = ui.add_enabled(*exists, egui::Button::new(label));
                 if resp.clicked() {
                     open_recent = Some(path.clone());
@@ -2462,7 +2485,7 @@ impl PdfApp {
             }
             if let Some(path) = open_recent {
                 if let Err(_) = dialogs::open_with_default(&path) {
-                    self.notice = "Could not open the file with its default app.".to_string();
+                    self.notice = i18n::app_strings(lang).could_not_open_file.to_string();
                 }
             }
             ui.add_space(8.0);
@@ -2478,11 +2501,13 @@ impl PdfApp {
 
     fn show_tool_page(&mut self, ui: &mut egui::Ui, tool_id: &'static str) {
         let tool = tool_by_id(tool_id).expect("open tool must exist");
-        // Spike C: all strings on this page come from the language
-        // table; layout flips in RTL (see below per area).
+        // M11f: all strings on this page come from the language
+        // tables (`t` is the spike table, `at` the M11f app table);
+        // layout flips in RTL (see below per area).
         let t = self.t();
         let rtl = self.is_rtl();
         let lang = self.language();
+        let at = i18n::app_strings(lang);
         let (tool_name, _tool_one_line) = i18n::tool_display(lang, tool_id)
             .map(|(n, o)| (n.to_string(), o.to_string()))
             .unwrap_or_else(|| (tool.name.to_string(), tool.one_line.to_string()));
@@ -2528,28 +2553,24 @@ impl PdfApp {
                 "T-ORG-09" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: Auto-Rotate, or a manual quarter-turn.
-                    ui.radio_value(
-                        &mut self.rotate_auto,
-                        true,
-                        "Auto-Rotate (detect each page)",
-                    );
-                    ui.radio_value(&mut self.rotate_auto, false, "Manual turn");
+                    ui.radio_value(&mut self.rotate_auto, true, at.rotate_auto);
+                    ui.radio_value(&mut self.rotate_auto, false, at.rotate_manual);
                     if !self.rotate_auto {
                         ui.add_space(4.0);
                         ui.radio_value(
                             &mut self.rotate_amount,
                             pdf_core::Rotation::Cw90,
-                            "90° clockwise",
+                            at.rotate_cw90,
                         );
                         ui.radio_value(
                             &mut self.rotate_amount,
                             pdf_core::Rotation::Ccw90,
-                            "90° counter-clockwise",
+                            at.rotate_ccw90,
                         );
                         ui.radio_value(
                             &mut self.rotate_amount,
                             pdf_core::Rotation::HalfTurn,
-                            "180°",
+                            at.rotate_180,
                         );
                     }
                     // M11c A3: Auto-Rotate needs Tesseract — say so
@@ -2558,23 +2579,24 @@ impl PdfApp {
                     // need no engine and never show this.
                     if self.rotate_auto && self.rotate_tesseract_available == Some(false) {
                         ui.add_space(4.0);
-                        aligned_label(ui, rtl, pdf_core::TESSERACT_MISSING_MESSAGE);
+                        aligned_label(ui, rtl, at.tesseract_missing);
                     }
                 }
                 "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: render resolution for every image format;
                     // JPEG quality for JPG only.
-                    aligned_label(ui, rtl, "Resolution:");
+                    aligned_label(ui, rtl, at.resolution_label);
                     ui.add(
                         egui::Slider::new(&mut self.pdf_images_dpi, 36.0..=600.0)
-                            .suffix(" dpi")
+                            .suffix(at.dpi_suffix)
                             .step_by(1.0),
                     );
                     if tool_id == "T-CFP-01" {
-                        aligned_label(ui, rtl, "JPEG quality:");
+                        aligned_label(ui, rtl, at.jpeg_quality_label);
                         ui.add(
-                            egui::Slider::new(&mut self.pdf_images_quality, 10..=100).suffix("%"),
+                            egui::Slider::new(&mut self.pdf_images_quality, 10..=100)
+                                .suffix(at.percent_suffix),
                         );
                     }
                 }
@@ -2584,24 +2606,20 @@ impl PdfApp {
                     // disabled until it is set and confirmed (see
                     // `options_ready`). Password fields never show
                     // their contents.
-                    aligned_label(ui, rtl, "New password:");
+                    aligned_label(ui, rtl, at.new_password);
                     ui.add(egui::TextEdit::singleline(&mut self.protect_password).password(true));
-                    aligned_label(ui, rtl, "Confirm password:");
+                    aligned_label(ui, rtl, at.confirm_password);
                     ui.add(egui::TextEdit::singleline(&mut self.protect_confirm).password(true));
                     if !self.protect_confirm.is_empty()
                         && self.protect_password != self.protect_confirm
                     {
-                        aligned_label(ui, rtl, "The two passwords do not match.");
+                        aligned_label(ui, rtl, at.passwords_do_not_match);
                     }
-                    aligned_label(ui, rtl, "Permissions password (optional):");
+                    aligned_label(ui, rtl, at.permissions_password);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.protect_owner_password).password(true),
                     );
-                    aligned_label(
-                        ui,
-                        rtl,
-                        "Current password (if the file is already protected):",
-                    );
+                    aligned_label(ui, rtl, at.current_password_if_protected);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.protect_current_password)
                             .password(true),
@@ -2609,19 +2627,19 @@ impl PdfApp {
                     ui.radio_value(
                         &mut self.protect_strength,
                         pdf_core::EncryptionStrength::Aes256,
-                        "AES-256 (recommended)",
+                        at.aes256_recommended,
                     );
                     ui.radio_value(
                         &mut self.protect_strength,
                         pdf_core::EncryptionStrength::Aes128,
-                        "AES-128",
+                        at.aes128,
                     );
                 }
                 "T-SEC-02" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: the password gates the run (see
                     // `options_ready`).
-                    aligned_label(ui, rtl, "Current password:");
+                    aligned_label(ui, rtl, at.current_password);
                     ui.add(egui::TextEdit::singleline(&mut self.unlock_password).password(true));
                 }
                 "T-OCR-01" => {
@@ -2631,13 +2649,9 @@ impl PdfApp {
                     // At least one must stay picked; unpicking the
                     // last one re-picks English when available.
                     if self.ocr_available_languages.is_empty() {
-                        aligned_label(
-                            ui,
-                            rtl,
-                            "Tesseract is not installed, so OCR cannot run on this machine.",
-                        );
+                        aligned_label(ui, rtl, at.tesseract_not_installed);
                     } else {
-                        aligned_label(ui, rtl, "Document languages:");
+                        aligned_label(ui, rtl, at.document_languages);
                         let mut changed = false;
                         for lang in self.ocr_available_languages.clone() {
                             let mut picked = self.ocr_selected_languages.contains(&lang);
@@ -2665,7 +2679,7 @@ impl PdfApp {
                 }
             }
             ui.add_space(8.0);
-            option_group_heading(ui, rtl, "Output", ACCENT_LIGHT_TEXT);
+            option_group_heading(ui, rtl, at.output_heading, ACCENT_LIGHT_TEXT);
             aligned_label(ui, rtl, t.output_name_label);
             // Typing here marks the name as user-edited: the automatic
             // pre-fill must never overwrite it afterwards (§5.3).
@@ -2676,10 +2690,10 @@ impl PdfApp {
             // to choose another. Changing it only affects the next Run.
             // (The localised `output_folder_label` claims the folder
             // is the input's folder, which stops being true once the
-            // user picks another — so the heading here is a plain
-            // English literal, like the spike's other unlocalised
-            // strings, until the i18n pass covers it.)
-            aligned_label(ui, rtl, "Output folder:");
+            // user picks another — so this heading is the plain
+            // "Output folder:" label from the M11f table, not that
+            // sentence.)
+            aligned_label(ui, rtl, at.output_folder_heading);
             ui.label(self.effective_output_dir(tool_id).display().to_string());
             {
                 let align = if rtl {
@@ -2688,7 +2702,7 @@ impl PdfApp {
                     egui::Align::Min
                 };
                 ui.with_layout(egui::Layout::top_down(align), |ui| {
-                    if ui.button("Choose folder…").clicked() {
+                    if ui.button(at.choose_folder).clicked() {
                         self.open_folder_picker();
                     }
                 });
@@ -2811,6 +2825,7 @@ impl PdfApp {
         let t = self.t();
         let rtl = self.is_rtl();
         let lang = self.language();
+        let at = i18n::app_strings(lang);
         let (tool_name, tool_one_line) = i18n::tool_display(lang, tool_id)
             .map(|(n, o)| (n.to_string(), o.to_string()))
             .unwrap_or_else(|| (tool.name.to_string(), tool.one_line.to_string()));
@@ -2976,7 +2991,7 @@ impl PdfApp {
         // Thumbnail of the first PDF, rendered through pdf-core.
         if let Some(tex) = &self.thumb_texture {
             ui.add_space(8.0);
-            ui.label("First page:");
+            ui.label(at.first_page_label);
             let size = tex.size_vec2();
             let scale = (220.0 / size.x).min(300.0 / size.y).min(1.0);
             ui.image((tex.id(), size * scale));
@@ -3002,7 +3017,7 @@ impl PdfApp {
                     egui::Align::Min
                 };
                 ui.with_layout(egui::Layout::top_down(align), |ui| {
-                    if ui.button("Try again").clicked() {
+                    if ui.button(at.try_again).clicked() {
                         retry = true;
                     }
                 });
@@ -3051,18 +3066,14 @@ impl PdfApp {
                             ui.heading(heading);
                         });
                     }
-                    let mut result_line = format!(
-                        "{}  —  {}",
-                        result.output_name,
-                        format_size(result.output_size)
+                    // M11f: the result line is one localised
+                    // sentence (name — size — pages).
+                    let result_line = i18n::result_line(
+                        lang,
+                        &result.output_name,
+                        &format_size(result.output_size),
+                        result.pages,
                     );
-                    if let Some(pages) = result.pages {
-                        result_line.push_str(&format!(
-                            "  —  {} page{}",
-                            pages,
-                            if pages == 1 { "" } else { "s" }
-                        ));
-                    }
                     aligned_label(ui, rtl, &result_line);
                     // M11c B: the per-page Auto-Rotate table (C5b). Only
                     // Auto-Rotate runs carry rows; every other tool has
@@ -3086,17 +3097,17 @@ impl PdfApp {
                         .filter(|groups| groups.len() > 1);
                     if let Some(groups) = merged {
                         ui.add_space(8.0);
-                        aligned_label(ui, rtl, "Rotation results:");
+                        aligned_label(ui, rtl, at.rotation_results_heading);
                         let mut toggle: Option<String> = None;
                         egui::Grid::new("rotation_results_merged")
                             .num_columns(5)
                             .striped(true)
                             .show(ui, |ui| {
-                                ui.label("Page");
-                                ui.label("File");
-                                ui.label("Final angle");
-                                ui.label("Confidence");
-                                ui.label("Method");
+                                ui.label(at.col_page);
+                                ui.label(at.col_file);
+                                ui.label(at.col_final_angle);
+                                ui.label(at.col_confidence);
+                                ui.label(at.col_method);
                                 ui.end_row();
                                 for (file_name, rows) in groups {
                                     let collapsed = self
@@ -3110,10 +3121,7 @@ impl PdfApp {
                                         toggle = Some(file_name.clone());
                                     }
                                     let header = if collapsed {
-                                        format!(
-                                            "{file_name} ({} pages hidden)",
-                                            rows.len()
-                                        )
+                                        i18n::pages_hidden(lang, file_name, rows.len())
                                     } else {
                                         file_name.clone()
                                     };
@@ -3135,7 +3143,7 @@ impl PdfApp {
                                             Some(c) => format!("{c:.2}"),
                                             None => "—".to_string(),
                                         });
-                                        ui.label(rotation_method_label(row.method));
+                                        ui.label(rotation_method_label(lang, row.method));
                                         ui.end_row();
                                     }
                                 }
@@ -3147,15 +3155,15 @@ impl PdfApp {
                         }
                     } else if let Some(rows) = &result.rotation_results {
                         ui.add_space(8.0);
-                        aligned_label(ui, rtl, "Rotation results:");
+                        aligned_label(ui, rtl, at.rotation_results_heading);
                         egui::Grid::new("rotation_results")
                             .num_columns(4)
                             .striped(true)
                             .show(ui, |ui| {
-                                ui.label("Page");
-                                ui.label("Final angle");
-                                ui.label("Confidence");
-                                ui.label("Method");
+                                ui.label(at.col_page);
+                                ui.label(at.col_final_angle);
+                                ui.label(at.col_confidence);
+                                ui.label(at.col_method);
                                 ui.end_row();
                                 for row in rows {
                                     ui.label(row.page.to_string());
@@ -3164,7 +3172,7 @@ impl PdfApp {
                                         Some(c) => format!("{c:.2}"),
                                         None => "—".to_string(),
                                     });
-                                    ui.label(rotation_method_label(row.method));
+                                    ui.label(rotation_method_label(lang, row.method));
                                     ui.end_row();
                                 }
                             });
@@ -3189,13 +3197,12 @@ impl PdfApp {
                     match result_action {
                         Some(0) => {
                             if dialogs::open_with_default(&result.path).is_err() {
-                                self.notice =
-                                    "Could not open the file with its default app.".to_string();
+                                self.notice = at.could_not_open_file.to_string();
                             }
                         }
                         Some(1) => {
                             if dialogs::show_in_folder(&result.path).is_err() {
-                                self.notice = "Could not open the folder.".to_string();
+                                self.notice = at.could_not_open_folder.to_string();
                             }
                         }
                         Some(2) => {
@@ -3208,10 +3215,16 @@ impl PdfApp {
                     let mut chosen: Option<ContinueAction> = None;
                     self.rtl_row(ui, |ui| {
                         for action in &actions {
+                            // M11f: the next-tool buttons show the
+                            // localised tool names.
                             let label = match action {
-                                ContinueAction::Tool(next_id) => tool_by_id(next_id)
-                                    .map(|t| t.name.to_string())
-                                    .unwrap_or_else(|| next_id.to_string()),
+                                ContinueAction::Tool(next_id) => i18n::tool_display(lang, next_id)
+                                    .map(|(n, _)| n.to_string())
+                                    .unwrap_or_else(|| {
+                                        tool_by_id(next_id)
+                                            .map(|t| t.name.to_string())
+                                            .unwrap_or_else(|| next_id.to_string())
+                                    }),
                                 // Save is the Save-as action, not a tool.
                                 ContinueAction::SaveAs => t.save_as.to_string(),
                             };

@@ -477,6 +477,12 @@ fn arabic_home_renders_rtl() {
 
     // Key Arabic widgets are present (a missing glyph would already
     // have panicked under the harness's Panic policy).
+    //
+    // M11f: the count-based query is the right one here — the Merge
+    // name now appears TWICE ("دمج PDF" on the Most Popular card AND
+    // on the Browse card, since Browse cards are localised too), and
+    // the single-match `query_by_label_contains` panics on two
+    // matches. The intent is unchanged: the Arabic label is present.
     for needle in [
         "دمج PDF",            // Merge card
         "الأكثر استخداماً",     // Most Popular heading
@@ -484,8 +490,7 @@ fn arabic_home_renders_rtl() {
         "الإعدادات",           // Settings button
     ] {
         assert!(
-            harness.query_by_label_contains(needle).is_some()
-                || harness.query_all_by_label_contains(needle).count() >= 1,
+            harness.query_all_by_label_contains(needle).count() >= 1,
             "Arabic home should contain {needle:?}"
         );
     }

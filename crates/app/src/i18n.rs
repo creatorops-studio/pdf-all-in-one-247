@@ -1613,6 +1613,645 @@ pub fn job_ocr_failed_note(lang: Language, n: usize) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// App strings (M11f — final wiring)
+//
+// Every user-facing string `app.rs` still rendered from a hard-coded
+// English literal, in one language. The English rows repeat the
+// wording `app.rs` used before M11f verbatim (including the
+// `pdf-core` Tesseract message, repeated from
+// `pdf_core::TESSERACT_MISSING_MESSAGE`); the Arabic and German rows
+// were composed fresh for this application (clean-room: nothing
+// copied from any existing application's locale files).
+//
+// Reused, not duplicated here:
+// * "Enter a password to protect this file." / "Enter the current
+//   password to unlock this file." — already in `JobStrings`
+//   (`job_strings(lang).enter_protect_password` /
+//   `.enter_unlock_password`); `app.rs` reads them from there.
+// * The "Recently used" heading — already in `RegistryStrings`
+//   (`registry_strings(lang).heading_recently_used`).
+// * Tool / category names and Run labels — `tool_display` /
+//   `run_label` / `category_name` (M11f infrastructure worker).
+//
+// Deliberately identical in all three languages (technical codes,
+// units and symbols with no words to translate — the same rule the
+// M11f coverage report records for "AES-256" and file suffixes):
+// * `method_text_vote` / `method_osd` — engine detection-method
+//   codes, like the tool ids. The two outcome words
+//   (`method_unchanged`, `method_failed`) ARE translated.
+// * `rotate_180` ("180°"), `aes128` ("AES-128"), `dpi_suffix`
+//   (" dpi") — number / standard name / unit abbreviation.
+// * `percent_suffix` in German ("%"); Arabic uses "٪" (U+066A,
+//   the Arabic percent sign — the same choice M11f made for the
+//   Compress note).
+//
+// Plural-sensitive sentences are whole-sentence functions below
+// (arch §6.3), not table fields: `done_notice`,
+// `rotation_unchanged_note`, `only_n_files`, `status_tool`,
+// `result_line`, `pages_hidden`, `recent_file_label`.
+// ---------------------------------------------------------------------------
+
+/// Every plain or `{}`-template string `app.rs` renders, in one
+/// language. `{}` placeholders are filled by the helper functions
+/// below via [`fill`]: a file name, a tool name, a count, a byte
+/// size, or an engine detail — values that stay untranslated by
+/// nature (file names, numbers, engine detail).
+pub struct AppStrings {
+    /// `Settings is not built in this prototype.`
+    pub settings_not_built: &'static str,
+    /// `A job is still running — cancel it before leaving this page.`
+    pub job_still_running: &'static str,
+    /// `"{}" is not built yet — it arrives with M9.` (`{}` = tool name)
+    pub tool_not_built_m9: &'static str,
+    /// `Done — {} files are ready below.` (`{}` = file count)
+    pub done_files: &'static str,
+    /// `Done — your file is ready below.`
+    pub done_one: &'static str,
+    /// `Cancelled — nothing was changed. Ready to run again.`
+    pub cancelled_notice: &'static str,
+    /// `Saved a copy as "{}".` (`{}` = file name)
+    pub save_copy_as: &'static str,
+    /// `Could not save a copy there.`
+    pub save_copy_failed: &'static str,
+    /// `Thumbnail: first page, rendered through pdf-core (PDFium),
+    /// {}x{} px.` (`{}` = width, `{}` = height)
+    pub thumb_rendered: &'static str,
+    /// `Thumbnail unavailable: {}.` (`{}` = engine detail)
+    pub thumb_unavailable: &'static str,
+    /// `"{}" cannot be used here — this tool accepts {}.`
+    /// (`{}` = file name, `{}` = accepted extensions)
+    pub cannot_use_here: &'static str,
+    /// `Dropped PDFs were added to Merge. (The file-type sheet of
+    /// ui-spec §7.3 is not built yet.)`
+    pub dropped_pdfs_notice: &'static str,
+    /// `Type what you want to do…  (Esc to close)`
+    pub palette_hint: &'static str,
+    /// `No tool matches "{}".` (`{}` = the typed query)
+    pub no_tool_matches: &'static str,
+    /// `Did you mean:`
+    pub did_you_mean: &'static str,
+    /// `Browse all tools`
+    pub browse_all_tools: &'static str,
+    /// `{} tools · Offline — files stay on this computer`
+    /// (`{}` = tool count)
+    pub status_home: &'static str,
+    /// `Ready`
+    pub ready: &'static str,
+    /// `Recent Files`
+    pub recent_files_heading: &'static str,
+    /// `Could not open the file with its default app.`
+    pub could_not_open_file: &'static str,
+    /// `Could not open the folder.`
+    pub could_not_open_folder: &'static str,
+    /// `Auto-Rotate (detect each page)`
+    pub rotate_auto: &'static str,
+    /// `Manual turn`
+    pub rotate_manual: &'static str,
+    /// `90° clockwise`
+    pub rotate_cw90: &'static str,
+    /// `90° counter-clockwise`
+    pub rotate_ccw90: &'static str,
+    /// `180°`
+    pub rotate_180: &'static str,
+    /// `Resolution:`
+    pub resolution_label: &'static str,
+    /// ` dpi` (slider suffix — unit abbreviation)
+    pub dpi_suffix: &'static str,
+    /// `JPEG quality:`
+    pub jpeg_quality_label: &'static str,
+    /// `%` (slider suffix)
+    pub percent_suffix: &'static str,
+    /// `New password:`
+    pub new_password: &'static str,
+    /// `Confirm password:`
+    pub confirm_password: &'static str,
+    /// `The two passwords do not match.`
+    pub passwords_do_not_match: &'static str,
+    /// `Permissions password (optional):`
+    pub permissions_password: &'static str,
+    /// `Current password (if the file is already protected):`
+    pub current_password_if_protected: &'static str,
+    /// `AES-256 (recommended)`
+    pub aes256_recommended: &'static str,
+    /// `AES-128`
+    pub aes128: &'static str,
+    /// `Current password:`
+    pub current_password: &'static str,
+    /// `Tesseract is not installed, so OCR cannot run on this machine.`
+    pub tesseract_not_installed: &'static str,
+    /// `Document languages:`
+    pub document_languages: &'static str,
+    /// `Output`
+    pub output_heading: &'static str,
+    /// `Output folder:`
+    pub output_folder_heading: &'static str,
+    /// `Choose folder…`
+    pub choose_folder: &'static str,
+    /// `First page:`
+    pub first_page_label: &'static str,
+    /// `Try again`
+    pub try_again: &'static str,
+    /// `Rotation results:`
+    pub rotation_results_heading: &'static str,
+    /// `Page` (rotation table column)
+    pub col_page: &'static str,
+    /// `File` (rotation table column)
+    pub col_file: &'static str,
+    /// `Final angle` (rotation table column)
+    pub col_final_angle: &'static str,
+    /// `Confidence` (rotation table column)
+    pub col_confidence: &'static str,
+    /// `Method` (rotation table column)
+    pub col_method: &'static str,
+    /// `text-vote` (engine method code — identical in all languages)
+    pub method_text_vote: &'static str,
+    /// `osd` (engine method code — identical in all languages)
+    pub method_osd: &'static str,
+    /// `unchanged`
+    pub method_unchanged: &'static str,
+    /// `failed`
+    pub method_failed: &'static str,
+    /// The `pdf_core::TESSERACT_MISSING_MESSAGE` wording, repeated
+    /// verbatim in English so the options panel and the Run blocker
+    /// show it in the interface language.
+    pub tesseract_missing: &'static str,
+}
+
+const APP_EN: AppStrings = AppStrings {
+    settings_not_built: "Settings is not built in this prototype.",
+    job_still_running: "A job is still running — cancel it before leaving this page.",
+    tool_not_built_m9: "{} is not built yet — it arrives with M9.",
+    done_files: "Done — {} files are ready below.",
+    done_one: "Done — your file is ready below.",
+    cancelled_notice: "Cancelled — nothing was changed. Ready to run again.",
+    save_copy_as: "Saved a copy as \"{}\".",
+    save_copy_failed: "Could not save a copy there.",
+    thumb_rendered: "Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px.",
+    thumb_unavailable: "Thumbnail unavailable: {}.",
+    cannot_use_here: "\"{}\" cannot be used here — this tool accepts {}.",
+    dropped_pdfs_notice: "Dropped PDFs were added to Merge. (The file-type sheet of ui-spec §7.3 is not built yet.)",
+    palette_hint: "Type what you want to do…  (Esc to close)",
+    no_tool_matches: "No tool matches \"{}\".",
+    did_you_mean: "Did you mean:",
+    browse_all_tools: "Browse all tools",
+    status_home: "{} tools · Offline — files stay on this computer",
+    ready: "Ready",
+    recent_files_heading: "Recent Files",
+    could_not_open_file: "Could not open the file with its default app.",
+    could_not_open_folder: "Could not open the folder.",
+    rotate_auto: "Auto-Rotate (detect each page)",
+    rotate_manual: "Manual turn",
+    rotate_cw90: "90° clockwise",
+    rotate_ccw90: "90° counter-clockwise",
+    rotate_180: "180°",
+    resolution_label: "Resolution:",
+    dpi_suffix: " dpi",
+    jpeg_quality_label: "JPEG quality:",
+    percent_suffix: "%",
+    new_password: "New password:",
+    confirm_password: "Confirm password:",
+    passwords_do_not_match: "The two passwords do not match.",
+    permissions_password: "Permissions password (optional):",
+    current_password_if_protected: "Current password (if the file is already protected):",
+    aes256_recommended: "AES-256 (recommended)",
+    aes128: "AES-128",
+    current_password: "Current password:",
+    tesseract_not_installed: "Tesseract is not installed, so OCR cannot run on this machine.",
+    document_languages: "Document languages:",
+    output_heading: "Output",
+    output_folder_heading: "Output folder:",
+    choose_folder: "Choose folder…",
+    first_page_label: "First page:",
+    try_again: "Try again",
+    rotation_results_heading: "Rotation results:",
+    col_page: "Page",
+    col_file: "File",
+    col_final_angle: "Final angle",
+    col_confidence: "Confidence",
+    col_method: "Method",
+    method_text_vote: "text-vote",
+    method_osd: "osd",
+    method_unchanged: "unchanged",
+    method_failed: "failed",
+    tesseract_missing: "Tesseract is missing, so Auto-Rotate cannot detect page orientation. The app bundles Tesseract — reinstall the app to restore it, or install Tesseract and add it to your PATH.",
+};
+
+const APP_AR: AppStrings = AppStrings {
+    settings_not_built: "الإعدادات غير مبنية بعد في هذا النموذج.",
+    job_still_running: "لا تزال هناك مهمة قيد التشغيل — ألغِها قبل مغادرة هذه الصفحة.",
+    tool_not_built_m9: "{} غير مبنية بعد — ستصل مع M9.",
+    done_files: "تم — {} ملفات جاهزة أدناه.",
+    done_one: "تم — ملفك جاهز أدناه.",
+    cancelled_notice: "تم الإلغاء — لم يتغيّر شيء. جاهز للتشغيل مجدداً.",
+    save_copy_as: "تم حفظ نسخة باسم \"{}\".",
+    save_copy_failed: "تعذّر حفظ نسخة هناك.",
+    thumb_rendered: "صورة مصغرة: الصفحة الأولى، عُرضت عبر pdf-core ‏(PDFium)‏، {}x{} بكسل.",
+    thumb_unavailable: "الصورة المصغرة غير متاحة: {}.",
+    cannot_use_here: "لا يمكن استخدام \"{}\" هنا — هذه الأداة تقبل {}.",
+    dropped_pdfs_notice: "أُضيفت ملفات PDF المُسقطة إلى الدمج. (ورقة أنواع الملفات في ui-spec §7.3 غير مبنية بعد.)",
+    palette_hint: "اكتب ما تريد فعله… (Esc للإغلاق)",
+    no_tool_matches: "لا توجد أداة تطابق \"{}\".",
+    did_you_mean: "هل تقصد:",
+    browse_all_tools: "تصفح كل الأدوات",
+    status_home: "{} أداة · دون اتصال — تبقى الملفات على هذا الجهاز",
+    ready: "جاهز",
+    recent_files_heading: "الملفات الأخيرة",
+    could_not_open_file: "تعذّر فتح الملف باستخدام التطبيق الافتراضي.",
+    could_not_open_folder: "تعذّر فتح المجلد.",
+    rotate_auto: "تدوير تلقائي (كشف كل صفحة)",
+    rotate_manual: "تدوير يدوي",
+    rotate_cw90: "90° باتجاه عقارب الساعة",
+    rotate_ccw90: "90° عكس اتجاه عقارب الساعة",
+    rotate_180: "180°",
+    resolution_label: "الدقة:",
+    dpi_suffix: " dpi",
+    jpeg_quality_label: "جودة JPEG:",
+    percent_suffix: "٪",
+    new_password: "كلمة المرور الجديدة:",
+    confirm_password: "تأكيد كلمة المرور:",
+    passwords_do_not_match: "كلمتا المرور غير متطابقتين.",
+    permissions_password: "كلمة مرور الأذونات (اختياري):",
+    current_password_if_protected: "كلمة المرور الحالية (إذا كان الملف محمياً بالفعل):",
+    aes256_recommended: "AES-256 (موصى به)",
+    aes128: "AES-128",
+    current_password: "كلمة المرور الحالية:",
+    tesseract_not_installed: "Tesseract غير مثبّت، لذا لا يمكن تشغيل التعرف الضوئي على هذا الجهاز.",
+    document_languages: "لغات المستند:",
+    output_heading: "الإخراج",
+    output_folder_heading: "مجلد الإخراج:",
+    choose_folder: "اختر مجلداً…",
+    first_page_label: "الصفحة الأولى:",
+    try_again: "حاول مجدداً",
+    rotation_results_heading: "نتائج التدوير:",
+    col_page: "الصفحة",
+    col_file: "الملف",
+    col_final_angle: "الزاوية النهائية",
+    col_confidence: "الثقة",
+    col_method: "الطريقة",
+    method_text_vote: "text-vote",
+    method_osd: "osd",
+    method_unchanged: "دون تغيير",
+    method_failed: "فشل",
+    tesseract_missing: "Tesseract مفقود، لذا لا يمكن للتدوير التلقائي كشف اتجاه الصفحة. التطبيق يتضمن Tesseract — أعد تثبيت التطبيق لاستعادته، أو ثبّت Tesseract وأضفه إلى PATH.",
+};
+
+const APP_DE: AppStrings = AppStrings {
+    settings_not_built: "Die Einstellungen sind in diesem Prototyp noch nicht gebaut.",
+    job_still_running: "Es läuft noch ein Auftrag — brechen Sie ihn ab, bevor Sie diese Seite verlassen.",
+    tool_not_built_m9: "{} ist noch nicht gebaut — es kommt mit M9.",
+    done_files: "Fertig — {} Dateien sind unten bereit.",
+    done_one: "Fertig — Ihre Datei ist unten bereit.",
+    cancelled_notice: "Abgebrochen — es wurde nichts geändert. Bereit für einen neuen Versuch.",
+    save_copy_as: "Eine Kopie wurde als „{}“ gespeichert.",
+    save_copy_failed: "Dort konnte keine Kopie gespeichert werden.",
+    thumb_rendered: "Miniaturansicht: erste Seite, gerendert über pdf-core (PDFium), {}x{} px.",
+    thumb_unavailable: "Miniaturansicht nicht verfügbar: {}.",
+    cannot_use_here: "„{}“ kann hier nicht verwendet werden — dieses Werkzeug akzeptiert {}.",
+    dropped_pdfs_notice: "Abgelegte PDF-Dateien wurden zum Zusammenführen hinzugefügt. (Die Dateityp-Übersicht aus ui-spec §7.3 ist noch nicht gebaut.)",
+    palette_hint: "Tippen Sie, was Sie tun möchten… (Esc zum Schließen)",
+    no_tool_matches: "Kein Werkzeug passt zu „{}“.",
+    did_you_mean: "Meinten Sie:",
+    browse_all_tools: "Alle Werkzeuge durchsuchen",
+    status_home: "{} Werkzeuge · Offline — Dateien bleiben auf diesem Computer",
+    ready: "Bereit",
+    recent_files_heading: "Letzte Dateien",
+    could_not_open_file: "Die Datei konnte nicht mit der Standard-App geöffnet werden.",
+    could_not_open_folder: "Der Ordner konnte nicht geöffnet werden.",
+    rotate_auto: "Automatisch drehen (jede Seite erkennen)",
+    rotate_manual: "Manuell drehen",
+    rotate_cw90: "90° im Uhrzeigersinn",
+    rotate_ccw90: "90° gegen den Uhrzeigersinn",
+    rotate_180: "180°",
+    resolution_label: "Auflösung:",
+    dpi_suffix: " dpi",
+    jpeg_quality_label: "JPEG-Qualität:",
+    percent_suffix: "%",
+    new_password: "Neues Passwort:",
+    confirm_password: "Passwort bestätigen:",
+    passwords_do_not_match: "Die beiden Passwörter stimmen nicht überein.",
+    permissions_password: "Berechtigungspasswort (optional):",
+    current_password_if_protected: "Aktuelles Passwort (falls die Datei bereits geschützt ist):",
+    aes256_recommended: "AES-256 (empfohlen)",
+    aes128: "AES-128",
+    current_password: "Aktuelles Passwort:",
+    tesseract_not_installed: "Tesseract ist nicht installiert, daher kann OCR auf diesem Computer nicht ausgeführt werden.",
+    document_languages: "Dokumentensprachen:",
+    output_heading: "Ausgabe",
+    output_folder_heading: "Ausgabeordner:",
+    choose_folder: "Ordner wählen…",
+    first_page_label: "Erste Seite:",
+    try_again: "Erneut versuchen",
+    rotation_results_heading: "Drehergebnisse:",
+    col_page: "Seite",
+    col_file: "Datei",
+    col_final_angle: "Endwinkel",
+    col_confidence: "Konfidenz",
+    col_method: "Methode",
+    method_text_vote: "text-vote",
+    method_osd: "osd",
+    method_unchanged: "unverändert",
+    method_failed: "fehlgeschlagen",
+    tesseract_missing: "Tesseract fehlt, daher kann die automatische Drehung die Seitenausrichtung nicht erkennen. Die App enthält Tesseract — installieren Sie die App neu, um es wiederherzustellen, oder installieren Sie Tesseract und fügen Sie es zu PATH hinzu.",
+};
+
+/// The app string table for a language.
+pub fn app_strings(lang: Language) -> &'static AppStrings {
+    match lang {
+        Language::English => &APP_EN,
+        Language::Arabic => &APP_AR,
+        Language::German => &APP_DE,
+    }
+}
+
+/// `map_error`-style template helpers for the app strings (one
+/// function per template so callers never touch the raw `{}`s).
+pub fn tool_not_built_m9(lang: Language, tool_name: &str) -> String {
+    fill(app_strings(lang).tool_not_built_m9, &[tool_name])
+}
+
+/// "Done — …" result notice: one file vs several.
+pub fn done_notice(lang: Language, n: usize) -> String {
+    if n == 1 {
+        app_strings(lang).done_one.to_string()
+    } else {
+        let n = n.to_string();
+        fill(app_strings(lang).done_files, &[&n])
+    }
+}
+
+pub fn save_copy_as(lang: Language, name: &str) -> String {
+    fill(app_strings(lang).save_copy_as, &[name])
+}
+
+pub fn thumb_rendered(lang: Language, w: u32, h: u32) -> String {
+    let w = w.to_string();
+    let h = h.to_string();
+    fill(app_strings(lang).thumb_rendered, &[&w, &h])
+}
+
+pub fn thumb_unavailable(lang: Language, detail: &str) -> String {
+    fill(app_strings(lang).thumb_unavailable, &[detail])
+}
+
+pub fn cannot_use_here(lang: Language, name: &str, accepted: &str) -> String {
+    fill(app_strings(lang).cannot_use_here, &[name, accepted])
+}
+
+pub fn no_tool_matches(lang: Language, query: &str) -> String {
+    fill(app_strings(lang).no_tool_matches, &[query])
+}
+
+pub fn status_home(lang: Language, tool_count: usize) -> String {
+    let n = tool_count.to_string();
+    fill(app_strings(lang).status_home, &[&n])
+}
+
+/// M11c A4 notice appended to "Done" when some Auto-Rotate pages
+/// could not be rotated, as ONE sentence per language (arch §6.3).
+/// `failed` + `unchanged` is the count left unchanged, `total` the
+/// pages in the whole batch. The leading space separates it from
+/// the "Done …" sentence it follows.
+pub fn rotation_unchanged_note(
+    lang: Language,
+    failed: usize,
+    unchanged: usize,
+    total: usize,
+) -> String {
+    let left = failed + unchanged;
+    match lang {
+        Language::English => {
+            let plural = if total == 1 { "" } else { "s" };
+            format!(
+                " Note: {left} of {total} page{plural} left unchanged ({failed} failed, {unchanged} could not be determined) — see the table below."
+            )
+        }
+        Language::Arabic => {
+            // Non-human plurals take the feminine singular verb
+            // ("بقيت"), so one verb form covers every count; only
+            // the counted noun inflects (1 / 2 / 3–10 / 11+).
+            let pages = match total {
+                1 => "صفحة واحدة".to_string(),
+                2 => "صفحتان".to_string(),
+                3..=10 => format!("{total} صفحات"),
+                _ => format!("{total} صفحة"),
+            };
+            let left_word = match left {
+                1 => "صفحة واحدة".to_string(),
+                2 => "صفحتان".to_string(),
+                3..=10 => format!("{left} صفحات"),
+                _ => format!("{left} صفحة"),
+            };
+            format!(
+                " ملاحظة: {left_word} من {pages} بقيت دون تغيير ({failed} فشلت، {unchanged} تعذّر تحديدها) — انظر الجدول أدناه."
+            )
+        }
+        Language::German => {
+            if total == 1 {
+                format!(
+                    " Hinweis: 1 von 1 Seite blieb unverändert ({failed} fehlgeschlagen, {unchanged} nicht bestimmbar) — siehe Tabelle unten."
+                )
+            } else {
+                format!(
+                    " Hinweis: {left} von {total} Seiten blieben unverändert ({failed} fehlgeschlagen, {unchanged} nicht bestimmbar) — siehe Tabelle unten."
+                )
+            }
+        }
+    }
+}
+
+/// "Only N file(s) allowed here — remove a file to add another.",
+/// as ONE sentence per language.
+pub fn only_n_files(lang: Language, max: usize) -> String {
+    match lang {
+        Language::English => format!(
+            "Only {max} file{} allowed here — remove a file to add another.",
+            if max == 1 { "" } else { "s" }
+        ),
+        Language::Arabic => match max {
+            1 => "يُسمح بملف واحد فقط هنا — أزل ملفاً لإضافة آخر.".to_string(),
+            2 => "يُسمح بملفين فقط هنا — أزل ملفاً لإضافة آخر.".to_string(),
+            _ => format!("يُسمح بـ {max} ملفات فقط هنا — أزل ملفاً لإضافة آخر."),
+        },
+        Language::German => {
+            if max == 1 {
+                "Nur 1 Datei ist hier erlaubt — entfernen Sie eine Datei, um eine weitere hinzuzufügen."
+                    .to_string()
+            } else {
+                format!(
+                    "Nur {max} Dateien sind hier erlaubt — entfernen Sie eine Datei, um eine weitere hinzuzufügen."
+                )
+            }
+        }
+    }
+}
+
+/// Status-bar middle on a tool page: localised tool name + file
+/// count, as ONE sentence per language.
+pub fn status_tool(lang: Language, tool_name: &str, n: usize) -> String {
+    match lang {
+        Language::English => format!(
+            "{tool_name} · {n} file{} added",
+            if n == 1 { "" } else { "s" }
+        ),
+        Language::Arabic => format!("{tool_name} · الملفات المضافة: {n}"),
+        Language::German => format!(
+            "{tool_name} · {n} Datei{} hinzugefügt",
+            if n == 1 { "" } else { "en" }
+        ),
+    }
+}
+
+/// Result-panel line: output name, size, and page count, as ONE
+/// sentence per language. `pages` is `None` when the count is
+/// unknown (the line then ends after the size, as before).
+pub fn result_line(lang: Language, name: &str, size: &str, pages: Option<usize>) -> String {
+    let base = format!("{name}  —  {size}");
+    match pages {
+        None => base,
+        Some(p) => match lang {
+            Language::English => {
+                format!("{base}  —  {p} page{}", if p == 1 { "" } else { "s" })
+            }
+            Language::Arabic => match p {
+                1 => format!("{base}  —  صفحة واحدة"),
+                2 => format!("{base}  —  صفحتان"),
+                3..=10 => format!("{base}  —  {p} صفحات"),
+                _ => format!("{base}  —  {p} صفحة"),
+            },
+            Language::German => {
+                if p == 1 {
+                    format!("{base}  —  1 Seite")
+                } else {
+                    format!("{base}  —  {p} Seiten")
+                }
+            }
+        },
+    }
+}
+
+/// Collapsed-file header of the merged batch table:
+/// "{file} (N pages hidden)", as ONE sentence per language.
+/// (M11e wrote "pages" for every count, even 1 — the English row
+/// now says "1 page hidden", fixed while the string moved into the
+/// table.)
+pub fn pages_hidden(lang: Language, file_name: &str, n: usize) -> String {
+    match lang {
+        Language::English => {
+            if n == 1 {
+                format!("{file_name} (1 page hidden)")
+            } else {
+                format!("{file_name} ({n} pages hidden)")
+            }
+        }
+        Language::Arabic => match n {
+            1 => format!("{file_name} (صفحة واحدة مخفية)"),
+            2 => format!("{file_name} (صفحتان مخفيتان)"),
+            3..=10 => format!("{file_name} ({n} صفحات مخفية)"),
+            _ => format!("{file_name} ({n} صفحة مخفية)"),
+        },
+        Language::German => {
+            if n == 1 {
+                format!("{file_name} (1 Seite ausgeblendet)")
+            } else {
+                format!("{file_name} ({n} Seiten ausgeblendet)")
+            }
+        }
+    }
+}
+
+/// Plain-language relative time for a Recent Files row (§4.7):
+/// "just now", "5 minutes ago", "3 hours ago", "2 days ago" — in
+/// the interface language (M11f). Arabic uses singular / dual /
+/// 3–10 / 11+ forms, like the other plural helpers here.
+pub fn relative_time_in(lang: Language, unix: u64) -> String {
+    let secs = crate::storage::now_unix().saturating_sub(unix);
+    if secs < 60 {
+        match lang {
+            Language::English => "just now".to_string(),
+            Language::Arabic => "الآن".to_string(),
+            Language::German => "gerade eben".to_string(),
+        }
+    } else if secs < 3_600 {
+        let m = secs / 60;
+        match lang {
+            Language::English => format!("{} minute{} ago", m, if m == 1 { "" } else { "s" }),
+            Language::Arabic => match m {
+                1 => "منذ دقيقة واحدة".to_string(),
+                2 => "منذ دقيقتين".to_string(),
+                3..=10 => format!("منذ {m} دقائق"),
+                _ => format!("منذ {m} دقيقة"),
+            },
+            Language::German => {
+                if m == 1 {
+                    "vor 1 Minute".to_string()
+                } else {
+                    format!("vor {m} Minuten")
+                }
+            }
+        }
+    } else if secs < 86_400 {
+        let h = secs / 3_600;
+        match lang {
+            Language::English => format!("{} hour{} ago", h, if h == 1 { "" } else { "s" }),
+            Language::Arabic => match h {
+                1 => "منذ ساعة واحدة".to_string(),
+                2 => "منذ ساعتين".to_string(),
+                3..=10 => format!("منذ {h} ساعات"),
+                _ => format!("منذ {h} ساعة"),
+            },
+            Language::German => {
+                if h == 1 {
+                    "vor 1 Stunde".to_string()
+                } else {
+                    format!("vor {h} Stunden")
+                }
+            }
+        }
+    } else {
+        let d = secs / 86_400;
+        match lang {
+            Language::English => format!("{} day{} ago", d, if d == 1 { "" } else { "s" }),
+            Language::Arabic => match d {
+                1 => "منذ يوم واحد".to_string(),
+                2 => "منذ يومين".to_string(),
+                3..=10 => format!("منذ {d} أيام"),
+                _ => format!("منذ {d} يوم"),
+            },
+            Language::German => {
+                if d == 1 {
+                    "vor 1 Tag".to_string()
+                } else {
+                    format!("vor {d} Tagen")
+                }
+            }
+        }
+    }
+}
+
+/// One Recent Files row: file name, the tool that produced it, and
+/// when it was produced, as ONE sentence per language (arch §6.3).
+/// `when` is the already-localised relative time
+/// ([`relative_time_in`]); `moved` appends the "file has moved"
+/// note. File names and tool names stay untranslated by nature.
+pub fn recent_file_label(
+    lang: Language,
+    name: &str,
+    tool_name: &str,
+    when: &str,
+    moved: bool,
+) -> String {
+    let mut s = format!("{name}  —  {tool_name}  —  {when}");
+    if moved {
+        s.push_str(match lang {
+            Language::English => "  —  file has moved",
+            Language::Arabic => "  —  تم نقل الملف",
+            Language::German => "  —  Datei wurde verschoben",
+        });
+    }
+    s
+}
+
+// ---------------------------------------------------------------------------
 // Fonts (spike C — the gating question)
 // ---------------------------------------------------------------------------
 
@@ -2003,6 +2642,337 @@ mod tests {
         assert_eq!(
             job_ocr_failed_note(Language::German, 1),
             "Eine Seite konnte nicht erkannt werden und wurde unverändert kopiert."
+        );
+    }
+
+    /// M11f (final wiring): every `app.rs` string is present and
+    /// non-empty in every language, and the English row is exactly
+    /// the wording `app.rs` used before M11f.
+    #[test]
+    fn app_table_complete() {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 56] {
+            [
+                ("settings_not_built", t.settings_not_built),
+                ("job_still_running", t.job_still_running),
+                ("tool_not_built_m9", t.tool_not_built_m9),
+                ("done_files", t.done_files),
+                ("done_one", t.done_one),
+                ("cancelled_notice", t.cancelled_notice),
+                ("save_copy_as", t.save_copy_as),
+                ("save_copy_failed", t.save_copy_failed),
+                ("thumb_rendered", t.thumb_rendered),
+                ("thumb_unavailable", t.thumb_unavailable),
+                ("cannot_use_here", t.cannot_use_here),
+                ("dropped_pdfs_notice", t.dropped_pdfs_notice),
+                ("palette_hint", t.palette_hint),
+                ("no_tool_matches", t.no_tool_matches),
+                ("did_you_mean", t.did_you_mean),
+                ("browse_all_tools", t.browse_all_tools),
+                ("status_home", t.status_home),
+                ("ready", t.ready),
+                ("recent_files_heading", t.recent_files_heading),
+                ("could_not_open_file", t.could_not_open_file),
+                ("could_not_open_folder", t.could_not_open_folder),
+                ("rotate_auto", t.rotate_auto),
+                ("rotate_manual", t.rotate_manual),
+                ("rotate_cw90", t.rotate_cw90),
+                ("rotate_ccw90", t.rotate_ccw90),
+                ("rotate_180", t.rotate_180),
+                ("resolution_label", t.resolution_label),
+                ("dpi_suffix", t.dpi_suffix),
+                ("jpeg_quality_label", t.jpeg_quality_label),
+                ("percent_suffix", t.percent_suffix),
+                ("new_password", t.new_password),
+                ("confirm_password", t.confirm_password),
+                ("passwords_do_not_match", t.passwords_do_not_match),
+                ("permissions_password", t.permissions_password),
+                (
+                    "current_password_if_protected",
+                    t.current_password_if_protected,
+                ),
+                ("aes256_recommended", t.aes256_recommended),
+                ("aes128", t.aes128),
+                ("current_password", t.current_password),
+                ("tesseract_not_installed", t.tesseract_not_installed),
+                ("document_languages", t.document_languages),
+                ("output_heading", t.output_heading),
+                ("output_folder_heading", t.output_folder_heading),
+                ("choose_folder", t.choose_folder),
+                ("first_page_label", t.first_page_label),
+                ("try_again", t.try_again),
+                ("rotation_results_heading", t.rotation_results_heading),
+                ("col_page", t.col_page),
+                ("col_file", t.col_file),
+                ("col_final_angle", t.col_final_angle),
+                ("col_confidence", t.col_confidence),
+                ("col_method", t.col_method),
+                ("method_text_vote", t.method_text_vote),
+                ("method_osd", t.method_osd),
+                ("method_unchanged", t.method_unchanged),
+                ("method_failed", t.method_failed),
+                ("tesseract_missing", t.tesseract_missing),
+            ]
+        }
+        for lang in ALL_LANGS {
+            for (field, value) in fields(app_strings(lang)) {
+                assert!(
+                    !value.trim().is_empty(),
+                    "{lang:?}: empty app field {field}"
+                );
+            }
+        }
+        // Spot-check the English row against the pre-M11f wording.
+        let en = app_strings(Language::English);
+        assert_eq!(
+            en.settings_not_built,
+            "Settings is not built in this prototype."
+        );
+        assert_eq!(
+            en.job_still_running,
+            "A job is still running — cancel it before leaving this page."
+        );
+        assert_eq!(
+            en.tool_not_built_m9,
+            "{} is not built yet — it arrives with M9."
+        );
+        assert_eq!(en.done_files, "Done — {} files are ready below.");
+        assert_eq!(en.done_one, "Done — your file is ready below.");
+        assert_eq!(
+            en.cancelled_notice,
+            "Cancelled — nothing was changed. Ready to run again."
+        );
+        assert_eq!(en.save_copy_as, "Saved a copy as \"{}\".");
+        assert_eq!(
+            en.thumb_rendered,
+            "Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px."
+        );
+        assert_eq!(
+            en.cannot_use_here,
+            "\"{}\" cannot be used here — this tool accepts {}."
+        );
+        assert_eq!(en.palette_hint, "Type what you want to do…  (Esc to close)");
+        assert_eq!(
+            en.status_home,
+            "{} tools · Offline — files stay on this computer"
+        );
+        assert_eq!(en.rotate_cw90, "90° clockwise");
+        assert_eq!(en.aes256_recommended, "AES-256 (recommended)");
+        assert_eq!(en.col_final_angle, "Final angle");
+        assert_eq!(en.method_text_vote, "text-vote");
+        assert_eq!(
+            en.tesseract_missing,
+            "Tesseract is missing, so Auto-Rotate cannot detect page orientation. The app bundles Tesseract — reinstall the app to restore it, or install Tesseract and add it to your PATH."
+        );
+        assert_eq!(
+            en.tesseract_missing,
+            pdf_core::TESSERACT_MISSING_MESSAGE,
+            "English tesseract_missing must repeat the pdf-core const verbatim"
+        );
+        // The Arabic and German rows must actually differ from the
+        // English row (a copy-paste of the English text would pass
+        // the non-empty check but is not a translation) — except
+        // the documented identicals: engine codes (`text-vote`,
+        // `osd`), the number-only `180°`, the standard name
+        // `AES-128`, the unit suffix ` dpi`, and (German only)
+        // the `%` suffix.
+        let identical_in_all: [&str; 5] = [
+            "method_text_vote",
+            "method_osd",
+            "rotate_180",
+            "aes128",
+            "dpi_suffix",
+        ];
+        for lang in [Language::Arabic, Language::German] {
+            let other = app_strings(lang);
+            for (field, en_value) in fields(en) {
+                if identical_in_all.contains(&field) {
+                    continue;
+                }
+                if lang == Language::German && field == "percent_suffix" {
+                    continue;
+                }
+                let other_value = fields(other)
+                    .into_iter()
+                    .find(|(f, _)| *f == field)
+                    .unwrap()
+                    .1;
+                assert_ne!(
+                    other_value, en_value,
+                    "{lang:?}: app field {field} is still English"
+                );
+            }
+        }
+    }
+
+    /// M11f (final wiring): the plural-sensitive app sentences are
+    /// whole sentences in every language (singular / plural, plus
+    /// Arabic dual).
+    #[test]
+    fn app_plural_helpers() {
+        assert_eq!(
+            done_notice(Language::English, 1),
+            "Done — your file is ready below."
+        );
+        assert_eq!(
+            done_notice(Language::English, 2),
+            "Done — 2 files are ready below."
+        );
+        assert_eq!(
+            done_notice(Language::Arabic, 2),
+            "تم — 2 ملفات جاهزة أدناه."
+        );
+        assert_eq!(
+            done_notice(Language::German, 3),
+            "Fertig — 3 Dateien sind unten bereit."
+        );
+        assert_eq!(
+            tool_not_built_m9(Language::English, "Split PDF"),
+            "Split PDF is not built yet — it arrives with M9."
+        );
+        assert_eq!(
+            rotation_unchanged_note(Language::English, 1, 2, 8),
+            " Note: 3 of 8 pages left unchanged (1 failed, 2 could not be determined) — see the table below."
+        );
+        assert_eq!(
+            rotation_unchanged_note(Language::English, 0, 1, 1),
+            " Note: 1 of 1 page left unchanged (0 failed, 1 could not be determined) — see the table below."
+        );
+        assert_eq!(
+            rotation_unchanged_note(Language::Arabic, 1, 2, 8),
+            " ملاحظة: 3 صفحات من 8 صفحات بقيت دون تغيير (1 فشلت، 2 تعذّر تحديدها) — انظر الجدول أدناه."
+        );
+        assert_eq!(
+            rotation_unchanged_note(Language::German, 0, 1, 1),
+            " Hinweis: 1 von 1 Seite blieb unverändert (0 fehlgeschlagen, 1 nicht bestimmbar) — siehe Tabelle unten."
+        );
+        assert_eq!(
+            only_n_files(Language::English, 1),
+            "Only 1 file allowed here — remove a file to add another."
+        );
+        assert_eq!(
+            only_n_files(Language::Arabic, 2),
+            "يُسمح بملفين فقط هنا — أزل ملفاً لإضافة آخر."
+        );
+        assert_eq!(
+            only_n_files(Language::German, 2),
+            "Nur 2 Dateien sind hier erlaubt — entfernen Sie eine Datei, um eine weitere hinzuzufügen."
+        );
+        assert_eq!(
+            status_tool(Language::English, "Merge PDF", 1),
+            "Merge PDF · 1 file added"
+        );
+        assert_eq!(
+            status_tool(Language::English, "Merge PDF", 2),
+            "Merge PDF · 2 files added"
+        );
+        assert_eq!(
+            status_tool(Language::Arabic, "دمج PDF", 2),
+            "دمج PDF · الملفات المضافة: 2"
+        );
+        assert_eq!(
+            status_tool(Language::German, "PDF-Dateien zusammenführen", 2),
+            "PDF-Dateien zusammenführen · 2 Dateien hinzugefügt"
+        );
+        assert_eq!(
+            result_line(Language::English, "out.pdf", "1.2 MB", Some(1)),
+            "out.pdf  —  1.2 MB  —  1 page"
+        );
+        assert_eq!(
+            result_line(Language::English, "out.pdf", "1.2 MB", Some(5)),
+            "out.pdf  —  1.2 MB  —  5 pages"
+        );
+        assert_eq!(
+            result_line(Language::English, "out.pdf", "1.2 MB", None),
+            "out.pdf  —  1.2 MB"
+        );
+        assert_eq!(
+            result_line(Language::Arabic, "out.pdf", "1.2 MB", Some(2)),
+            "out.pdf  —  1.2 MB  —  صفحتان"
+        );
+        assert_eq!(
+            result_line(Language::German, "out.pdf", "1.2 MB", Some(3)),
+            "out.pdf  —  1.2 MB  —  3 Seiten"
+        );
+        assert_eq!(
+            pages_hidden(Language::English, "a.pdf", 1),
+            "a.pdf (1 page hidden)"
+        );
+        assert_eq!(
+            pages_hidden(Language::English, "a.pdf", 4),
+            "a.pdf (4 pages hidden)"
+        );
+        assert_eq!(
+            pages_hidden(Language::Arabic, "a.pdf", 2),
+            "a.pdf (صفحتان مخفيتان)"
+        );
+        assert_eq!(
+            pages_hidden(Language::German, "a.pdf", 4),
+            "a.pdf (4 Seiten ausgeblendet)"
+        );
+        assert_eq!(
+            recent_file_label(Language::English, "a.pdf", "Merge PDF", "just now", false),
+            "a.pdf  —  Merge PDF  —  just now"
+        );
+        assert_eq!(
+            recent_file_label(Language::English, "a.pdf", "Merge PDF", "just now", true),
+            "a.pdf  —  Merge PDF  —  just now  —  file has moved"
+        );
+        assert_eq!(
+            recent_file_label(Language::Arabic, "a.pdf", "دمج PDF", "الآن", true),
+            "a.pdf  —  دمج PDF  —  الآن  —  تم نقل الملف"
+        );
+        assert_eq!(
+            recent_file_label(
+                Language::German,
+                "a.pdf",
+                "PDF-Dateien zusammenführen",
+                "gerade eben",
+                true
+            ),
+            "a.pdf  —  PDF-Dateien zusammenführen  —  gerade eben  —  Datei wurde verschoben"
+        );
+        assert_eq!(
+            save_copy_as(Language::German, "x.pdf"),
+            "Eine Kopie wurde als „x.pdf“ gespeichert."
+        );
+        assert_eq!(
+            thumb_rendered(Language::English, 100, 140),
+            "Thumbnail: first page, rendered through pdf-core (PDFium), 100x140 px."
+        );
+        assert_eq!(
+            cannot_use_here(Language::Arabic, "x.txt", "pdf"),
+            "لا يمكن استخدام \"x.txt\" هنا — هذه الأداة تقبل pdf."
+        );
+        assert_eq!(
+            no_tool_matches(Language::German, "zzz"),
+            "Kein Werkzeug passt zu „zzz“."
+        );
+        assert_eq!(
+            status_home(Language::English, 22),
+            "22 tools · Offline — files stay on this computer"
+        );
+        // Relative time: English wrapper wording kept, Arabic dual
+        // and German singular/plural in the localised version.
+        let now = crate::storage::now_unix();
+        assert_eq!(relative_time_in(Language::English, now), "just now");
+        assert_eq!(relative_time_in(Language::Arabic, now), "الآن");
+        assert_eq!(relative_time_in(Language::German, now), "gerade eben");
+        assert_eq!(
+            relative_time_in(Language::English, now - 120),
+            "2 minutes ago"
+        );
+        assert_eq!(relative_time_in(Language::Arabic, now - 120), "منذ دقيقتين");
+        assert_eq!(
+            relative_time_in(Language::German, now - 3_600),
+            "vor 1 Stunde"
+        );
+        assert_eq!(
+            relative_time_in(Language::English, now - 2 * 86_400),
+            "2 days ago"
+        );
+        assert_eq!(
+            relative_time_in(Language::Arabic, now - 5 * 86_400),
+            "منذ 5 أيام"
         );
     }
 }
