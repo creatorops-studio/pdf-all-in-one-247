@@ -1,10 +1,10 @@
-PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — Apache-2.0 (spec text)
+PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — MIT (spec text)
 
 # Architecture Specification — PDF All in One 247 (Phase 0)
 
 **Document:** Architecture Specification, Functional Spec v1.0
 **Date:** 2026-12-04
-**License of this spec text:** Apache-2.0
+**License of this spec text:** MIT (changed from Apache-2.0 on 2026-12-05 by boss decision; see CHANGELOG).
 **Status:** Phase 0 specification. No code, no Cargo project. This document describes
 what the application must do and how it must be put together; it does not contain
 implementation code.

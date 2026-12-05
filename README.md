@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 **Status:** Phase 0 complete — specification only. No implementation code exists; no repository has been created.
-**License (spec text and intended implementation license):** Apache-2.0. The boss chose Option 1 (clean-room, own license) on 2026-12-04 ~09:26 and CONFIRMED Apache-2.0 on 2026-12-04 10:41 (see § Decisions below).
+**License (spec text and implementation license):** MIT. The boss chose Option 1 (clean-room, own license) on 2026-12-04 ~09:26 and CONFIRMED Apache-2.0 on 2026-12-04 10:41, then changed the license to MIT on 2026-12-05 17:01 (see § Decisions below and CHANGELOG). **Pro edition (paid, one-time purchase, price TBD by boss): Commercial License — closed source, commercial terms to be drafted when Pro is built. Free core = MIT, Pro = Commercial License.**
 **Clean-room statement:** this spec was written without access to the reference application's source code. Only functional knowledge was used: what each tool does, its inputs and outputs, its options and defaults, and its observable behavior. All wording in these files is freshly composed. No source code, UI strings, translations, icons, or layouts were copied from any existing application. The full provenance record is in `PROVENANCE.md` — read it before using this spec to implement anything.
 
 ## What this spec is
@@ -85,7 +85,7 @@ The nine group specs were written while `ui-spec.md` was still in progress, so t
 
 (From the research report §8.4 and the spec's UNDETERMINED lists. Decided by the boss in the main chat, 10:41.)
 
-1. **License: Apache-2.0** (confirmed; was the research recommendation).
+1. **License: MIT** (changed from Apache-2.0 on 2026-12-05 17:01 by boss decision; Apache-2.0 was the research recommendation confirmed on 2026-12-04 10:41).
 2. **Office conversion: bundle a lazy LibreOffice headless engine** (downloaded on first use, like the reference app; no cloud service — the cloud option would break the offline/privacy story). PDF → Word/Excel and Office → PDF move from Phase 3/deferred into the implementation plan under this approach.
 3. **Money model: open-core — free core + paid Pro (one-time purchase).** The Pro price is decided by the boss later; do not set a price in the spec or the implementation without his order.
 4. **Target OS order: Windows first, then macOS/Linux.**
@@ -98,6 +98,6 @@ The spec files were updated to the new name on 2026-12-04 ~10:43 (headers, title
 ## What Phase 1 needs next
 
 1. An implementation team **separate from the spec team**, working from this spec only, with no access to the reference application's source (see `PROVENANCE.md` §5).
-2. A new repository containing **only** these spec files to start; implementation code is added under the same Apache-2.0 license.
+2. A new repository containing **only** these spec files to start; implementation code is added under the same MIT license.
 3. Phase 0 verification spikes before committing to the stack: Tesseract OSD on real rotated scans; lopdf AES encryption support; egui RTL behavior; PDFium binding; egui prototype (window + file picker + progress + thumbnail).
 4. A spec change log (new file) for any correction found during implementation — changes go through the spec process, never by copying from the reference application.

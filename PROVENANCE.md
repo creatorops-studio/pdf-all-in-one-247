@@ -3,9 +3,9 @@
 **Spec version:** 1.0
 **Date:** 2026-12-04
 **Project:** PDF All in One 247 — a brand-new Rust PDF desktop application under its own license.
-**License (spec text and intended implementation license):** Apache-2.0. The boss chose Option 1 (clean-room, own license) on 2026-12-04 ~09:26 and CONFIRMED Apache-2.0 on 2026-12-04 10:41 (see §1 timeline). This record is evidence of independent creation; it is not legal advice. Before selling the application or publishing it under a new license, have a qualified lawyer review this record and the license choice.
+**License (spec text and intended implementation license):** MIT. The boss chose Option 1 (clean-room, own license) on 2026-12-04 ~09:26 and CONFIRMED Apache-2.0 on 2026-12-04 10:41, then changed the license to MIT on 2026-12-05 17:01 (see §1 timeline). Pro edition: Commercial License (see §1). This record is evidence of independent creation; it is not legal advice. Before selling the application or publishing it under a new license, have a qualified lawyer review this record and the license choice.
 
-## 1. What was decided, and when (boss's orders, 2026-12-04, Asia/Saigon)
+## 1. What was decided, and when (boss's orders, 2026-12-04–2026-12-05, Asia/Saigon)
 
 | Time | Decision |
 |---|---|
@@ -18,6 +18,7 @@
 | ~09:18 | Option 2 (keep forking cit-pdf) stated by the boss; he does not like it much — changing so much yet still having to keep the AGPL-3.0 license. Leaning to Option 1. |
 | ~09:26 | **Boss approves Option 1: write the spec.** All 126 tools like cit-pdf; researched interface; local processing on the user's machine; heavy integrated engines downloaded on first use like cit-pdf does; build after the spec; no rush on timeline. |
 | ~10:41 | **Boss approves all 7 open decisions as recommended + renames the app: PDF All in One 247, slug `pdf-all-in-one-247`** (old name PDF-All-in-One dropped — a live Android app "PDF All In One 60 Tools" uses the exact old name). Decisions: Apache-2.0; lazy LibreOffice headless for Office conversion; open-core (free core + paid Pro, price TBD by boss); Windows first, then macOS/Linux; English first for v1; AI out of v1, later; new name checked by web search — no exact-name match for "PDF All in One 247" (nearest: "PDF Tools 24x7", a different name); full trademark clearance still advised before launch. Spec files updated to the new name the same morning; historical mentions (09:10 rename, workspace paths) left unchanged. |
+| 2026-12-05 ~17:01 | **Boss changes the free license from Apache-2.0 to MIT; Pro edition license decided: Commercial License** (closed source, commercial terms to be drafted when Pro is built; price TBD by boss). Free core = MIT, Pro = Commercial License. Spec files, LICENSE, Cargo.toml, and source headers updated the same evening; see CHANGELOG 2026-12-05. |
 
 ## 2. Who wrote this spec
 
@@ -49,7 +50,7 @@ No member of the spec team wrote implementation code during Phase 0. No implemen
 3. `~/workspace/pdf-all-in-one-rust/RESEARCH-RUST-STACK.md` (2026-12-04, 271 lines, 38,716 B) — Rust crate, OCR, UI-framework, packaging, and testing research.
 4. `~/workspace/cit-pdf-fork/TS-WORK-STATUS.md` — feature/idea-level parts ONLY: the Auto-Rotate design summary and its corrected rotation rule, and the pointer that a tool inventory exists. No identifier names, file paths, function names, or code were taken from it. (See §4 for what was NOT taken.)
 5. Public tool-index web pages, fetched as text for black-box observation of tool names and one-line purposes (inventory agent, 2026-12-04): https://www.bentopdf.com/ (118 tool cards), https://www.bentopdf.com/docs/getting-started, https://www.ithub.directory/pdf-document-tools/bentopdf, https://www.ilovepdf.com/, https://www.sejda.com/, https://docs.stirlingpdf.com/Tools/. https://tools.pdf24.org/en/ was fetched but JS-rendered and contributed nothing. All one-line purposes in `inventory.md` are fresh paraphrases, never copied verbatim.
-6. The boss's own orders and constraints as recorded in §1 (126 tools, local processing, lazy-downloaded engines, researched interface, Apache-2.0 recommendation).
+6. The boss's own orders and constraints as recorded in §1 (126 tools, local processing, lazy-downloaded engines, researched interface, MIT license — boss changed from Apache-2.0 on 2026-12-05).
 
 ## 4. What was NOT accessed (the wall)
 
@@ -85,7 +86,7 @@ No member of the spec team wrote implementation code during Phase 0. No implemen
 - UI mapping: all 126 IDs appear exactly once in `ui-spec.md` §2.7 (verified by set comparison against the inventory; an earlier count of 93 was a faulty regex that missed the `C2P` group code, corrected and re-verified at 126).
 - Test vectors: 349 vectors consolidated across 126 tools; no tool has fewer than 2; the Auto-Rotate end-to-end vector is present (T-ORG-09, vector 3).
 - Contamination spot-check: the only occurrences of `bentopdf`, `cit-pdf`, or `kestrel` in the spec files are referential (a sources line, a compliance statement, and a "like cit-pdf" mechanism reference in the architecture spec) — no copied UI strings, code, or translations were found.
-- Headers: every spec file carries "PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — Apache-2.0 (spec text)" (renamed from "PDF-All-in-One" on 2026-12-04 ~10:43 per the boss's 10:41 rename decision).
+- Headers: every spec file carries "PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — MIT (spec text)" (renamed from "PDF-All-in-One" on 2026-12-04 ~10:43 per the boss's 10:41 rename decision; license changed from Apache-2.0 to MIT on 2026-12-05 17:01 per the boss's decision).
 
 ## 8. File inventory (this spec set)
 
@@ -113,7 +114,7 @@ No member of the spec team wrote implementation code during Phase 0. No implemen
 ## 9. What Phase 1 must do before writing code
 
 1. Form the implementation team with the separation rules in §5; confirm in writing that no implementer has accessed the reference source.
-2. Create the new repository containing only these spec files; add implementation code under Apache-2.0.
+2. Create the new repository containing only these spec files; add implementation code under MIT.
 3. Run the Phase 0 verification spikes: Tesseract OSD on real rotated scans; lopdf AES encryption support; egui RTL behavior; PDFium binding; egui prototype (window + file picker + progress + thumbnail).
 4. Run a file-hash audit before first release: no reference-application file hashes present in the new repository.
 5. Set up the CI license audit (fail on any copyleft dependency) and the spec change log.

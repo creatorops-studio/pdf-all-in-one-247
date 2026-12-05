@@ -14,7 +14,7 @@ file directly.
 ```
 Cargo.toml            # workspace (pdf-core + app), pinned versions
 Cargo.lock            # committed — release builds always use it
-LICENSE               # Apache-2.0
+LICENSE               # MIT
 PHASE-1-PLAN.md       # Phase 1 plan, team, milestones
 CHANGELOG.md          # spec change log
 CONTRIBUTING.md       # this file

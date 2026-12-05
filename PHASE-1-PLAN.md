@@ -2,7 +2,7 @@
 
 **Coordinator:** Phase 1 implementation coordinator (this agent).
 **Spec:** the spec files at the repo root, v1.0 (15 files, 11,394 lines, 126 tools, 349 test vectors).
-**License:** Apache-2.0. **App ID:** `com.senguyen.pdfallinone247` (to confirm
+**License:** MIT (changed from Apache-2.0 on 2026-12-05 by boss decision). **App ID:** `com.senguyen.pdfallinone247` (to confirm
 in the packaging spike). **Target:** Windows first, then macOS/Linux.
 **v1 language:** English only. **AI:** out of v1. **Money:** open-core —
 free core + paid Pro, one-time purchase; **price is decided by the boss
@@ -11,7 +11,7 @@ later — the team never sets a price.**
 
 ## 0. Boss decisions already locked (README.md — spec — § Decisions, 2026-12-04 10:41)
 
-1. Apache-2.0. 2. Office = lazy LibreOffice headless (no cloud).
+1. MIT (changed from Apache-2.0 on 2026-12-05 by boss decision). 2. Office = lazy LibreOffice headless (no cloud).
 3. Open-core, price TBD by boss. 4. Windows first. 5. English first.
 6. AI out of v1. 7. Name "PDF All in One 247" (web search: no exact-name
 match; full trademark clearance still required before launch).

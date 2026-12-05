@@ -1,8 +1,8 @@
-PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — Apache-2.0 (spec text)
+PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — MIT (spec text)
 
 # Consolidated Black-Box Test Vectors
 
-This file consolidates every black-box test vector from the nine group spec files. No new vectors were written and no vector's meaning was changed. All wording below is copied from the group specs (which are themselves fresh spec text under Apache-2.0). The only added prose is the section headings, the summary counts, and the gaps list.
+This file consolidates every black-box test vector from the nine group spec files. No new vectors were written and no vector's meaning was changed. All wording below is copied from the group specs (which are themselves fresh spec text under MIT). The only added prose is the section headings, the summary counts, and the gaps list.
 
 ## §0 Summary
 

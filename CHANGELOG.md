@@ -17,6 +17,13 @@ first.
 
 ---
 
+## 2026-12-05 — License: free core Apache-2.0 → MIT; Pro = Commercial License (boss decision 17:01)
+
+- **Boss quyết 5/12 17:01 (main chat): (1) bản free đổi giấy phép từ Apache-2.0 sang MIT** ("pdf cho mit luôn em nhé"); **(2) bản Pro dùng Commercial License** (đóng mã nguồn, thương mại; giá boss quyết sau; điều khoản chi tiết soạn khi build Pro — chưa soạn lúc này). **Free = MIT, Pro = Commercial License.**
+- **Đổi (repo này, bản Rust clean-room):** `LICENSE` thay bằng văn bản MIT chuẩn, holder `Copyright (c) 2026 CreatorOps Studio`; `Cargo.toml` workspace `license = "MIT"` (2 crate con kế thừa qua workspace); header giấy phép 39 file `.rs` đổi từ Apache boilerplate sang MIT + thêm header MIT cho 6 file test M9 vốn chưa có header (tổng 45 file `.rs` mang header MIT); header 12 file spec (`— MIT (spec text)`); README.md + PROVENANCE.md (dòng license, §1 thêm mốc 5/12 17:01, §9 mục 2) + architecture-spec.md (§ license) + test-vectors.md + docs/packaging.md + PHASE-1-PLAN.md + CONTRIBUTING.md. Tổng 64 file đổi.
+- **KHÔNG đổi (giữ nguyên có chủ đích):** (a) lịch sử — các mục CHANGELOG cũ + dòng timeline PROVENANCE.md §1 ngày 4/12 ghi quyết định Apache-2.0 lúc đó vẫn giữ nguyên; (b) giấy phép dependency — bảng crate trong architecture-spec.md §3 (egui MIT/Apache-2.0, Tesseract Apache-2.0, PDFium BSD-style...), spike B/D license inventories, THIRD-PARTY-LICENSES, `licenses/tesseract.txt`, `docs/packaging.md` dòng tesseract — đó là giấy phép của thư viện bên thứ ba, không phải của app; (c) bản fork TS cũ (AGPL) vẫn DỪNG hẳn, không đụng tới.
+- **Kiểm chứng:** sau đổi, `grep -rn "Apache-2.0"` chỉ còn 91 chỗ, tất cả thuộc 3 nhóm trên (lịch sử CHANGELOG 8 + ghi chú đổi giấy phép trong README/PROVENANCE/PHASE-1-PLAN 9 + giấy phép dependency 74); `grep -rn "Apache" crates/` = 0; `cargo check --workspace` pass (chỉ warning cũ); `git diff --check` sạch.
+
 ## 2026-12-05 — M11f: Wire app.rs literals to string tables (full i18n complete)
 
 - **Nối dây — toàn bộ 182 vị trí đã đếm giờ qua bảng chuỗi, không còn hardcode tiếng Anh ở UI (chỉ `crates/app/src/app.rs` + `crates/app/src/i18n.rs` + test mới + 1 test cũ sửa theo):** worker infra (commit `42715d3`) đã dịch registry 99 + job 42 + dialogs 2; worker cuối nối nốt app.rs 70 (69 literal + 1 const `TESSERACT_MISSING_MESSAGE`):

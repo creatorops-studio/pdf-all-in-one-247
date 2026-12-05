@@ -24,7 +24,7 @@ below end to end (build → stage → `vpk pack` → SHA-256).
     package. The installer must verify it is present after install
     (spec §3.5); the app fails at startup with a plain message + a
     repair action if it is missing, never with a crash or a blank viewer.
-  - `LICENSE` (Apache-2.0) + `THIRD-PARTY-LICENSES/pdfium.txt` (the
+  - `LICENSE` (MIT) + `THIRD-PARTY-LICENSES/pdfium.txt` (the
     BSD-style PDFium license; spec §3.3 requires the license text that
     ships with the binary to be included in the installer).
   - `tesseract.exe` + 26 DLLs + `tessdata/eng.traineddata` +

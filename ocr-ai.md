@@ -1,4 +1,4 @@
-PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — Apache-2.0 (spec text)
+PDF All in One 247 Functional Spec v1.0 — 2026-12-04 — MIT (spec text)
 
 # OCR / Extract / AI — Functional Spec
 
