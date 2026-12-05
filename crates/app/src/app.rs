@@ -68,7 +68,16 @@ pub struct JobResult {
     /// `JobOutput` in `poll_channels`; confidence is `None` for the
     /// TextVote/Unchanged/Failed methods (U-20 still open — the
     /// table shows "—" there, it never invents a number).
+    /// Single-file runs render the old 4-column table from this
+    /// field alone, so their behaviour is unchanged by M11e.
     pub rotation_results: Option<Vec<pdf_core::PageRotationResult>>,
+    /// Per-file Auto-Rotate rows (M11e): one (output name, rows)
+    /// entry per output file that carried rotation rows, in run
+    /// order. `None` when no output carried rows. Multi-file runs
+    /// render ONE merged 5-column table (Page | File | Final angle
+    /// | Confidence | Method) from this field, so the batch is
+    /// visible in one place instead of only the first file's table.
+    pub rotation_by_file: Option<Vec<(String, Vec<pdf_core::PageRotationResult>)>>,
 }
 
 /// A running job: the worker handle plus the progress shown so far.
@@ -580,6 +589,12 @@ pub struct PdfApp {
     /// (once, on the first frame — `set_style` every frame would
     /// request a repaint every frame).
     theme_applied: bool,
+    /// Output names whose rows are collapsed in the merged batch
+    /// Auto-Rotate table (M11e). A collapsed file shows only its
+    /// group header row (with a "(N pages hidden)" note); clicking
+    /// the header expands it again. Empty by default — every file
+    /// starts expanded so the whole batch is visible at once.
+    rotation_collapsed_files: HashSet<String>,
 }
 
 impl Default for PdfApp {
@@ -640,6 +655,7 @@ impl Default for PdfApp {
             language: Language::English,
             measure: LayoutMeasurements::default(),
             theme_applied: false,
+            rotation_collapsed_files: HashSet::new(),
         }
     }
 }
@@ -1357,10 +1373,31 @@ impl PdfApp {
                 let tool_id = running.tool_id;
                 match msg {
                     JobMsg::Done { outputs } => {
-                        // The result panel shows one file (the first
-                        // output); every output is recorded in Recent
-                        // Files. Split is the only multi-output tool
-                        // in M8 — its first part keeps the base name.
+                        // The result panel headline shows one file (the
+                        // first output); every output is recorded in
+                        // Recent Files. Split is the only multi-output
+                        // tool in M8 — its first part keeps the base name.
+                        // M11e: the Auto-Rotate table is no longer the
+                        // first file only — `rotation_by_file` collects
+                        // every output's rows so the panel renders one
+                        // merged table for the whole batch.
+                        let rotation_by_file: Option<
+                            Vec<(String, Vec<pdf_core::PageRotationResult>)>,
+                        > = {
+                            let groups: Vec<_> = outputs
+                                .iter()
+                                .filter_map(|o| {
+                                    o.rotation_results
+                                        .clone()
+                                        .map(|rows| (o.name.clone(), rows))
+                                })
+                                .collect();
+                            if groups.is_empty() {
+                                None
+                            } else {
+                                Some(groups)
+                            }
+                        };
                         if let Some(output) = outputs.first() {
                             self.results.insert(
                                 tool_id,
@@ -1373,6 +1410,7 @@ impl PdfApp {
                                     // the results table; None for
                                     // every other tool.
                                     rotation_results: output.rotation_results.clone(),
+                                    rotation_by_file,
                                 },
                             );
                             self.notice = if outputs.len() > 1 {
@@ -1384,7 +1422,7 @@ impl PdfApp {
                             // rotated, say so in the notice — a plain
                             // "Done" would hide that those pages are
                             // still sideways. Counts span the whole
-                            // batch; the table shows the first file.
+                            // batch, like the merged table (M11e).
                             // (A missing engine never reaches here:
                             // A3 fails the job before it starts.)
                             let mut failed = 0usize;
@@ -3032,7 +3070,82 @@ impl PdfApp {
                     // shows "—" when there is none (U-20 still open — no
                     // number is invented for text-vote / unchanged / failed
                     // pages).
-                    if let Some(rows) = &result.rotation_results {
+                    //
+                    // M11e: a batch run renders ONE merged table with a
+                    // File column (Page | File | Final angle |
+                    // Confidence | Method) — one row per page of every
+                    // file, grouped under a per-file header row. The
+                    // header (marker + file name) is clickable and
+                    // collapses that file's rows, so the batch stays
+                    // scannable while each file's detail stays one
+                    // click away. A single-file run keeps the old
+                    // 4-column table exactly as before.
+                    let merged = result
+                        .rotation_by_file
+                        .as_ref()
+                        .filter(|groups| groups.len() > 1);
+                    if let Some(groups) = merged {
+                        ui.add_space(8.0);
+                        aligned_label(ui, rtl, "Rotation results:");
+                        let mut toggle: Option<String> = None;
+                        egui::Grid::new("rotation_results_merged")
+                            .num_columns(5)
+                            .striped(true)
+                            .show(ui, |ui| {
+                                ui.label("Page");
+                                ui.label("File");
+                                ui.label("Final angle");
+                                ui.label("Confidence");
+                                ui.label("Method");
+                                ui.end_row();
+                                for (file_name, rows) in groups {
+                                    let collapsed = self
+                                        .rotation_collapsed_files
+                                        .contains(file_name);
+                                    // ASCII markers only: the geometric
+                                    // glyphs are tofu in the bundled
+                                    // font (M11d font note).
+                                    let marker = if collapsed { ">" } else { "v" };
+                                    if ui.button(marker).clicked() {
+                                        toggle = Some(file_name.clone());
+                                    }
+                                    let header = if collapsed {
+                                        format!(
+                                            "{file_name} ({} pages hidden)",
+                                            rows.len()
+                                        )
+                                    } else {
+                                        file_name.clone()
+                                    };
+                                    if ui.button(header).clicked() {
+                                        toggle = Some(file_name.clone());
+                                    }
+                                    ui.label("");
+                                    ui.label("");
+                                    ui.label("");
+                                    ui.end_row();
+                                    if collapsed {
+                                        continue;
+                                    }
+                                    for row in rows {
+                                        ui.label(row.page.to_string());
+                                        ui.label(file_name.clone());
+                                        ui.label(format!("{}°", row.rotation));
+                                        ui.label(match row.confidence {
+                                            Some(c) => format!("{c:.2}"),
+                                            None => "—".to_string(),
+                                        });
+                                        ui.label(rotation_method_label(row.method));
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        if let Some(name) = toggle {
+                            if !self.rotation_collapsed_files.remove(&name) {
+                                self.rotation_collapsed_files.insert(name);
+                            }
+                        }
+                    } else if let Some(rows) = &result.rotation_results {
                         ui.add_space(8.0);
                         aligned_label(ui, rtl, "Rotation results:");
                         egui::Grid::new("rotation_results")
