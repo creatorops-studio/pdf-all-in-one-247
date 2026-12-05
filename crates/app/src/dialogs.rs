@@ -61,13 +61,28 @@ fn block_on<F: Future>(future: F) -> F::Output {
 /// receiver for the result: `Some(paths)` when files were chosen,
 /// `None` when the user cancelled the dialog. The returned `Pin<Box<...>>`
 /// dance is avoided by keeping the future on the worker thread only.
+/// Filter labels are English; use [`pick_pdf_files_async_in`] for a
+/// localised picker.
 pub fn pick_pdf_files_async() -> Receiver<Option<Vec<PathBuf>>> {
+    pick_pdf_files_async_in(crate::i18n::Language::English)
+}
+
+/// Open the native multi-file picker with filter labels in `lang`
+/// (M11f): ("PDF files", "All files") localised. Same hand-rolled
+/// `block_on` pattern and result shape as [`pick_pdf_files_async`].
+///
+/// NOTE (M11f): the UI still calls [`pick_pdf_files_async`]
+/// (English) until the final M11 worker wires `App::language()`
+/// through here — that call site lives in `app.rs`, outside this
+/// milestone's file zone.
+pub fn pick_pdf_files_async_in(lang: crate::i18n::Language) -> Receiver<Option<Vec<PathBuf>>> {
     let (tx, rx) = channel::<Option<Vec<PathBuf>>>();
+    let (pdf_label, all_label) = crate::i18n::dialog_filter_labels(lang);
     thread::spawn(move || {
         let future = async {
             rfd::AsyncFileDialog::new()
-                .add_filter("PDF files", &["pdf"])
-                .add_filter("All files", &["*"])
+                .add_filter(pdf_label, &["pdf"])
+                .add_filter(all_label, &["*"])
                 .pick_files()
                 .await
         };

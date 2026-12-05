@@ -34,6 +34,8 @@
 //! equal text-match tier, favourites rank above used tools, which rank
 //! above unused ones; boosting never hides a better text match.
 
+use crate::i18n::{self, Language};
+
 /// One tool in the registry.
 #[derive(Debug, Clone, Copy)]
 pub struct Tool {
@@ -774,6 +776,55 @@ pub fn tool_by_id(id: &str) -> Option<&'static Tool> {
 }
 
 // ---------------------------------------------------------------------------
+// Localised views (M11f)
+// ---------------------------------------------------------------------------
+//
+// The registry itself stays the English source of truth for search
+// (matching runs on the English names plus the keyword/synonym keys,
+// which already include Vietnamese search words). The functions
+// below render the registry in the UI language, from the
+// `i18n::RegistryStrings` table. Every accessor falls back to the
+// registry's English value for an unknown id/category/heading, so a
+// caller never has to handle `None` — and the English fallback is
+// exactly what the UI showed before M11f.
+
+/// Localised display strings for one tool, or `None` for an unknown id.
+pub fn tool_text_in(lang: Language, tool_id: &str) -> Option<&'static i18n::ToolText> {
+    i18n::tool_text(lang, tool_id)
+}
+
+/// Localised display name of a tool (English fallback).
+pub fn localized_name(lang: Language, tool: &Tool) -> &'static str {
+    tool_text_in(lang, tool.id).map_or(tool.name, |t| t.name)
+}
+
+/// Localised one-line description of a tool (English fallback).
+pub fn localized_one_line(lang: Language, tool: &Tool) -> &'static str {
+    tool_text_in(lang, tool.id).map_or(tool.one_line, |t| t.one_line)
+}
+
+/// Localised task sentence of a tool (English fallback).
+pub fn localized_task_sentence(lang: Language, tool: &Tool) -> &'static str {
+    tool_text_in(lang, tool.id).map_or(tool.task_sentence, |t| t.task_sentence)
+}
+
+/// Localised Run-button label of a tool (English fallback).
+pub fn localized_run_label(lang: Language, tool: &Tool) -> &'static str {
+    tool_text_in(lang, tool.id).map_or(tool.run_label, |t| t.run_label)
+}
+
+/// Localised name of a browse category (English fallback).
+/// `category_en` is the English name as stored in the registry.
+pub fn localized_category(lang: Language, category_en: &'static str) -> &'static str {
+    i18n::category_name(lang, category_en).unwrap_or(category_en)
+}
+
+/// Localised palette heading (English fallback).
+pub fn localized_palette_heading(lang: Language, heading_en: &'static str) -> &'static str {
+    i18n::palette_heading(lang, heading_en).unwrap_or(heading_en)
+}
+
+// ---------------------------------------------------------------------------
 // Matching helpers (ui-spec §3.4)
 // ---------------------------------------------------------------------------
 
@@ -1182,6 +1233,18 @@ pub fn search_tools_grouped(
     used: &[&str],
     favourites: &[&str],
 ) -> Vec<SearchGroup> {
+    search_tools_grouped_in(query, max, used, favourites, Language::English)
+}
+
+/// Grouped palette search for a typed query, with headings in `lang`
+/// (M11f). See [`search_tools_grouped`] for the grouping rules.
+pub fn search_tools_grouped_in(
+    query: &str,
+    max: usize,
+    used: &[&str],
+    favourites: &[&str],
+    lang: Language,
+) -> Vec<SearchGroup> {
     let folded = fold(query.trim());
     if folded.is_empty() {
         return Vec::new();
@@ -1224,10 +1287,16 @@ pub fn search_tools_grouped(
                 .collect();
             if !to_pdf.is_empty() && !from_pdf.is_empty() {
                 format_grouped = true;
-                push_group(&mut groups, "to PDF", to_pdf, &mut remaining, &mut shown);
                 push_group(
                     &mut groups,
-                    "from PDF",
+                    localized_palette_heading(lang, "to PDF"),
+                    to_pdf,
+                    &mut remaining,
+                    &mut shown,
+                );
+                push_group(
+                    &mut groups,
+                    localized_palette_heading(lang, "from PDF"),
                     from_pdf,
                     &mut remaining,
                     &mut shown,
@@ -1245,7 +1314,13 @@ pub fn search_tools_grouped(
             .iter()
             .filter(|t| t.category == category && !shown.contains(&t.id))
             .collect();
-        push_group(&mut groups, category, cat_tools, &mut remaining, &mut shown);
+        push_group(
+            &mut groups,
+            localized_category(lang, category),
+            cat_tools,
+            &mut remaining,
+            &mut shown,
+        );
         if remaining == 0 {
             break;
         }
@@ -1267,6 +1342,16 @@ pub fn empty_query_groups(
     favourites: &[&str],
     recently_used: &[&str],
 ) -> Vec<(&'static str, Vec<&'static Tool>)> {
+    empty_query_groups_in(favourites, recently_used, Language::English)
+}
+
+/// Empty-query palette groups, with headings in `lang` (M11f).
+/// See [`empty_query_groups`] for the grouping rules.
+pub fn empty_query_groups_in(
+    favourites: &[&str],
+    recently_used: &[&str],
+    lang: Language,
+) -> Vec<(&'static str, Vec<&'static Tool>)> {
     let mut groups: Vec<(&'static str, Vec<&'static Tool>)> = Vec::new();
     let favs: Vec<&'static Tool> = favourites
         .iter()
@@ -1274,7 +1359,7 @@ pub fn empty_query_groups(
         .take(6)
         .collect();
     if !favs.is_empty() {
-        groups.push(("Favourites", favs.clone()));
+        groups.push((localized_palette_heading(lang, "Favourites"), favs.clone()));
     }
     let recents: Vec<&'static Tool> = recently_used
         .iter()
@@ -1283,13 +1368,13 @@ pub fn empty_query_groups(
         .take(6)
         .collect();
     if !recents.is_empty() {
-        groups.push(("Recently used", recents));
+        groups.push((localized_palette_heading(lang, "Recently used"), recents));
     }
     let popular: Vec<&'static Tool> = MOST_POPULAR
         .iter()
         .filter_map(|id| tool_by_id(id))
         .collect();
-    groups.push(("Most Popular", popular));
+    groups.push((localized_palette_heading(lang, "Most Popular"), popular));
     groups
 }
 
@@ -1847,5 +1932,119 @@ mod tests {
         // Sanity: "gop" (Vietnamese key for Merge) is a search hit,
         // so suggestions are not needed for it.
         assert!(search_tools("gop", 8).iter().any(|t| t.id == "T-ORG-01"));
+    }
+
+    /// M11f: every tool renders a complete, non-empty localised name /
+    /// one-line / task sentence / run label in every language, and the
+    /// English rendering is exactly the registry row.
+    #[test]
+    fn localized_tool_text_complete() {
+        use crate::i18n::Language;
+        for tool in TOOLS {
+            for lang in [Language::English, Language::Arabic, Language::German] {
+                assert_eq!(
+                    localized_name(lang, tool),
+                    tool_text_in(lang, tool.id).unwrap().name
+                );
+                assert_eq!(
+                    localized_one_line(lang, tool),
+                    tool_text_in(lang, tool.id).unwrap().one_line
+                );
+                assert_eq!(
+                    localized_task_sentence(lang, tool),
+                    tool_text_in(lang, tool.id).unwrap().task_sentence
+                );
+                assert_eq!(
+                    localized_run_label(lang, tool),
+                    tool_text_in(lang, tool.id).unwrap().run_label
+                );
+            }
+            assert_eq!(localized_name(Language::English, tool), tool.name);
+            assert_eq!(localized_one_line(Language::English, tool), tool.one_line);
+            assert_eq!(
+                localized_task_sentence(Language::English, tool),
+                tool.task_sentence
+            );
+            assert_eq!(localized_run_label(Language::English, tool), tool.run_label);
+            // Arabic and German names are real translations, not the
+            // English name copied over.
+            assert_ne!(
+                localized_name(Language::Arabic, tool),
+                tool.name,
+                "{}: Arabic name is still English",
+                tool.id
+            );
+            assert_ne!(
+                localized_name(Language::German, tool),
+                tool.name,
+                "{}: German name is still English",
+                tool.id
+            );
+        }
+        assert!(tool_text_in(Language::English, "T-XXX-99").is_none());
+    }
+
+    /// M11f: palette headings localise; the English `_in` variants
+    /// return exactly what the old functions returned.
+    #[test]
+    fn localized_palette_headings() {
+        use crate::i18n::Language;
+        // Format grouping ("pdf" matches both directions): headings
+        // are translated, tools identical to the English call.
+        let en = search_tools_grouped("pdf", 8, &[], &[]);
+        let ar = search_tools_grouped_in("pdf", 8, &[], &[], Language::Arabic);
+        let de = search_tools_grouped_in("pdf", 8, &[], &[], Language::German);
+        assert_eq!(en.len(), ar.len());
+        assert_eq!(en.len(), de.len());
+        for (group_en, group_ar, group_de) in en
+            .iter()
+            .zip(ar.iter())
+            .zip(de.iter())
+            .map(|((a, b), c)| (a, b, c))
+        {
+            assert_eq!(ids(&group_en.tools), ids(&group_ar.tools));
+            assert_eq!(ids(&group_en.tools), ids(&group_de.tools));
+        }
+        assert_eq!(ar[0].heading, "إلى PDF");
+        assert_eq!(ar[1].heading, "من PDF");
+        assert_eq!(de[0].heading, "in PDF");
+        assert_eq!(de[1].heading, "aus PDF");
+        // Category group heading localises too: "organize" matches
+        // the "Organize Pages" category, and the plain group leaves
+        // slots for the category group (its unshown tools).
+        let ar_cat = search_tools_grouped_in("organize", 8, &[], &[], Language::Arabic);
+        let cat_headings: Vec<&str> = ar_cat
+            .iter()
+            .map(|g| g.heading)
+            .filter(|h| !h.is_empty())
+            .collect();
+        assert!(
+            cat_headings.contains(&"تنظيم الصفحات"),
+            "headings: {cat_headings:?}"
+        );
+        // Empty-query groups: same tools, translated headings.
+        let en_empty = empty_query_groups(&["T-ORG-01"], &["T-CMP-01"]);
+        let ar_empty = empty_query_groups_in(&["T-ORG-01"], &["T-CMP-01"], Language::Arabic);
+        assert_eq!(en_empty.len(), ar_empty.len());
+        for ((heading_en, tools_en), (heading_ar, tools_ar)) in en_empty.iter().zip(ar_empty.iter())
+        {
+            assert_eq!(ids(tools_en), ids(tools_ar));
+            assert_ne!(
+                heading_en, heading_ar,
+                "heading {heading_en} not translated"
+            );
+        }
+        assert_eq!(ar_empty[0].0, "المفضلة");
+        assert_eq!(ar_empty[1].0, "المستخدمة مؤخراً");
+        assert_eq!(ar_empty[2].0, "الأكثر استخداماً");
+        // Unknown category/heading falls back to the English input.
+        assert_eq!(
+            localized_category(Language::Arabic, "No Such Category"),
+            "No Such Category"
+        );
+        assert_eq!(
+            localized_palette_heading(Language::German, "No Such Heading"),
+            "No Such Heading"
+        );
     }
 }

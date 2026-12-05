@@ -313,30 +313,22 @@ pub fn strings(lang: Language) -> &'static Strings {
     }
 }
 
-/// Localised display name + one-line for a tool on the tested screens.
+/// Localised display name + one-line for a tool.
 ///
-/// Only the six Most Popular tools are localised in this spike (they are
-/// what Home and the Merge page render). Any other tool falls back to
-/// the registry's English name/one-line — a spike limitation, not a
-/// translation decision (see module docs).
+/// M11f: every registry tool is localised (all 22), not just the six
+/// Most Popular ones of the spike. Returns `None` for an unknown id;
+/// callers fall back to the registry's English name/one-line.
 pub fn tool_display(lang: Language, tool_id: &str) -> Option<(&'static str, &'static str)> {
-    let table = strings(lang).popular;
-    let popular_ids = crate::registry::MOST_POPULAR;
-    popular_ids
-        .iter()
-        .position(|id| *id == tool_id)
-        .map(|i| table[i])
+    tool_text(lang, tool_id).map(|t| (t.name, t.one_line))
 }
 
-/// Localised Run-button label for a tool page. Only Merge is localised
-/// in this spike; other tools use the registry's English `run_label`.
+/// Localised Run-button label for a tool page.
+///
+/// M11f: every registry tool is localised (all 22). Returns `None`
+/// for an unknown id; callers fall back to the registry's English
+/// `run_label`.
 pub fn run_label(lang: Language, tool_id: &str) -> Option<&'static str> {
-    match (lang, tool_id) {
-        (Language::Arabic, "T-ORG-01") | (Language::German, "T-ORG-01") => {
-            Some(strings(lang).run_merge)
-        }
-        _ => None,
-    }
+    tool_text(lang, tool_id).map(|t| t.run_label)
 }
 
 /// "N files added — K more needed before you can run" as ONE sentence
@@ -457,6 +449,1170 @@ pub fn working_text(lang: Language, percent: u32) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// M11f — full-registry, job and dialog strings
+// ---------------------------------------------------------------------------
+//
+// Boss decision (M11f): translate EVERYTHING — all 182 counted
+// positions, including tool and category names, not just the 14 new
+// strings of M11. The Arabic and German rows below were composed
+// fresh for this application (clean-room: nothing copied from any
+// existing application's locale files). The English rows repeat this
+// repo's own wording verbatim.
+//
+// Where an English string already had a spike translation
+// (`Strings.popular`, `Strings.chips`, `Strings.run_merge`), the
+// M11f row reuses that translation verbatim, so one English string
+// never renders two different ways.
+//
+// What is NOT translated here, deliberately:
+// * registry search keys (`keywords`, `synonyms`, file-type lists):
+//   they are matching data, not display strings — they already
+//   include Vietnamese search words and work in every UI language.
+// * engine notes that ride inside a job note (`pdf-core` outcome
+//   notes such as "no reduction was possible", per-file image
+//   failure reasons, the OCR strength name): those strings live in
+//   `pdf-core`, outside this milestone's app-crate scope, and are
+//   appended verbatim after the translated sentence.
+
+/// Localised display strings for one registry tool: name, one-line,
+/// task sentence and Run-button label, in one language.
+#[derive(Debug, Clone, Copy)]
+pub struct ToolText {
+    pub name: &'static str,
+    pub one_line: &'static str,
+    pub task_sentence: &'static str,
+    pub run_label: &'static str,
+}
+
+/// Localised registry strings: all 22 tools plus the palette
+/// headings that are not already in [`Strings`]. Category names
+/// reuse `Strings.categories` (same order as
+/// `registry::CATEGORIES`) and the "Most Popular" heading reuses
+/// `Strings.popular_heading`, so they are not duplicated here.
+pub struct RegistryStrings {
+    /// (tool id, localised text) for all 22 registry tools, in
+    /// registry order.
+    pub tools: [(&'static str, ToolText); 22],
+    /// "to PDF" direction heading (ui-spec §3.2).
+    pub heading_to_pdf: &'static str,
+    /// "from PDF" direction heading (ui-spec §3.2).
+    pub heading_from_pdf: &'static str,
+    /// Empty-query palette heading: Favourites (ui-spec §3.6).
+    pub heading_favourites: &'static str,
+    /// Empty-query palette heading: Recently used (ui-spec §3.6).
+    pub heading_recently_used: &'static str,
+}
+
+const REGISTRY_EN: RegistryStrings = RegistryStrings {
+    tools: [
+        (
+            "T-ORG-01",
+            ToolText {
+                name: "Merge PDF",
+                one_line: "Combine several PDFs into one document, in the order you choose.",
+                task_sentence: "Combine PDFs into one",
+                run_label: "Merge PDFs",
+            },
+        ),
+        (
+            "T-CMP-01",
+            ToolText {
+                name: "Compress PDF",
+                one_line: "Make a PDF smaller so it is easier to send or store.",
+                task_sentence: "Make a PDF smaller",
+                run_label: "Compress PDF",
+            },
+        ),
+        (
+            "T-ORG-02",
+            ToolText {
+                name: "Split PDF",
+                one_line: "Split one PDF into separate pages or page ranges.",
+                task_sentence: "Split a PDF into pages",
+                run_label: "Split PDF",
+            },
+        ),
+        (
+            "T-CFP-07",
+            ToolText {
+                name: "PDF to Word",
+                one_line: "Turn a PDF into an editable Word document.",
+                task_sentence: "Turn a PDF into Word",
+                run_label: "Convert to Word",
+            },
+        ),
+        (
+            "T-C2P-04",
+            ToolText {
+                name: "JPG to PDF",
+                one_line: "Turn JPG images into a PDF document.",
+                task_sentence: "Turn JPG images into a PDF",
+                run_label: "Convert to PDF",
+            },
+        ),
+        (
+            "T-EDT-01",
+            ToolText {
+                name: "Edit PDF",
+                one_line: "Open a PDF to read it and mark it up.",
+                task_sentence: "Edit a PDF",
+                run_label: "Open Editor",
+            },
+        ),
+        (
+            "T-C2P-01",
+            ToolText {
+                name: "Word to PDF",
+                one_line: "Turn a Word document into a PDF.",
+                task_sentence: "Turn Word into a PDF",
+                run_label: "Convert to PDF",
+            },
+        ),
+        (
+            "T-EDT-07",
+            ToolText {
+                name: "Sign PDF",
+                one_line: "Add a visible signature to a PDF.",
+                task_sentence: "Sign a PDF",
+                run_label: "Sign PDF",
+            },
+        ),
+        (
+            "T-ORG-09",
+            ToolText {
+                name: "Rotate PDF",
+                one_line: "Turn the pages of a PDF to the right way up.",
+                task_sentence: "Rotate a PDF",
+                run_label: "Rotate PDF",
+            },
+        ),
+        (
+            "T-CFP-01",
+            ToolText {
+                name: "PDF to JPG",
+                one_line: "Turn PDF pages into JPG images.",
+                task_sentence: "Turn a PDF into JPG images",
+                run_label: "Convert to JPG",
+            },
+        ),
+        (
+            "T-CFP-12",
+            ToolText {
+                name: "PDF to Text",
+                one_line: "Pull the plain text out of a PDF.",
+                task_sentence: "Get the text out of a PDF",
+                run_label: "Extract Text",
+            },
+        ),
+        (
+            "T-OCR-01",
+            ToolText {
+                name: "OCR PDF",
+                one_line: "Make scanned pages searchable by recognising their text.",
+                task_sentence: "Make a scanned PDF searchable",
+                run_label: "Run OCR",
+            },
+        ),
+        (
+            "T-ORG-03",
+            ToolText {
+                name: "PDF Multi Tool",
+                one_line: "Merge, split, reorder, rotate, delete, duplicate and extract pages in one place.",
+                task_sentence: "Fix up pages in one place",
+                run_label: "Organize Pages",
+            },
+        ),
+        (
+            "T-ORG-04",
+            ToolText {
+                name: "Duplicate & Organize",
+                one_line: "Copy pages, put them in the order you want, and remove the ones you do not need.",
+                task_sentence: "Copy and reorder pages",
+                run_label: "Organize Pages",
+            },
+        ),
+        (
+            "T-SEC-01",
+            ToolText {
+                name: "Protect PDF",
+                one_line: "Lock a PDF with a password so only people who know it can open it.",
+                task_sentence: "Lock a PDF with a password",
+                run_label: "Protect PDF",
+            },
+        ),
+        (
+            "T-SEC-02",
+            ToolText {
+                name: "Unlock PDF",
+                one_line: "Remove the open password from a PDF you already know the password for.",
+                task_sentence: "Remove a PDF password",
+                run_label: "Unlock PDF",
+            },
+        ),
+        (
+            "T-C2P-11",
+            ToolText {
+                name: "Images to PDF",
+                one_line: "Build one PDF from a set of images, even in mixed formats.",
+                task_sentence: "Turn a set of images into one PDF",
+                run_label: "Convert to PDF",
+            },
+        ),
+        (
+            "T-CFP-02",
+            ToolText {
+                name: "PDF to PNG",
+                one_line: "Save each page of a PDF as a PNG image.",
+                task_sentence: "Save PDF pages as PNG images",
+                run_label: "Convert to PNG",
+            },
+        ),
+        (
+            "T-CFP-03",
+            ToolText {
+                name: "PDF to WebP",
+                one_line: "Save each page of a PDF as a WebP image.",
+                task_sentence: "Save PDF pages as WebP images",
+                run_label: "Convert to WebP",
+            },
+        ),
+        (
+            "T-CFP-04",
+            ToolText {
+                name: "PDF to BMP",
+                one_line: "Save each page of a PDF as a BMP image.",
+                task_sentence: "Save PDF pages as BMP images",
+                run_label: "Convert to BMP",
+            },
+        ),
+        (
+            "T-CFP-05",
+            ToolText {
+                name: "PDF to TIFF",
+                one_line: "Save each page of a PDF as a TIFF image.",
+                task_sentence: "Save PDF pages as TIFF images",
+                run_label: "Convert to TIFF",
+            },
+        ),
+        (
+            "T-CFP-06",
+            ToolText {
+                name: "PDF to SVG",
+                one_line: "Save each page of a PDF as a scalable vector graphic.",
+                task_sentence: "Save PDF pages as SVG graphics",
+                run_label: "Convert to SVG",
+            },
+        ),
+    ],
+    heading_to_pdf: "to PDF",
+    heading_from_pdf: "from PDF",
+    heading_favourites: "Favourites",
+    heading_recently_used: "Recently used",
+};
+
+const REGISTRY_AR: RegistryStrings = RegistryStrings {
+    tools: [
+        (
+            "T-ORG-01",
+            ToolText {
+                name: "دمج PDF",
+                one_line: "اجمع عدة ملفات PDF في مستند واحد بالترتيب الذي تختاره.",
+                task_sentence: "ادمج ملفات PDF في ملف واحد",
+                run_label: "دمج ملفات PDF",
+            },
+        ),
+        (
+            "T-CMP-01",
+            ToolText {
+                name: "ضغط PDF",
+                one_line: "اجعل ملف PDF أصغر ليسهل إرساله أو تخزينه.",
+                task_sentence: "اجعل ملف PDF أصغر",
+                run_label: "ضغط PDF",
+            },
+        ),
+        (
+            "T-ORG-02",
+            ToolText {
+                name: "تقسيم PDF",
+                one_line: "قسّم ملف PDF واحداً إلى صفحات أو نطاقات منفصلة.",
+                task_sentence: "قسّم ملف PDF إلى صفحات",
+                run_label: "تقسيم PDF",
+            },
+        ),
+        (
+            "T-CFP-07",
+            ToolText {
+                name: "PDF إلى Word",
+                one_line: "حوّل ملف PDF إلى مستند Word قابل للتحرير.",
+                task_sentence: "حوّل PDF إلى Word",
+                run_label: "التحويل إلى Word",
+            },
+        ),
+        (
+            "T-C2P-04",
+            ToolText {
+                name: "JPG إلى PDF",
+                one_line: "حوّل صور JPG إلى مستند PDF.",
+                task_sentence: "حوّل صور JPG إلى PDF",
+                run_label: "التحويل إلى PDF",
+            },
+        ),
+        (
+            "T-EDT-01",
+            ToolText {
+                name: "تحرير PDF",
+                one_line: "افتح ملف PDF لقراءته وإضافة ملاحظات إليه.",
+                task_sentence: "حرّر ملف PDF",
+                run_label: "فتح المحرر",
+            },
+        ),
+        (
+            "T-C2P-01",
+            ToolText {
+                name: "Word إلى PDF",
+                one_line: "حوّل مستند Word إلى PDF.",
+                task_sentence: "حوّل Word إلى PDF",
+                run_label: "التحويل إلى PDF",
+            },
+        ),
+        (
+            "T-EDT-07",
+            ToolText {
+                name: "توقيع PDF",
+                one_line: "أضف توقيعاً مرئياً إلى ملف PDF.",
+                task_sentence: "وقّع ملف PDF",
+                run_label: "توقيع PDF",
+            },
+        ),
+        (
+            "T-ORG-09",
+            ToolText {
+                name: "تدوير PDF",
+                one_line: "أدر صفحات ملف PDF إلى الاتجاه الصحيح.",
+                task_sentence: "دوّر ملف PDF",
+                run_label: "تدوير PDF",
+            },
+        ),
+        (
+            "T-CFP-01",
+            ToolText {
+                name: "PDF إلى JPG",
+                one_line: "حوّل صفحات PDF إلى صور JPG.",
+                task_sentence: "حوّل PDF إلى صور JPG",
+                run_label: "التحويل إلى JPG",
+            },
+        ),
+        (
+            "T-CFP-12",
+            ToolText {
+                name: "PDF إلى نص",
+                one_line: "استخرج النص العادي من ملف PDF.",
+                task_sentence: "استخرج النص من ملف PDF",
+                run_label: "استخراج النص",
+            },
+        ),
+        (
+            "T-OCR-01",
+            ToolText {
+                name: "التعرف الضوئي على PDF",
+                one_line: "اجعل الصفحات الممسوحة قابلة للبحث بالتعرف على نصها.",
+                task_sentence: "اجعل ملف PDF الممسوح قابلاً للبحث",
+                run_label: "تشغيل التعرف الضوئي",
+            },
+        ),
+        (
+            "T-ORG-03",
+            ToolText {
+                name: "أداة PDF المتعددة",
+                one_line: "ادمج الصفحات وقسّمها وأعد ترتيبها ودوّرها واحذفها وكرّرها واستخرجها في مكان واحد.",
+                task_sentence: "رتّب الصفحات في مكان واحد",
+                run_label: "تنظيم الصفحات",
+            },
+        ),
+        (
+            "T-ORG-04",
+            ToolText {
+                name: "التكرار والتنظيم",
+                one_line: "انسخ الصفحات ورتّبها بالترتيب الذي تريده وأزل الصفحات التي لا تحتاج إليها.",
+                task_sentence: "انسخ الصفحات وأعد ترتيبها",
+                run_label: "تنظيم الصفحات",
+            },
+        ),
+        (
+            "T-SEC-01",
+            ToolText {
+                name: "حماية PDF",
+                one_line: "اقفل ملف PDF بكلمة مرور بحيث لا يفتحه إلا من يعرفها.",
+                task_sentence: "اقفل ملف PDF بكلمة مرور",
+                run_label: "حماية PDF",
+            },
+        ),
+        (
+            "T-SEC-02",
+            ToolText {
+                name: "إلغاء قفل PDF",
+                one_line: "أزل كلمة مرور الفتح من ملف PDF تعرف كلمة مروره.",
+                task_sentence: "أزل كلمة مرور PDF",
+                run_label: "إلغاء قفل PDF",
+            },
+        ),
+        (
+            "T-C2P-11",
+            ToolText {
+                name: "الصور إلى PDF",
+                one_line: "أنشئ ملف PDF واحداً من مجموعة صور، حتى بتنسيقات مختلطة.",
+                task_sentence: "حوّل مجموعة صور إلى ملف PDF واحد",
+                run_label: "التحويل إلى PDF",
+            },
+        ),
+        (
+            "T-CFP-02",
+            ToolText {
+                name: "PDF إلى PNG",
+                one_line: "احفظ كل صفحة من ملف PDF كصورة PNG.",
+                task_sentence: "احفظ صفحات PDF كصور PNG",
+                run_label: "التحويل إلى PNG",
+            },
+        ),
+        (
+            "T-CFP-03",
+            ToolText {
+                name: "PDF إلى WebP",
+                one_line: "احفظ كل صفحة من ملف PDF كصورة WebP.",
+                task_sentence: "احفظ صفحات PDF كصور WebP",
+                run_label: "التحويل إلى WebP",
+            },
+        ),
+        (
+            "T-CFP-04",
+            ToolText {
+                name: "PDF إلى BMP",
+                one_line: "احفظ كل صفحة من ملف PDF كصورة BMP.",
+                task_sentence: "احفظ صفحات PDF كصور BMP",
+                run_label: "التحويل إلى BMP",
+            },
+        ),
+        (
+            "T-CFP-05",
+            ToolText {
+                name: "PDF إلى TIFF",
+                one_line: "احفظ كل صفحة من ملف PDF كصورة TIFF.",
+                task_sentence: "احفظ صفحات PDF كصور TIFF",
+                run_label: "التحويل إلى TIFF",
+            },
+        ),
+        (
+            "T-CFP-06",
+            ToolText {
+                name: "PDF إلى SVG",
+                one_line: "احفظ كل صفحة من ملف PDF كرسم متجهي قابل للتوسيع.",
+                task_sentence: "احفظ صفحات PDF كرسوم SVG",
+                run_label: "التحويل إلى SVG",
+            },
+        ),
+    ],
+    heading_to_pdf: "إلى PDF",
+    heading_from_pdf: "من PDF",
+    heading_favourites: "المفضلة",
+    heading_recently_used: "المستخدمة مؤخراً",
+};
+
+const REGISTRY_DE: RegistryStrings = RegistryStrings {
+    tools: [
+        (
+            "T-ORG-01",
+            ToolText {
+                name: "PDF-Dateien zusammenführen",
+                one_line: "Mehrere PDF-Dokumente in der von Ihnen gewählten Reihenfolge zu einem einzigen Dokument zusammenführen.",
+                task_sentence: "PDF-Dateien zu einer Datei zusammenführen",
+                run_label: "PDF-Dateien zusammenführen",
+            },
+        ),
+        (
+            "T-CMP-01",
+            ToolText {
+                name: "PDF-Datei komprimieren",
+                one_line: "Verkleinern Sie eine PDF-Datei, damit sie sich leichter versenden oder speichern lässt.",
+                task_sentence: "PDF-Datei verkleinern",
+                run_label: "PDF-Datei komprimieren",
+            },
+        ),
+        (
+            "T-ORG-02",
+            ToolText {
+                name: "PDF-Datei aufteilen",
+                one_line: "Teilen Sie eine PDF-Datei in einzelne Seiten oder Seitenbereiche auf.",
+                task_sentence: "PDF-Datei in Seiten aufteilen",
+                run_label: "PDF-Datei aufteilen",
+            },
+        ),
+        (
+            "T-CFP-07",
+            ToolText {
+                name: "PDF in Word umwandeln",
+                one_line: "Wandeln Sie eine PDF-Datei in ein bearbeitbares Word-Dokument um.",
+                task_sentence: "PDF-Datei in Word umwandeln",
+                run_label: "In Word umwandeln",
+            },
+        ),
+        (
+            "T-C2P-04",
+            ToolText {
+                name: "JPG in PDF umwandeln",
+                one_line: "Wandeln Sie JPG-Bilder in ein PDF-Dokument um.",
+                task_sentence: "JPG-Bilder in PDF umwandeln",
+                run_label: "In PDF umwandeln",
+            },
+        ),
+        (
+            "T-EDT-01",
+            ToolText {
+                name: "PDF-Datei bearbeiten",
+                one_line: "Öffnen Sie eine PDF-Datei, um sie zu lesen und mit Anmerkungen zu versehen.",
+                task_sentence: "PDF-Datei bearbeiten",
+                run_label: "Editor öffnen",
+            },
+        ),
+        (
+            "T-C2P-01",
+            ToolText {
+                name: "Word in PDF umwandeln",
+                one_line: "Wandeln Sie ein Word-Dokument in eine PDF-Datei um.",
+                task_sentence: "Word in PDF umwandeln",
+                run_label: "In PDF umwandeln",
+            },
+        ),
+        (
+            "T-EDT-07",
+            ToolText {
+                name: "PDF-Dokument unterschreiben",
+                one_line: "Fügen Sie einer PDF-Datei eine sichtbare Unterschrift hinzu.",
+                task_sentence: "PDF-Dokument unterschreiben",
+                run_label: "PDF unterschreiben",
+            },
+        ),
+        (
+            "T-ORG-09",
+            ToolText {
+                name: "PDF-Datei drehen",
+                one_line: "Drehen Sie die Seiten einer PDF-Datei in die richtige Ausrichtung.",
+                task_sentence: "PDF-Datei drehen",
+                run_label: "PDF drehen",
+            },
+        ),
+        (
+            "T-CFP-01",
+            ToolText {
+                name: "PDF in JPG umwandeln",
+                one_line: "Wandeln Sie PDF-Seiten in JPG-Bilder um.",
+                task_sentence: "PDF-Datei in JPG-Bilder umwandeln",
+                run_label: "In JPG umwandeln",
+            },
+        ),
+        (
+            "T-CFP-12",
+            ToolText {
+                name: "PDF in Text umwandeln",
+                one_line: "Entnehmen Sie einer PDF-Datei den reinen Text.",
+                task_sentence: "Text aus einer PDF-Datei entnehmen",
+                run_label: "Text extrahieren",
+            },
+        ),
+        (
+            "T-OCR-01",
+            ToolText {
+                name: "OCR für PDF",
+                one_line: "Machen Sie gescannte Seiten durch Texterkennung durchsuchbar.",
+                task_sentence: "Gescannte PDF-Datei durchsuchbar machen",
+                run_label: "OCR ausführen",
+            },
+        ),
+        (
+            "T-ORG-03",
+            ToolText {
+                name: "PDF-Multiwerkzeug",
+                one_line: "Führen Sie Seiten an einem Ort zusammen, teilen Sie sie auf, ordnen Sie sie neu, drehen Sie sie, löschen Sie sie, duplizieren Sie sie und entnehmen Sie sie.",
+                task_sentence: "Seiten an einem Ort ordnen",
+                run_label: "Seiten organisieren",
+            },
+        ),
+        (
+            "T-ORG-04",
+            ToolText {
+                name: "Duplizieren und organisieren",
+                one_line: "Kopieren Sie Seiten, bringen Sie sie in die gewünschte Reihenfolge und entfernen Sie die Seiten, die Sie nicht benötigen.",
+                task_sentence: "Seiten kopieren und neu ordnen",
+                run_label: "Seiten organisieren",
+            },
+        ),
+        (
+            "T-SEC-01",
+            ToolText {
+                name: "PDF-Datei schützen",
+                one_line: "Sperren Sie eine PDF-Datei mit einem Passwort, sodass nur Personen sie öffnen können, die es kennen.",
+                task_sentence: "PDF-Datei mit einem Passwort sperren",
+                run_label: "PDF schützen",
+            },
+        ),
+        (
+            "T-SEC-02",
+            ToolText {
+                name: "PDF-Datei entsperren",
+                one_line: "Entfernen Sie das Öffnungspasswort aus einer PDF-Datei, deren Passwort Sie bereits kennen.",
+                task_sentence: "PDF-Passwort entfernen",
+                run_label: "PDF entsperren",
+            },
+        ),
+        (
+            "T-C2P-11",
+            ToolText {
+                name: "Bilder in PDF umwandeln",
+                one_line: "Erstellen Sie aus mehreren Bildern – auch in gemischten Formaten – eine einzige PDF-Datei.",
+                task_sentence: "Mehrere Bilder in eine PDF-Datei umwandeln",
+                run_label: "In PDF umwandeln",
+            },
+        ),
+        (
+            "T-CFP-02",
+            ToolText {
+                name: "PDF in PNG umwandeln",
+                one_line: "Speichern Sie jede Seite einer PDF-Datei als PNG-Bild.",
+                task_sentence: "PDF-Seiten als PNG-Bilder speichern",
+                run_label: "In PNG umwandeln",
+            },
+        ),
+        (
+            "T-CFP-03",
+            ToolText {
+                name: "PDF in WebP umwandeln",
+                one_line: "Speichern Sie jede Seite einer PDF-Datei als WebP-Bild.",
+                task_sentence: "PDF-Seiten als WebP-Bilder speichern",
+                run_label: "In WebP umwandeln",
+            },
+        ),
+        (
+            "T-CFP-04",
+            ToolText {
+                name: "PDF in BMP umwandeln",
+                one_line: "Speichern Sie jede Seite einer PDF-Datei als BMP-Bild.",
+                task_sentence: "PDF-Seiten als BMP-Bilder speichern",
+                run_label: "In BMP umwandeln",
+            },
+        ),
+        (
+            "T-CFP-05",
+            ToolText {
+                name: "PDF in TIFF umwandeln",
+                one_line: "Speichern Sie jede Seite einer PDF-Datei als TIFF-Bild.",
+                task_sentence: "PDF-Seiten als TIFF-Bilder speichern",
+                run_label: "In TIFF umwandeln",
+            },
+        ),
+        (
+            "T-CFP-06",
+            ToolText {
+                name: "PDF in SVG umwandeln",
+                one_line: "Speichern Sie jede Seite einer PDF-Datei als skalierbare Vektorgrafik.",
+                task_sentence: "PDF-Seiten als SVG-Grafiken speichern",
+                run_label: "In SVG umwandeln",
+            },
+        ),
+    ],
+    heading_to_pdf: "in PDF",
+    heading_from_pdf: "aus PDF",
+    heading_favourites: "Favoriten",
+    heading_recently_used: "Zuletzt verwendet",
+};
+
+/// The registry string table for a language.
+pub fn registry_strings(lang: Language) -> &'static RegistryStrings {
+    match lang {
+        Language::English => &REGISTRY_EN,
+        Language::Arabic => &REGISTRY_AR,
+        Language::German => &REGISTRY_DE,
+    }
+}
+
+/// Localised display strings for one registry tool, or `None` for an
+/// unknown id.
+pub fn tool_text(lang: Language, tool_id: &str) -> Option<&'static ToolText> {
+    registry_strings(lang)
+        .tools
+        .iter()
+        .find(|(id, _)| *id == tool_id)
+        .map(|(_, text)| text)
+}
+
+/// Localised name of one of the six browse categories (ui-spec §2.2).
+/// `category_en` is the English name as stored in the registry.
+/// Returns `None` for an unknown category.
+pub fn category_name(lang: Language, category_en: &str) -> Option<&'static str> {
+    strings(Language::English)
+        .categories
+        .iter()
+        .position(|c| *c == category_en)
+        .map(|i| strings(lang).categories[i])
+}
+
+/// Localised palette heading. `heading_en` is the English heading
+/// produced by the registry (`"to PDF"`, `"from PDF"`,
+/// `"Favourites"`, `"Recently used"`, `"Most Popular"`).
+/// Returns `None` for an unknown heading.
+pub fn palette_heading(lang: Language, heading_en: &str) -> Option<&'static str> {
+    let table = registry_strings(lang);
+    match heading_en {
+        "to PDF" => Some(table.heading_to_pdf),
+        "from PDF" => Some(table.heading_from_pdf),
+        "Favourites" => Some(table.heading_favourites),
+        "Recently used" => Some(table.heading_recently_used),
+        "Most Popular" => Some(strings(lang).popular_heading),
+        _ => None,
+    }
+}
+
+/// Filter labels for the native file picker
+/// (`dialogs::pick_pdf_files_async`): (PDF files, All files).
+pub fn dialog_filter_labels(lang: Language) -> (&'static str, &'static str) {
+    match lang {
+        Language::English => ("PDF files", "All files"),
+        Language::Arabic => ("ملفات PDF", "كل الملفات"),
+        Language::German => ("PDF-Dateien", "Alle Dateien"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Job strings (M11f)
+// ---------------------------------------------------------------------------
+
+/// Every user-facing message template the job runner (`job.rs`) can
+/// produce, in one language. `{}` placeholders are filled by the
+/// runner: a file name, an OS reason, a byte count, a percentage, or
+/// the OCR strength name — values that stay untranslated by nature
+/// (file names, numbers, engine detail).
+///
+/// Notes (`JobOutput.note`) are translated here too, even though the
+/// result panel does not render `note` yet — the gap is recorded in
+/// the M11f coverage report and the final worker's handoff, and the
+/// translations are in place for when rendering lands.
+pub struct JobStrings {
+    /// `"{}" is not a PDF file.` (`{}` = file name)
+    pub not_pdf: &'static str,
+    /// `"{}" could not be read as a PDF (the file may be damaged).`
+    pub unparseable: &'static str,
+    /// `"{}" is password-protected. Add the password to continue.`
+    pub encrypted_no_password: &'static str,
+    /// `"{}" has no password to remove.`
+    pub not_protected: &'static str,
+    /// `OCR is unavailable: {}` (`{}` = engine detail)
+    pub engine_unavailable: &'static str,
+    /// `The password for "{}" is wrong.`
+    pub wrong_password: &'static str,
+    /// `"{}" has no pages.`
+    pub empty_document: &'static str,
+    /// `Could not read or write the file ({}).` (`{}` = OS reason)
+    pub io_error: &'static str,
+    /// `Could not process the file (damaged or unsupported PDF).`
+    pub process_failed: &'static str,
+    /// `The job was cancelled.`
+    pub job_cancelled: &'static str,
+    /// `Could not process "{}" (damaged or unsupported PDF).`
+    pub process_file_failed: &'static str,
+    /// `Could not read "{}".`
+    pub could_not_read_file: &'static str,
+    /// `Could not write "{}": {}.` (`{}` = name, `{}` = OS reason)
+    pub could_not_write_file: &'static str,
+    /// `No input files were provided.`
+    pub no_inputs: &'static str,
+    /// `This tool is not built yet.`
+    pub tool_not_built: &'static str,
+    /// `PDF to Images needs one input file.`
+    pub images_needs_one: &'static str,
+    /// `PDF to Images needs exactly one input file.`
+    pub images_needs_exactly_one: &'static str,
+    /// `PDF to SVG is not built yet — it needs a vector export path.`
+    pub svg_not_built: &'static str,
+    /// `PDF to Text needs one input file.`
+    pub pdf_to_text_needs_one: &'static str,
+    /// `PDF to Text needs exactly one input file.`
+    pub pdf_to_text_needs_exactly_one: &'static str,
+    /// `Compress needs one input file.`
+    pub compress_needs_one: &'static str,
+    /// `Compress needs exactly one input file.`
+    pub compress_needs_exactly_one: &'static str,
+    /// `OCR needs one input file.`
+    pub ocr_needs_one: &'static str,
+    /// `OCR needs exactly one input file.`
+    pub ocr_needs_exactly_one: &'static str,
+    /// `Protect needs one input file.`
+    pub protect_needs_one: &'static str,
+    /// `Protect needs exactly one input file.`
+    pub protect_needs_exactly_one: &'static str,
+    /// `Enter a password to protect this file.`
+    pub enter_protect_password: &'static str,
+    /// `This file is already protected. Enter its current password first.`
+    pub already_protected: &'static str,
+    /// `Unlock needs one input file.`
+    pub unlock_needs_one: &'static str,
+    /// `Unlock needs exactly one input file.`
+    pub unlock_needs_exactly_one: &'static str,
+    /// `Enter the current password to unlock this file.`
+    pub enter_unlock_password: &'static str,
+    /// `Split needs one input file.`
+    pub split_needs_one: &'static str,
+    /// `Split needs exactly one input file.`
+    pub split_needs_exactly_one: &'static str,
+    /// Note: `{} could not be converted ({}).`
+    /// (`{}` = file name, `{}` = engine reason, untranslated)
+    pub image_convert_failed: &'static str,
+    /// Note: `Compressed from {} bytes to {} bytes ({}% smaller).`
+    pub compress_note: &'static str,
+    /// Note: `No page needed recognition — every page already has text.`
+    pub ocr_none_needed: &'static str,
+    /// Note: `The output is password-protected ({}).`
+    /// (`{}` = strength name, e.g. `AES-256`)
+    pub protect_note: &'static str,
+    /// Note: `The output is no longer password-protected.`
+    pub unlock_note: &'static str,
+}
+
+const JOB_EN: JobStrings = JobStrings {
+    not_pdf: "\"{}\" is not a PDF file.",
+    unparseable: "\"{}\" could not be read as a PDF (the file may be damaged).",
+    encrypted_no_password: "\"{}\" is password-protected. Add the password to continue.",
+    not_protected: "\"{}\" has no password to remove.",
+    engine_unavailable: "OCR is unavailable: {}",
+    wrong_password: "The password for \"{}\" is wrong.",
+    empty_document: "\"{}\" has no pages.",
+    io_error: "Could not read or write the file ({}).",
+    process_failed: "Could not process the file (damaged or unsupported PDF).",
+    job_cancelled: "The job was cancelled.",
+    process_file_failed: "Could not process \"{}\" (damaged or unsupported PDF).",
+    could_not_read_file: "Could not read \"{}\".",
+    could_not_write_file: "Could not write \"{}\": {}.",
+    no_inputs: "No input files were provided.",
+    tool_not_built: "This tool is not built yet.",
+    images_needs_one: "PDF to Images needs one input file.",
+    images_needs_exactly_one: "PDF to Images needs exactly one input file.",
+    svg_not_built: "PDF to SVG is not built yet — it needs a vector export path.",
+    pdf_to_text_needs_one: "PDF to Text needs one input file.",
+    pdf_to_text_needs_exactly_one: "PDF to Text needs exactly one input file.",
+    compress_needs_one: "Compress needs one input file.",
+    compress_needs_exactly_one: "Compress needs exactly one input file.",
+    ocr_needs_one: "OCR needs one input file.",
+    ocr_needs_exactly_one: "OCR needs exactly one input file.",
+    protect_needs_one: "Protect needs one input file.",
+    protect_needs_exactly_one: "Protect needs exactly one input file.",
+    enter_protect_password: "Enter a password to protect this file.",
+    already_protected: "This file is already protected. Enter its current password first.",
+    unlock_needs_one: "Unlock needs one input file.",
+    unlock_needs_exactly_one: "Unlock needs exactly one input file.",
+    enter_unlock_password: "Enter the current password to unlock this file.",
+    split_needs_one: "Split needs one input file.",
+    split_needs_exactly_one: "Split needs exactly one input file.",
+    image_convert_failed: "{} could not be converted ({}).",
+    compress_note: "Compressed from {} bytes to {} bytes ({}% smaller).",
+    ocr_none_needed: "No page needed recognition — every page already has text.",
+    protect_note: "The output is password-protected ({}).",
+    unlock_note: "The output is no longer password-protected.",
+};
+
+const JOB_AR: JobStrings = JobStrings {
+    not_pdf: "\"{}\" ليس ملف PDF.",
+    unparseable: "تعذّرت قراءة \"{}\" كملف PDF (قد يكون الملف تالفاً).",
+    encrypted_no_password: "\"{}\" محمي بكلمة مرور. أضف كلمة المرور للمتابعة.",
+    not_protected: "\"{}\" ليس له كلمة مرور لإزالتها.",
+    engine_unavailable: "التعرف الضوئي غير متاح: {}",
+    wrong_password: "كلمة المرور الخاصة بـ \"{}\" غير صحيحة.",
+    empty_document: "\"{}\" لا يحتوي على صفحات.",
+    io_error: "تعذّرت قراءة الملف أو كتابته ({}).",
+    process_failed: "تعذّرت معالجة الملف (ملف PDF تالف أو غير مدعوم).",
+    job_cancelled: "تم إلغاء المهمة.",
+    process_file_failed: "تعذّرت معالجة \"{}\" (ملف PDF تالف أو غير مدعوم).",
+    could_not_read_file: "تعذّرت قراءة \"{}\".",
+    could_not_write_file: "تعذّرت كتابة \"{}\": {}.",
+    no_inputs: "لم يتم تقديم أي ملفات إدخال.",
+    tool_not_built: "هذه الأداة غير مبنية بعد.",
+    images_needs_one: "تحويل PDF إلى صور يحتاج إلى ملف إدخال واحد.",
+    images_needs_exactly_one: "تحويل PDF إلى صور يحتاج إلى ملف إدخال واحد بالضبط.",
+    svg_not_built: "تحويل PDF إلى SVG غير مبني بعد — يحتاج إلى مسار تصدير متجهي.",
+    pdf_to_text_needs_one: "تحويل PDF إلى نص يحتاج إلى ملف إدخال واحد.",
+    pdf_to_text_needs_exactly_one: "تحويل PDF إلى نص يحتاج إلى ملف إدخال واحد بالضبط.",
+    compress_needs_one: "الضغط يحتاج إلى ملف إدخال واحد.",
+    compress_needs_exactly_one: "الضغط يحتاج إلى ملف إدخال واحد بالضبط.",
+    ocr_needs_one: "التعرف الضوئي يحتاج إلى ملف إدخال واحد.",
+    ocr_needs_exactly_one: "التعرف الضوئي يحتاج إلى ملف إدخال واحد بالضبط.",
+    protect_needs_one: "الحماية تحتاج إلى ملف إدخال واحد.",
+    protect_needs_exactly_one: "الحماية تحتاج إلى ملف إدخال واحد بالضبط.",
+    enter_protect_password: "أدخل كلمة مرور لحماية هذا الملف.",
+    already_protected: "هذا الملف محمي بالفعل. أدخل كلمة مروره الحالية أولاً.",
+    unlock_needs_one: "إلغاء القفل يحتاج إلى ملف إدخال واحد.",
+    unlock_needs_exactly_one: "إلغاء القفل يحتاج إلى ملف إدخال واحد بالضبط.",
+    enter_unlock_password: "أدخل كلمة المرور الحالية لإلغاء قفل هذا الملف.",
+    split_needs_one: "التقسيم يحتاج إلى ملف إدخال واحد.",
+    split_needs_exactly_one: "التقسيم يحتاج إلى ملف إدخال واحد بالضبط.",
+    image_convert_failed: "تعذّر تحويل \"{}\" ({}).",
+    compress_note: "تم الضغط من {} بايت إلى {} بايت (أصغر بنسبة {}٪).",
+    ocr_none_needed: "لا صفحة تحتاج إلى تعرف — كل صفحة تحتوي على نص بالفعل.",
+    protect_note: "الإخراج محمي بكلمة مرور ({}).",
+    unlock_note: "الإخراج لم يعد محمياً بكلمة مرور.",
+};
+
+const JOB_DE: JobStrings = JobStrings {
+    not_pdf: "\"{}\" ist keine PDF-Datei.",
+    unparseable: "\"{}\" konnte nicht als PDF gelesen werden (die Datei ist möglicherweise beschädigt).",
+    encrypted_no_password: "\"{}\" ist passwortgeschützt. Geben Sie das Passwort ein, um fortzufahren.",
+    not_protected: "\"{}\" hat kein Passwort, das entfernt werden könnte.",
+    engine_unavailable: "OCR ist nicht verfügbar: {}",
+    wrong_password: "Das Passwort für \"{}\" ist falsch.",
+    empty_document: "\"{}\" hat keine Seiten.",
+    io_error: "Die Datei konnte nicht gelesen oder geschrieben werden ({}).",
+    process_failed: "Die Datei konnte nicht verarbeitet werden (beschädigte oder nicht unterstützte PDF-Datei).",
+    job_cancelled: "Der Auftrag wurde abgebrochen.",
+    process_file_failed: "\"{}\" konnte nicht verarbeitet werden (beschädigte oder nicht unterstützte PDF-Datei).",
+    could_not_read_file: "\"{}\" konnte nicht gelesen werden.",
+    could_not_write_file: "\"{}\" konnte nicht geschrieben werden: {}.",
+    no_inputs: "Es wurden keine Eingabedateien angegeben.",
+    tool_not_built: "Dieses Werkzeug ist noch nicht gebaut.",
+    images_needs_one: "PDF in Bilder umwandeln benötigt eine Eingabedatei.",
+    images_needs_exactly_one: "PDF in Bilder umwandeln benötigt genau eine Eingabedatei.",
+    svg_not_built: "PDF in SVG umwandeln ist noch nicht gebaut — dafür ist ein Vektor-Exportpfad nötig.",
+    pdf_to_text_needs_one: "PDF in Text umwandeln benötigt eine Eingabedatei.",
+    pdf_to_text_needs_exactly_one: "PDF in Text umwandeln benötigt genau eine Eingabedatei.",
+    compress_needs_one: "Komprimieren benötigt eine Eingabedatei.",
+    compress_needs_exactly_one: "Komprimieren benötigt genau eine Eingabedatei.",
+    ocr_needs_one: "OCR benötigt eine Eingabedatei.",
+    ocr_needs_exactly_one: "OCR benötigt genau eine Eingabedatei.",
+    protect_needs_one: "Schützen benötigt eine Eingabedatei.",
+    protect_needs_exactly_one: "Schützen benötigt genau eine Eingabedatei.",
+    enter_protect_password: "Geben Sie ein Passwort ein, um diese Datei zu schützen.",
+    already_protected: "Diese Datei ist bereits geschützt. Geben Sie zuerst das aktuelle Passwort ein.",
+    unlock_needs_one: "Entsperren benötigt eine Eingabedatei.",
+    unlock_needs_exactly_one: "Entsperren benötigt genau eine Eingabedatei.",
+    enter_unlock_password: "Geben Sie das aktuelle Passwort ein, um diese Datei zu entsperren.",
+    split_needs_one: "Aufteilen benötigt eine Eingabedatei.",
+    split_needs_exactly_one: "Aufteilen benötigt genau eine Eingabedatei.",
+    image_convert_failed: "\"{}\" konnte nicht umgewandelt werden ({}).",
+    compress_note: "Von {} Byte auf {} Byte komprimiert ({} % kleiner).",
+    ocr_none_needed: "Keine Seite musste erkannt werden — jede Seite enthält bereits Text.",
+    protect_note: "Die Ausgabe ist passwortgeschützt ({}).",
+    unlock_note: "Die Ausgabe ist nicht mehr passwortgeschützt.",
+};
+
+/// The job string table for a language.
+pub fn job_strings(lang: Language) -> &'static JobStrings {
+    match lang {
+        Language::English => &JOB_EN,
+        Language::Arabic => &JOB_AR,
+        Language::German => &JOB_DE,
+    }
+}
+
+/// Substitute `{}` placeholders in a template with `values`, in
+/// order. Splitting on the placeholder (instead of `replacen`) keeps
+/// a value that itself contains `{}` — e.g. a file name — from being
+/// re-substituted. Templates come from [`job_strings`]; a template
+/// with fewer placeholders than values keeps its tail, a template
+/// with more keeps the leftover `{}`s (both are table bugs the
+/// completeness test guards against by construction, not runtime
+/// states the runner must handle).
+fn fill(template: &'static str, values: &[&str]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    for value in values {
+        match rest.split_once("{}") {
+            Some((before, after)) => {
+                out.push_str(before);
+                out.push_str(value);
+                rest = after;
+            }
+            None => break,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `map_error` templates, formatted (one function per template so
+/// callers never touch the raw `{}`s).
+pub fn job_not_pdf(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).not_pdf, &[name])
+}
+pub fn job_unparseable(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).unparseable, &[name])
+}
+pub fn job_encrypted_no_password(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).encrypted_no_password, &[name])
+}
+pub fn job_not_protected(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).not_protected, &[name])
+}
+pub fn job_engine_unavailable(lang: Language, detail: &str) -> String {
+    fill(job_strings(lang).engine_unavailable, &[detail])
+}
+pub fn job_wrong_password(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).wrong_password, &[name])
+}
+pub fn job_empty_document(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).empty_document, &[name])
+}
+pub fn job_io_error(lang: Language, reason: &str) -> String {
+    fill(job_strings(lang).io_error, &[reason])
+}
+pub fn job_process_file_failed(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).process_file_failed, &[name])
+}
+pub fn job_could_not_read_file(lang: Language, name: &str) -> String {
+    fill(job_strings(lang).could_not_read_file, &[name])
+}
+pub fn job_could_not_write_file(lang: Language, name: &str, reason: &str) -> String {
+    fill(job_strings(lang).could_not_write_file, &[name, reason])
+}
+pub fn job_image_convert_failed(lang: Language, name: &str, reason: &str) -> String {
+    fill(job_strings(lang).image_convert_failed, &[name, reason])
+}
+pub fn job_compress_note(
+    lang: Language,
+    input_size: u64,
+    output_size: u64,
+    reduction: u64,
+) -> String {
+    fill(
+        job_strings(lang).compress_note,
+        &[
+            &input_size.to_string(),
+            &output_size.to_string(),
+            &reduction.to_string(),
+        ],
+    )
+}
+pub fn job_protect_note(lang: Language, strength: &str) -> String {
+    fill(job_strings(lang).protect_note, &[strength])
+}
+
+/// PDF-to-Text result note: which pages had no text layer, as ONE
+/// sentence per language (arch §6.3: never join translated fragments
+/// in code order — the old code assembled "Page/Pages + has/have +
+/// it/them" from fragments). `pages` are 1-based page numbers.
+pub fn job_textless_note(lang: Language, pages: &[u32]) -> String {
+    let list = pages
+        .iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    match lang {
+        Language::English => {
+            if pages.len() == 1 {
+                format!(
+                    "Page {list} has no text (scanned or blank page) — nothing was extracted from it."
+                )
+            } else {
+                format!(
+                    "Pages {list} have no text (scanned or blank page) — nothing was extracted from them."
+                )
+            }
+        }
+        Language::Arabic => {
+            if pages.len() == 1 {
+                format!("الصفحة {list} لا تحتوي على نص (صفحة ممسوحة أو فارغة) — لم يُستخرج منها شيء.")
+            } else {
+                format!(
+                    "الصفحات {list} لا تحتوي على نص (صفحات ممسوحة أو فارغة) — لم يُستخرج منها شيء."
+                )
+            }
+        }
+        Language::German => {
+            if pages.len() == 1 {
+                format!(
+                    "Seite {list} enthält keinen Text (gescannte oder leere Seite) — es wurde nichts daraus entnommen."
+                )
+            } else {
+                format!(
+                    "Die Seiten {list} enthalten keinen Text (gescannte oder leere Seiten) — es wurde nichts daraus entnommen."
+                )
+            }
+        }
+    }
+}
+
+/// OCR result note, first sentence: how many pages gained a hidden
+/// text layer. Arabic has a dual form (1 / 2 / 3+).
+pub fn job_ocr_added_note(lang: Language, n: usize) -> String {
+    match lang {
+        Language::English => {
+            if n == 1 {
+                "OCR added a hidden text layer to 1 page.".to_string()
+            } else {
+                format!("OCR added a hidden text layer to {n} pages.")
+            }
+        }
+        Language::Arabic => match n {
+            1 => "أضاف التعرف الضوئي طبقة نص مخفية إلى صفحة واحدة.".to_string(),
+            2 => "أضاف التعرف الضوئي طبقة نص مخفية إلى صفحتين.".to_string(),
+            _ => format!("أضاف التعرف الضوئي طبقة نص مخفية إلى {n} صفحات."),
+        },
+        Language::German => {
+            if n == 1 {
+                "OCR hat einer Seite eine verborgene Textebene hinzugefügt.".to_string()
+            } else {
+                format!("OCR hat {n} Seiten eine verborgene Textebene hinzugefügt.")
+            }
+        }
+    }
+}
+
+/// OCR result note: how many pages already had text and were left
+/// unchanged. Arabic has a dual form (1 / 2 / 3+).
+pub fn job_ocr_skipped_note(lang: Language, n: usize) -> String {
+    match lang {
+        Language::English => {
+            if n == 1 {
+                "1 page already had text and was left unchanged.".to_string()
+            } else {
+                format!("{n} pages already had text and were left unchanged.")
+            }
+        }
+        Language::Arabic => match n {
+            1 => "صفحة واحدة كانت تحتوي على نص بالفعل وبقيت دون تغيير.".to_string(),
+            2 => "صفحتان كانتا تحتويان على نص بالفعل وبقيتا دون تغيير.".to_string(),
+            _ => format!("{n} صفحات كانت تحتوي على نص بالفعل وبقيت دون تغيير."),
+        },
+        Language::German => {
+            if n == 1 {
+                "Eine Seite enthielt bereits Text und blieb unverändert.".to_string()
+            } else {
+                format!("{n} Seiten enthielten bereits Text und blieben unverändert.")
+            }
+        }
+    }
+}
+
+/// OCR result note: how many pages could not be recognised and were
+/// copied unchanged. Arabic has a dual form (1 / 2 / 3+).
+pub fn job_ocr_failed_note(lang: Language, n: usize) -> String {
+    match lang {
+        Language::English => {
+            if n == 1 {
+                "1 page could not be recognized and was copied unchanged.".to_string()
+            } else {
+                format!("{n} pages could not be recognized and were copied unchanged.")
+            }
+        }
+        Language::Arabic => match n {
+            1 => "تعذّر التعرف على صفحة واحدة ونُسخت دون تغيير.".to_string(),
+            2 => "تعذّر التعرف على صفحتين ونُسختا دون تغيير.".to_string(),
+            _ => format!("تعذّر التعرف على {n} صفحات ونُسخت دون تغيير."),
+        },
+        Language::German => {
+            if n == 1 {
+                "Eine Seite konnte nicht erkannt werden und wurde unverändert kopiert.".to_string()
+            } else {
+                format!("{n} Seiten konnten nicht erkannt werden und wurden unverändert kopiert.")
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Fonts (spike C — the gating question)
 // ---------------------------------------------------------------------------
 
@@ -530,5 +1686,323 @@ pub fn install_spike_fonts(ctx: &egui::Context) -> FontReport {
             arabic_font_path: ARABIC_FONT_PATH,
             arabic_font_bytes: 0,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL_LANGS: [Language; 3] = [Language::English, Language::Arabic, Language::German];
+
+    /// M11f: every registry tool has a complete, non-empty translation
+    /// in every language, and the English row matches the registry's
+    /// own wording field for field (so the table cannot drift from
+    /// the registry it translates).
+    #[test]
+    fn registry_table_complete_for_all_tools() {
+        assert_eq!(crate::registry::TOOLS.len(), 22);
+        for tool in crate::registry::TOOLS {
+            for lang in ALL_LANGS {
+                let text = tool_text(lang, tool.id)
+                    .unwrap_or_else(|| panic!("{:?}: no ToolText for {}", lang, tool.id));
+                for (field, value) in [
+                    ("name", text.name),
+                    ("one_line", text.one_line),
+                    ("task_sentence", text.task_sentence),
+                    ("run_label", text.run_label),
+                ] {
+                    assert!(
+                        !value.trim().is_empty(),
+                        "{:?} {}: empty {field}",
+                        lang,
+                        tool.id
+                    );
+                }
+                if lang == Language::English {
+                    assert_eq!(text.name, tool.name, "{}: name drift", tool.id);
+                    assert_eq!(text.one_line, tool.one_line, "{}: one_line drift", tool.id);
+                    assert_eq!(
+                        text.task_sentence, tool.task_sentence,
+                        "{}: task_sentence drift",
+                        tool.id
+                    );
+                    assert_eq!(
+                        text.run_label, tool.run_label,
+                        "{}: run_label drift",
+                        tool.id
+                    );
+                }
+            }
+        }
+        // Tool ids in the table are exactly the registry ids, in the
+        // same order, with no duplicates.
+        for lang in ALL_LANGS {
+            let ids: Vec<&str> = registry_strings(lang)
+                .tools
+                .iter()
+                .map(|(id, _)| *id)
+                .collect();
+            let expected: Vec<&str> = crate::registry::TOOLS.iter().map(|t| t.id).collect();
+            assert_eq!(ids, expected, "{lang:?}: tool table ids != registry");
+        }
+        // tool_display / run_label now cover all 22 tools.
+        for tool in crate::registry::TOOLS {
+            for lang in ALL_LANGS {
+                assert!(
+                    tool_display(lang, tool.id).is_some(),
+                    "{lang:?} {}",
+                    tool.id
+                );
+                assert!(run_label(lang, tool.id).is_some(), "{lang:?} {}", tool.id);
+            }
+        }
+        assert!(tool_text(Language::English, "T-XXX-99").is_none());
+        assert!(tool_display(Language::English, "T-XXX-99").is_none());
+        assert!(run_label(Language::English, "T-XXX-99").is_none());
+    }
+
+    /// M11f: the six spike translations are reused verbatim — the
+    /// popular tools render exactly as they did before M11f.
+    #[test]
+    fn popular_tools_keep_spike_translations() {
+        let cases = [
+            (
+                "T-ORG-01",
+                Language::Arabic,
+                "دمج PDF",
+                "اجمع عدة ملفات PDF في مستند واحد بالترتيب الذي تختاره.",
+            ),
+            (
+                "T-CMP-01",
+                Language::German,
+                "PDF-Datei komprimieren",
+                "Verkleinern Sie eine PDF-Datei, damit sie sich leichter versenden oder speichern lässt.",
+            ),
+            (
+                "T-CFP-07",
+                Language::Arabic,
+                "PDF إلى Word",
+                "حوّل ملف PDF إلى مستند Word قابل للتحرير.",
+            ),
+        ];
+        for (id, lang, name, one_line) in cases {
+            let (got_name, got_one_line) = tool_display(lang, id).unwrap();
+            assert_eq!(got_name, name, "{lang:?} {id}");
+            assert_eq!(got_one_line, one_line, "{lang:?} {id}");
+        }
+    }
+
+    /// M11f: every category and every palette heading has a
+    /// non-empty translation in every language.
+    #[test]
+    fn categories_and_headings_complete() {
+        for category in crate::registry::CATEGORIES {
+            for lang in ALL_LANGS {
+                let name = category_name(lang, category)
+                    .unwrap_or_else(|| panic!("{lang:?}: no category for {category}"));
+                assert!(
+                    !name.trim().is_empty(),
+                    "{lang:?}: empty category {category}"
+                );
+            }
+        }
+        assert!(category_name(Language::English, "No Such Category").is_none());
+        for heading in [
+            "to PDF",
+            "from PDF",
+            "Favourites",
+            "Recently used",
+            "Most Popular",
+        ] {
+            for lang in ALL_LANGS {
+                let got = palette_heading(lang, heading)
+                    .unwrap_or_else(|| panic!("{lang:?}: no heading for {heading}"));
+                assert!(!got.trim().is_empty(), "{lang:?}: empty heading {heading}");
+            }
+        }
+        assert!(palette_heading(Language::English, "No Such Heading").is_none());
+        // The English headings are exactly the registry's own strings.
+        assert_eq!(palette_heading(Language::English, "to PDF"), Some("to PDF"));
+        assert_eq!(
+            palette_heading(Language::English, "Most Popular"),
+            Some("Most Popular")
+        );
+    }
+
+    /// M11f: both dialog filter labels are translated in every language.
+    #[test]
+    fn dialog_filter_labels_complete() {
+        for lang in ALL_LANGS {
+            let (pdf, all) = dialog_filter_labels(lang);
+            assert!(!pdf.trim().is_empty(), "{lang:?}: empty PDF filter label");
+            assert!(!all.trim().is_empty(), "{lang:?}: empty All filter label");
+            assert_ne!(pdf, all, "{lang:?}: filter labels must differ");
+        }
+        assert_eq!(
+            dialog_filter_labels(Language::English),
+            ("PDF files", "All files")
+        );
+    }
+
+    /// M11f: every job message template is present and non-empty in
+    /// every language, and the English row is exactly the wording
+    /// `job.rs` used before M11f.
+    #[test]
+    fn job_table_complete() {
+        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 38] {
+            [
+                ("not_pdf", t.not_pdf),
+                ("unparseable", t.unparseable),
+                ("encrypted_no_password", t.encrypted_no_password),
+                ("not_protected", t.not_protected),
+                ("engine_unavailable", t.engine_unavailable),
+                ("wrong_password", t.wrong_password),
+                ("empty_document", t.empty_document),
+                ("io_error", t.io_error),
+                ("process_failed", t.process_failed),
+                ("job_cancelled", t.job_cancelled),
+                ("process_file_failed", t.process_file_failed),
+                ("could_not_read_file", t.could_not_read_file),
+                ("could_not_write_file", t.could_not_write_file),
+                ("no_inputs", t.no_inputs),
+                ("tool_not_built", t.tool_not_built),
+                ("images_needs_one", t.images_needs_one),
+                ("images_needs_exactly_one", t.images_needs_exactly_one),
+                ("svg_not_built", t.svg_not_built),
+                ("pdf_to_text_needs_one", t.pdf_to_text_needs_one),
+                (
+                    "pdf_to_text_needs_exactly_one",
+                    t.pdf_to_text_needs_exactly_one,
+                ),
+                ("compress_needs_one", t.compress_needs_one),
+                ("compress_needs_exactly_one", t.compress_needs_exactly_one),
+                ("ocr_needs_one", t.ocr_needs_one),
+                ("ocr_needs_exactly_one", t.ocr_needs_exactly_one),
+                ("protect_needs_one", t.protect_needs_one),
+                ("protect_needs_exactly_one", t.protect_needs_exactly_one),
+                ("enter_protect_password", t.enter_protect_password),
+                ("already_protected", t.already_protected),
+                ("unlock_needs_one", t.unlock_needs_one),
+                ("unlock_needs_exactly_one", t.unlock_needs_exactly_one),
+                ("enter_unlock_password", t.enter_unlock_password),
+                ("split_needs_one", t.split_needs_one),
+                ("split_needs_exactly_one", t.split_needs_exactly_one),
+                ("image_convert_failed", t.image_convert_failed),
+                ("compress_note", t.compress_note),
+                ("ocr_none_needed", t.ocr_none_needed),
+                ("protect_note", t.protect_note),
+                ("unlock_note", t.unlock_note),
+            ]
+        }
+        for lang in ALL_LANGS {
+            for (field, value) in fields(job_strings(lang)) {
+                assert!(
+                    !value.trim().is_empty(),
+                    "{lang:?}: empty job field {field}"
+                );
+            }
+        }
+        // Spot-check the English row against the pre-M11f wording.
+        let en = job_strings(Language::English);
+        assert_eq!(en.not_pdf, "\"{}\" is not a PDF file.");
+        assert_eq!(en.no_inputs, "No input files were provided.");
+        assert_eq!(
+            en.split_needs_exactly_one,
+            "Split needs exactly one input file."
+        );
+        assert_eq!(
+            en.compress_note,
+            "Compressed from {} bytes to {} bytes ({}% smaller)."
+        );
+        assert_eq!(
+            en.ocr_none_needed,
+            "No page needed recognition — every page already has text."
+        );
+        // The Arabic and German rows must actually differ from the
+        // English row (a copy-paste of the English text would pass
+        // the non-empty check but is not a translation).
+        for lang in [Language::Arabic, Language::German] {
+            let other = job_strings(lang);
+            for (field, en_value) in fields(en) {
+                let other_value = fields(other)
+                    .into_iter()
+                    .find(|(f, _)| *f == field)
+                    .unwrap()
+                    .1;
+                assert_ne!(
+                    other_value, en_value,
+                    "{lang:?}: job field {field} is still English"
+                );
+            }
+            for (id, _) in registry_strings(lang).tools {
+                let text = tool_text(lang, id).unwrap();
+                let en_text = tool_text(Language::English, id).unwrap();
+                assert_ne!(text.name, en_text.name, "{lang:?} {id}: name still English");
+                assert_ne!(
+                    text.one_line, en_text.one_line,
+                    "{lang:?} {id}: one_line still English"
+                );
+            }
+        }
+    }
+
+    /// M11f: the plural-sensitive note sentences are whole sentences
+    /// in every language (singular / plural, plus Arabic dual).
+    #[test]
+    fn job_note_sentences_plural_forms() {
+        assert_eq!(
+            job_textless_note(Language::English, &[4]),
+            "Page 4 has no text (scanned or blank page) — nothing was extracted from it."
+        );
+        assert_eq!(
+            job_textless_note(Language::English, &[4, 5]),
+            "Pages 4, 5 have no text (scanned or blank page) — nothing was extracted from them."
+        );
+        assert_eq!(
+            job_textless_note(Language::Arabic, &[4]),
+            "الصفحة 4 لا تحتوي على نص (صفحة ممسوحة أو فارغة) — لم يُستخرج منها شيء."
+        );
+        assert_eq!(
+            job_textless_note(Language::German, &[4, 5]),
+            "Die Seiten 4, 5 enthalten keinen Text (gescannte oder leere Seiten) — es wurde nichts daraus entnommen."
+        );
+        assert_eq!(
+            job_ocr_added_note(Language::English, 1),
+            "OCR added a hidden text layer to 1 page."
+        );
+        assert_eq!(
+            job_ocr_added_note(Language::English, 3),
+            "OCR added a hidden text layer to 3 pages."
+        );
+        // Arabic dual (2) differs from both singular (1) and plural (3+).
+        assert_eq!(
+            job_ocr_added_note(Language::Arabic, 1),
+            "أضاف التعرف الضوئي طبقة نص مخفية إلى صفحة واحدة."
+        );
+        assert_eq!(
+            job_ocr_added_note(Language::Arabic, 2),
+            "أضاف التعرف الضوئي طبقة نص مخفية إلى صفحتين."
+        );
+        assert_eq!(
+            job_ocr_added_note(Language::Arabic, 3),
+            "أضاف التعرف الضوئي طبقة نص مخفية إلى 3 صفحات."
+        );
+        assert_eq!(
+            job_ocr_skipped_note(Language::German, 1),
+            "Eine Seite enthielt bereits Text und blieb unverändert."
+        );
+        assert_eq!(
+            job_ocr_skipped_note(Language::German, 2),
+            "2 Seiten enthielten bereits Text und blieben unverändert."
+        );
+        assert_eq!(
+            job_ocr_failed_note(Language::Arabic, 2),
+            "تعذّر التعرف على صفحتين ونُسختا دون تغيير."
+        );
+        assert_eq!(
+            job_ocr_failed_note(Language::German, 1),
+            "Eine Seite konnte nicht erkannt werden und wurde unverändert kopiert."
+        );
     }
 }

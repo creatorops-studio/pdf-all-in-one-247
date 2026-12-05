@@ -38,6 +38,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::i18n::{self, Language};
+
 /// Messages the worker thread sends to the UI thread.
 #[derive(Debug)]
 pub enum JobMsg {
@@ -208,6 +210,7 @@ fn run_images_to_pdf(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let final_path = resolve_output_path(&req.output_dir, &req.output_name);
     let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
@@ -221,7 +224,7 @@ fn run_images_to_pdf(
     };
     match pdf_core::images_to_pdf(&input_refs, &tmp_path, &mut on_progress, cancel) {
         Ok(outcome) => {
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
                 display_name(&final_path),
                 final_path,
@@ -230,10 +233,10 @@ fn run_images_to_pdf(
             );
             let mut parts: Vec<String> = Vec::new();
             for failure in &outcome.failed {
-                parts.push(format!(
-                    "{} could not be converted ({}).",
-                    display_name(&failure.path),
-                    failure.reason
+                parts.push(i18n::job_image_convert_failed(
+                    lang,
+                    &display_name(&failure.path),
+                    &failure.reason,
                 ));
             }
             for note in &outcome.notes {
@@ -255,7 +258,7 @@ fn run_images_to_pdf(
                 // "not a PDF".
                 let message = match &e {
                     pdf_core::Error::Unparseable { detail, .. } => detail.clone(),
-                    _ => map_error(&e),
+                    _ => map_error_in(&e, lang),
                 };
                 Err(RunEnd::Failed(message))
             }
@@ -282,15 +285,16 @@ fn run_pdf_to_images(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let Some(input) = req.inputs.first() else {
         return Err(RunEnd::Failed(
-            "PDF to Images needs one input file.".to_string(),
+            i18n::job_strings(lang).images_needs_one.to_string(),
         ));
     };
     if req.inputs.len() != 1 {
         return Err(RunEnd::Failed(
-            "PDF to Images needs exactly one input file.".to_string(),
+            i18n::job_strings(lang).images_needs_exactly_one.to_string(),
         ));
     }
     let Some(format) = pdf_core::ExportImageFormat::from_tool_id(req.tool_id) else {
@@ -298,16 +302,16 @@ fn run_pdf_to_images(
         // lists it: SVG export needs a vector path (U7) and has no
         // runner. Never produce a raster file with an .svg name.
         return Err(RunEnd::Failed(
-            "PDF to SVG is not built yet — it needs a vector export path.".to_string(),
+            i18n::job_strings(lang).svg_not_built.to_string(),
         ));
     };
     let options = req.pdf_to_images.clone().unwrap_or_default();
     let info = pdf_core::open_and_validate(input)
-        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
     let pages = options
         .selection
         .resolve(info.page_count as u32, input)
-        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
     let stem = input
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -344,7 +348,7 @@ fn run_pdf_to_images(
         if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
             return Err(RunEnd::Cancelled);
         }
-        return Err(RunEnd::Failed(map_error_for_input(&e, input)));
+        return Err(RunEnd::Failed(map_error_for_input_in(&e, input, lang)));
     }
     // Rename each finished image into place, resolving collisions
     // lazily (a pre-existing report-1.jpg pushes only that page to
@@ -354,7 +358,7 @@ fn run_pdf_to_images(
     for (index, page) in pages.iter().enumerate() {
         let name = image_output_name(&stem, *page, info.page_count as u32, ext);
         let final_path = resolve_output_path(&req.output_dir, &name);
-        match finish_output(&tmp_paths[index], &final_path) {
+        match finish_output_in(&tmp_paths[index], &final_path, lang) {
             Ok(size) => {
                 created.push(final_path.clone());
                 outputs.push(JobOutput::plain(
@@ -385,15 +389,18 @@ fn run_pdf_to_text(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let Some(input) = req.inputs.first() else {
         return Err(RunEnd::Failed(
-            "PDF to Text needs one input file.".to_string(),
+            i18n::job_strings(lang).pdf_to_text_needs_one.to_string(),
         ));
     };
     if req.inputs.len() != 1 {
         return Err(RunEnd::Failed(
-            "PDF to Text needs exactly one input file.".to_string(),
+            i18n::job_strings(lang)
+                .pdf_to_text_needs_exactly_one
+                .to_string(),
         ));
     }
     let selection = req
@@ -412,7 +419,7 @@ fn run_pdf_to_text(
     match pdf_core::pdf_to_text(input, &selection, &tmp_path, &mut on_progress, cancel) {
         Ok(outcome) => {
             let total_pages = outcome.pages_with_text.len() + outcome.pages_without_text.len();
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
                 display_name(&final_path),
                 final_path,
@@ -420,24 +427,11 @@ fn run_pdf_to_text(
                 Some(total_pages),
             );
             if !outcome.pages_without_text.is_empty() {
-                let list = outcome
-                    .pages_without_text
-                    .iter()
-                    .map(|p| p.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let (noun, has, them) = if outcome.pages_without_text.len() == 1 {
-                    ("Page", "has", "it")
-                } else {
-                    ("Pages", "have", "them")
-                };
-                output.note = Some(format!(
-                    "{noun} {list} {has} no text (scanned or blank page) — nothing was extracted from {them}."
-                ));
+                output.note = Some(i18n::job_textless_note(lang, &outcome.pages_without_text));
             }
             Ok(vec![output])
         }
-        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
     }
 }
 
@@ -451,20 +445,23 @@ fn run_compress(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let Some(input) = req.inputs.first() else {
         return Err(RunEnd::Failed(
-            "Compress needs one input file.".to_string(),
+            i18n::job_strings(lang).compress_needs_one.to_string(),
         ));
     };
     if req.inputs.len() != 1 {
         return Err(RunEnd::Failed(
-            "Compress needs exactly one input file.".to_string(),
+            i18n::job_strings(lang)
+                .compress_needs_exactly_one
+                .to_string(),
         ));
     }
     let options = req.compress.clone().unwrap_or_default();
     let info = pdf_core::open_and_validate(input)
-        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
     let final_path = resolve_output_path(&req.output_dir, &req.output_name);
     let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
     let tmp_path = req.output_dir.join(tmp_name);
@@ -476,7 +473,7 @@ fn run_compress(
     };
     match pdf_core::compress_pdf(input, &options, &tmp_path, &mut on_progress, cancel) {
         Ok(outcome) => {
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
                 display_name(&final_path),
                 final_path,
@@ -488,10 +485,8 @@ fn run_compress(
             } else {
                 0
             };
-            let mut note = format!(
-                "Compressed from {} bytes to {} bytes ({}% smaller).",
-                outcome.input_size, outcome.output_size, reduction
-            );
+            let mut note =
+                i18n::job_compress_note(lang, outcome.input_size, outcome.output_size, reduction);
             if let Some(extra) = &outcome.note {
                 note.push(' ');
                 note.push_str(extra);
@@ -499,7 +494,7 @@ fn run_compress(
             output.note = Some(note);
             Ok(vec![output])
         }
-        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
     }
 }
 
@@ -511,13 +506,16 @@ fn run_ocr(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let Some(input) = req.inputs.first() else {
-        return Err(RunEnd::Failed("OCR needs one input file.".to_string()));
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).ocr_needs_one.to_string(),
+        ));
     };
     if req.inputs.len() != 1 {
         return Err(RunEnd::Failed(
-            "OCR needs exactly one input file.".to_string(),
+            i18n::job_strings(lang).ocr_needs_exactly_one.to_string(),
         ));
     }
     let options = req.ocr.clone().unwrap_or_default();
@@ -532,45 +530,36 @@ fn run_ocr(
     };
     match pdf_core::ocr_pdf(input, &tmp_path, &options, &mut on_progress, cancel) {
         Ok(outcome) => {
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
                 display_name(&final_path),
                 final_path,
                 size,
                 Some(outcome.page_count),
             );
-            let mut note = String::new();
+            // Whole sentences per language (arch §6.3): the note is
+            // sentences joined with spaces, never fragments joined in
+            // code order (the old code assembled "N page(s) + was/were"
+            // from fragments, which no other language can reuse).
+            let mut sentences: Vec<String> = Vec::new();
             if outcome.ocr_pages.is_empty() && outcome.failed_pages.is_empty() {
-                note.push_str(
-                    "No page needed recognition — every page already has text.",
-                );
+                sentences.push(i18n::job_strings(lang).ocr_none_needed.to_string());
             } else {
-                note.push_str(&format!(
-                    "OCR added a hidden text layer to {} page{}.",
-                    outcome.ocr_pages.len(),
-                    if outcome.ocr_pages.len() == 1 { "" } else { "s" }
-                ));
+                sentences.push(i18n::job_ocr_added_note(lang, outcome.ocr_pages.len()));
             }
             if !outcome.skipped_text_pages.is_empty() {
-                note.push_str(&format!(
-                    " {} page{} already had text and {} left unchanged.",
+                sentences.push(i18n::job_ocr_skipped_note(
+                    lang,
                     outcome.skipped_text_pages.len(),
-                    if outcome.skipped_text_pages.len() == 1 { "" } else { "s" },
-                    if outcome.skipped_text_pages.len() == 1 { "was" } else { "were" }
                 ));
             }
             if !outcome.failed_pages.is_empty() {
-                note.push_str(&format!(
-                    " {} page{} could not be recognized and {} copied unchanged.",
-                    outcome.failed_pages.len(),
-                    if outcome.failed_pages.len() == 1 { "" } else { "s" },
-                    if outcome.failed_pages.len() == 1 { "was" } else { "were" }
-                ));
+                sentences.push(i18n::job_ocr_failed_note(lang, outcome.failed_pages.len()));
             }
-            output.note = Some(note);
+            output.note = Some(sentences.join(" "));
             Ok(vec![output])
         }
-        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
     }
 }
 
@@ -583,25 +572,28 @@ fn run_protect(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let Some(input) = req.inputs.first() else {
         return Err(RunEnd::Failed(
-            "Protect needs one input file.".to_string(),
+            i18n::job_strings(lang).protect_needs_one.to_string(),
         ));
     };
     if req.inputs.len() != 1 {
         return Err(RunEnd::Failed(
-            "Protect needs exactly one input file.".to_string(),
+            i18n::job_strings(lang)
+                .protect_needs_exactly_one
+                .to_string(),
         ));
     }
     let Some(protect) = &req.protect else {
         return Err(RunEnd::Failed(
-            "Enter a password to protect this file.".to_string(),
+            i18n::job_strings(lang).enter_protect_password.to_string(),
         ));
     };
     if protect.password.is_empty() {
         return Err(RunEnd::Failed(
-            "Enter a password to protect this file.".to_string(),
+            i18n::job_strings(lang).enter_protect_password.to_string(),
         ));
     }
     // An already-protected input needs its current password first;
@@ -609,7 +601,7 @@ fn run_protect(
     if let Ok(true) = pdf_core::is_protected(input) {
         if protect.current_password.as_deref().unwrap_or("").is_empty() {
             return Err(RunEnd::Failed(
-                "This file is already protected. Enter its current password first.".to_string(),
+                i18n::job_strings(lang).already_protected.to_string(),
             ));
         }
     }
@@ -633,20 +625,17 @@ fn run_protect(
         cancel,
     ) {
         Ok(outcome) => {
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
                 display_name(&final_path),
                 final_path,
                 size,
                 Some(outcome.page_count),
             );
-            output.note = Some(format!(
-                "The output is password-protected ({}).",
-                outcome.strength.name()
-            ));
+            output.note = Some(i18n::job_protect_note(lang, outcome.strength.name()));
             Ok(vec![output])
         }
-        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
     }
 }
 
@@ -657,20 +646,21 @@ fn run_unlock(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let Some(input) = req.inputs.first() else {
         return Err(RunEnd::Failed(
-            "Unlock needs one input file.".to_string(),
+            i18n::job_strings(lang).unlock_needs_one.to_string(),
         ));
     };
     if req.inputs.len() != 1 {
         return Err(RunEnd::Failed(
-            "Unlock needs exactly one input file.".to_string(),
+            i18n::job_strings(lang).unlock_needs_exactly_one.to_string(),
         ));
     }
     let Some(password) = req.unlock_password.as_deref().filter(|p| !p.is_empty()) else {
         return Err(RunEnd::Failed(
-            "Enter the current password to unlock this file.".to_string(),
+            i18n::job_strings(lang).enter_unlock_password.to_string(),
         ));
     };
     let final_path = resolve_output_path(&req.output_dir, &req.output_name);
@@ -684,17 +674,17 @@ fn run_unlock(
     };
     match pdf_core::unlock_pdf(input, password, &tmp_path, &mut on_progress, cancel) {
         Ok(outcome) => {
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
                 display_name(&final_path),
                 final_path,
                 size,
                 Some(outcome.page_count),
             );
-            output.note = Some("The output is no longer password-protected.".to_string());
+            output.note = Some(i18n::job_strings(lang).unlock_note.to_string());
             Ok(vec![output])
         }
-        Err(e) => Err(run_error(e, input, &tmp_path, cancel)),
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
     }
 }
 
@@ -849,36 +839,29 @@ fn display_name(path: &Path) -> String {
 /// The message names the file where the error carries one. `Cancelled`
 /// is never mapped: the runner handles cancellation separately.
 pub fn map_error(e: &pdf_core::Error) -> String {
+    map_error_in(e, Language::English)
+}
+
+/// Map a `pdf-core` error to a plain-language message for the user,
+/// in `lang`. See [`map_error`] for the English entry point.
+pub fn map_error_in(e: &pdf_core::Error, lang: Language) -> String {
     match e {
-        pdf_core::Error::NotPdf { path, .. } => {
-            format!("\"{}\" is not a PDF file.", display_name(path))
-        }
+        pdf_core::Error::NotPdf { path, .. } => i18n::job_not_pdf(lang, &display_name(path)),
         pdf_core::Error::Unparseable { path, .. } => {
-            format!(
-                "\"{}\" could not be read as a PDF (the file may be damaged).",
-                display_name(path)
-            )
+            i18n::job_unparseable(lang, &display_name(path))
         }
         pdf_core::Error::EncryptedNoPassword { path, .. } => {
-            format!(
-                "\"{}\" is password-protected. Add the password to continue.",
-                display_name(path)
-            )
+            i18n::job_encrypted_no_password(lang, &display_name(path))
         }
         pdf_core::Error::NotProtected { path, .. } => {
-            format!(
-                "\"{}\" has no password to remove.",
-                display_name(path)
-            )
+            i18n::job_not_protected(lang, &display_name(path))
         }
-        pdf_core::Error::EngineUnavailable { detail } => {
-            format!("OCR is unavailable: {}", detail)
-        }
+        pdf_core::Error::EngineUnavailable { detail } => i18n::job_engine_unavailable(lang, detail),
         pdf_core::Error::WrongPassword { path, .. } => {
-            format!("The password for \"{}\" is wrong.", display_name(path))
+            i18n::job_wrong_password(lang, &display_name(path))
         }
         pdf_core::Error::EmptyDocument { path, .. } => {
-            format!("\"{}\" has no pages.", display_name(path))
+            i18n::job_empty_document(lang, &display_name(path))
         }
         pdf_core::Error::Io(e) => {
             // The landed `pdf-core` error carries no file path for I/O
@@ -888,19 +871,19 @@ pub fn map_error(e: &pdf_core::Error) -> String {
             // which is the case the per-file message describes; this
             // branch covers failures found later (for example, the
             // output could not be written) and keeps the OS reason.
-            format!("Could not read or write the file ({}).", e)
+            i18n::job_io_error(lang, &e.to_string())
         }
         pdf_core::Error::Lopdf(_) => {
             // The lopdf error carries no file path of its own, so this
             // branch cannot name a file. The runner names the input it
             // was working on instead (see `map_error_for_input`).
-            "Could not process the file (damaged or unsupported PDF).".to_string()
+            i18n::job_strings(lang).process_failed.to_string()
         }
         pdf_core::Error::Cancelled => {
             // Unreachable by construction — the runner matches
             // `Cancelled` before calling `map_error` — but the match
             // must stay exhaustive if the error type grows.
-            "The job was cancelled.".to_string()
+            i18n::job_strings(lang).job_cancelled.to_string()
         }
     }
 }
@@ -910,18 +893,11 @@ pub fn map_error(e: &pdf_core::Error) -> String {
 /// being processed, for the runner's failure path. Kept separate from
 /// [`map_error`] so the public mapping stays exactly the per-kind
 /// messages above.
-fn map_error_for_input(e: &pdf_core::Error, input: &Path) -> String {
+fn map_error_for_input_in(e: &pdf_core::Error, input: &Path, lang: Language) -> String {
     match e {
-        pdf_core::Error::Lopdf(_) => {
-            format!(
-                "Could not process \"{}\" (damaged or unsupported PDF).",
-                display_name(input)
-            )
-        }
-        pdf_core::Error::Io(_) => {
-            format!("Could not read \"{}\".", display_name(input))
-        }
-        _ => map_error(e),
+        pdf_core::Error::Lopdf(_) => i18n::job_process_file_failed(lang, &display_name(input)),
+        pdf_core::Error::Io(_) => i18n::job_could_not_read_file(lang, &display_name(input)),
+        _ => map_error_in(e, lang),
     }
 }
 
@@ -947,13 +923,13 @@ type RunOk = Vec<JobOutput>;
 
 /// Rename a finished temporary file into place. On failure the
 /// temporary file is deleted and the user-facing message is returned.
-fn finish_output(tmp_path: &Path, final_path: &Path) -> Result<u64, String> {
+fn finish_output_in(tmp_path: &Path, final_path: &Path, lang: Language) -> Result<u64, String> {
     if let Err(e) = fs::rename(tmp_path, final_path) {
         let _ = fs::remove_file(tmp_path);
-        return Err(format!(
-            "Could not write \"{}\": {}.",
-            display_name(final_path),
-            e
+        return Err(i18n::job_could_not_write_file(
+            lang,
+            &display_name(final_path),
+            &e.to_string(),
         ));
     }
     Ok(fs::metadata(final_path).map(|m| m.len()).unwrap_or(0))
@@ -963,12 +939,18 @@ fn finish_output(tmp_path: &Path, final_path: &Path) -> Result<u64, String> {
 /// the temporary file is deleted, cancellation wins over any other
 /// error, and anything else names the input file where the error does
 /// not name one itself.
-fn run_error(e: pdf_core::Error, input: &Path, tmp_path: &Path, cancel: &AtomicBool) -> RunEnd {
+fn run_error(
+    e: pdf_core::Error,
+    input: &Path,
+    tmp_path: &Path,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> RunEnd {
     let _ = fs::remove_file(tmp_path);
     if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
         RunEnd::Cancelled
     } else {
-        RunEnd::Failed(map_error_for_input(&e, input))
+        RunEnd::Failed(map_error_for_input_in(&e, input, lang))
     }
 }
 
@@ -978,6 +960,7 @@ fn run_merge(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     // Resolve the final path now, so the name is fixed for the whole
     // run even if a file appears mid-run.
@@ -1016,7 +999,7 @@ fn run_merge(
     match pdf_core::merge_pdfs_with_options(&inputs, &options, &tmp_path, &mut on_progress, cancel)
     {
         Ok(merge) => {
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let name = display_name(&final_path);
             Ok(vec![JobOutput::plain(
                 name,
@@ -1044,9 +1027,9 @@ fn run_merge(
                     let idx = progress_index
                         .load(Ordering::SeqCst)
                         .min(req.inputs.len().saturating_sub(1));
-                    map_error_for_input(&e, &req.inputs[idx])
+                    map_error_for_input_in(&e, &req.inputs[idx], lang)
                 }
-                _ => map_error(&e),
+                _ => map_error_in(&e, lang),
             };
             Err(RunEnd::Failed(message))
         }
@@ -1061,13 +1044,16 @@ fn run_split(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let Some(input) = req.inputs.first() else {
-        return Err(RunEnd::Failed("Split needs one input file.".to_string()));
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).split_needs_one.to_string(),
+        ));
     };
     if req.inputs.len() != 1 {
         return Err(RunEnd::Failed(
-            "Split needs exactly one input file.".to_string(),
+            i18n::job_strings(lang).split_needs_exactly_one.to_string(),
         ));
     }
     // No mode in the request means the spec default (§T-ORG-02):
@@ -1076,12 +1062,12 @@ fn run_split(
         Some(mode) => mode.clone(),
         None => {
             let info = pdf_core::open_and_validate(input)
-                .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+                .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
             pdf_core::SplitMode::Ranges(vec![(1, info.page_count as u32)])
         }
     };
     let plan = pdf_core::split_plan(input, &mode)
-        .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
     let total = plan.len();
     let mut outputs: Vec<JobOutput> = Vec::with_capacity(total);
     let mut created: Vec<PathBuf> = Vec::new();
@@ -1102,7 +1088,7 @@ fn run_split(
         let tmp_path = req.output_dir.join(tmp_name);
         match pdf_core::extract_pages(input, pages, &tmp_path, cancel) {
             Ok(count) => {
-                let size = match finish_output(&tmp_path, &final_path) {
+                let size = match finish_output_in(&tmp_path, &final_path, lang) {
                     Ok(size) => size,
                     Err(message) => {
                         for path in &created {
@@ -1124,7 +1110,7 @@ fn run_split(
                 for path in &created {
                     let _ = fs::remove_file(path);
                 }
-                return Err(run_error(e, input, &tmp_path, cancel));
+                return Err(run_error(e, input, &tmp_path, cancel, lang));
             }
         }
     }
@@ -1145,6 +1131,7 @@ fn run_rotate(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     // No rotation in the request means the spec default (§T-ORG-09):
     // manual mode, 90° clockwise, all pages.
@@ -1170,7 +1157,7 @@ fn run_rotate(
     let mut page_counts: Vec<usize> = Vec::with_capacity(req.inputs.len());
     for input in &req.inputs {
         let info = pdf_core::open_and_validate(input)
-            .map_err(|e| RunEnd::Failed(map_error_for_input(&e, input)))?;
+            .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
         total_pages += info.page_count;
         page_counts.push(info.page_count);
     }
@@ -1221,7 +1208,7 @@ fn run_rotate(
         };
         match result {
             Ok((count, skipped, rotation_results)) => {
-                let size = match finish_output(&tmp_path, &final_path) {
+                let size = match finish_output_in(&tmp_path, &final_path, lang) {
                     Ok(size) => size,
                     Err(message) => {
                         for path in &created {
@@ -1247,7 +1234,7 @@ fn run_rotate(
                 for path in &created {
                     let _ = fs::remove_file(path);
                 }
-                return Err(run_error(e, input, &tmp_path, cancel));
+                return Err(run_error(e, input, &tmp_path, cancel, lang));
             }
         }
     }
@@ -1276,12 +1263,13 @@ fn run_organize(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
     cancel: &AtomicBool,
+    lang: Language,
 ) -> Result<RunOk, RunEnd> {
     let input_refs: Vec<&Path> = req.inputs.iter().map(|p| p.as_path()).collect();
     let mut plan = match &req.organize {
         Some(plan) => plan.clone(),
         None => pdf_core::OrganizePlan::identity(&input_refs)
-            .map_err(|e| RunEnd::Failed(map_error_for_input(&e, &req.inputs[0])))?,
+            .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, &req.inputs[0], lang)))?,
     };
     // Resolve the final main path now, so the name is fixed for the
     // whole run even if a file appears mid-run.
@@ -1310,7 +1298,7 @@ fn run_organize(
     };
     match pdf_core::organize_pages(&input_refs, &plan, &tmp_path, &mut on_progress, cancel) {
         Ok(outcome) => {
-            let size = finish_output(&tmp_path, &final_path).map_err(RunEnd::Failed)?;
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut outputs = vec![JobOutput::plain(
                 display_name(&final_path),
                 final_path.clone(),
@@ -1320,7 +1308,7 @@ fn run_organize(
             let mut created = vec![final_path];
             for (index, tmp) in extract_tmps.iter().enumerate() {
                 let final_extract = &extract_finals[index];
-                match finish_output(tmp, final_extract) {
+                match finish_output_in(tmp, final_extract, lang) {
                     Ok(size) => {
                         created.push(final_extract.clone());
                         outputs.push(JobOutput::plain(
@@ -1348,7 +1336,7 @@ fn run_organize(
             if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
                 Err(RunEnd::Cancelled)
             } else {
-                Err(RunEnd::Failed(map_error(&e)))
+                Err(RunEnd::Failed(map_error_in(&e, lang)))
             }
         }
     }
@@ -1372,6 +1360,18 @@ fn run_organize(
 /// cancel flag is checked before the run starts and is passed to
 /// `pdf-core`, which checks it while it works.
 pub fn start_job(req: JobRequest) -> JobHandle {
+    start_job_in(req, Language::English)
+}
+
+/// Start a real job on a worker thread, with user-facing messages in
+/// `lang`. [`start_job`] is the English entry point. The language is
+/// captured when the job starts, so a language change mid-run never
+/// mixes two languages inside one job's messages.
+///
+/// NOTE (M11f): the UI still calls [`start_job`] (English) until the
+/// final M11 worker wires `App::language()` through here — that call
+/// site lives in `app.rs`, outside this milestone's file zone.
+pub fn start_job_in(req: JobRequest, lang: Language) -> JobHandle {
     let (tx, rx) = channel::<JobMsg>();
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_worker = Arc::clone(&cancel);
@@ -1379,7 +1379,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
         // Guard: a job with no inputs cannot run.
         if req.inputs.is_empty() {
             let _ = tx.send(JobMsg::Failed {
-                message: "No input files were provided.".to_string(),
+                message: i18n::job_strings(lang).no_inputs.to_string(),
             });
             return;
         }
@@ -1387,7 +1387,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
         // but the runner must never run a tool it does not know.
         if !is_implemented(req.tool_id) {
             let _ = tx.send(JobMsg::Failed {
-                message: "This tool is not built yet.".to_string(),
+                message: i18n::job_strings(lang).tool_not_built.to_string(),
             });
             return;
         }
@@ -1398,7 +1398,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
         for input in &req.inputs {
             if !input.exists() {
                 let _ = tx.send(JobMsg::Failed {
-                    message: format!("Could not read \"{}\".", display_name(input)),
+                    message: i18n::job_could_not_read_file(lang, &display_name(input)),
                 });
                 return;
             }
@@ -1413,7 +1413,7 @@ pub fn start_job(req: JobRequest) -> JobHandle {
                         return;
                     }
                     let _ = tx.send(JobMsg::Failed {
-                        message: map_error_for_input(&e, input),
+                        message: map_error_for_input_in(&e, input, lang),
                     });
                     return;
                 }
@@ -1427,19 +1427,19 @@ pub fn start_job(req: JobRequest) -> JobHandle {
         // 2. Dispatch to the tool's runner; it reports progress on
         // the same channel and owns its temporary files.
         let outcome = match req.tool_id {
-            "T-ORG-01" => run_merge(&req, &tx, &cancel_worker),
-            "T-ORG-02" => run_split(&req, &tx, &cancel_worker),
-            "T-ORG-09" => run_rotate(&req, &tx, &cancel_worker),
-            "T-ORG-03" | "T-ORG-04" => run_organize(&req, &tx, &cancel_worker),
-            "T-C2P-04" | "T-C2P-11" => run_images_to_pdf(&req, &tx, &cancel_worker),
+            "T-ORG-01" => run_merge(&req, &tx, &cancel_worker, lang),
+            "T-ORG-02" => run_split(&req, &tx, &cancel_worker, lang),
+            "T-ORG-09" => run_rotate(&req, &tx, &cancel_worker, lang),
+            "T-ORG-03" | "T-ORG-04" => run_organize(&req, &tx, &cancel_worker, lang),
+            "T-C2P-04" | "T-C2P-11" => run_images_to_pdf(&req, &tx, &cancel_worker, lang),
             "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05" => {
-                run_pdf_to_images(&req, &tx, &cancel_worker)
+                run_pdf_to_images(&req, &tx, &cancel_worker, lang)
             }
-            "T-CFP-12" => run_pdf_to_text(&req, &tx, &cancel_worker),
-            "T-CMP-01" => run_compress(&req, &tx, &cancel_worker),
-            "T-SEC-01" => run_protect(&req, &tx, &cancel_worker),
-            "T-SEC-02" => run_unlock(&req, &tx, &cancel_worker),
-            "T-OCR-01" => run_ocr(&req, &tx, &cancel_worker),
+            "T-CFP-12" => run_pdf_to_text(&req, &tx, &cancel_worker, lang),
+            "T-CMP-01" => run_compress(&req, &tx, &cancel_worker, lang),
+            "T-SEC-01" => run_protect(&req, &tx, &cancel_worker, lang),
+            "T-SEC-02" => run_unlock(&req, &tx, &cancel_worker, lang),
+            "T-OCR-01" => run_ocr(&req, &tx, &cancel_worker, lang),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
