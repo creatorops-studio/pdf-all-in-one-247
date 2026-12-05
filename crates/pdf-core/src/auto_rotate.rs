@@ -67,14 +67,22 @@ use crate::document::{
 use crate::error::Error;
 use crate::render::{page_text_char_angles, render_page_rgba};
 
-/// Minimum Tesseract OSD confidence that rotates a page (spike A §2:
-/// the lowest observed *correct* confidence was 2.20 on a one-sentence
-/// page; 2.0 sits just below it with a small margin).
+/// Minimum Tesseract OSD confidence that rotates a page.
 ///
-/// The scale is tesseract-internal (observed 2.20–26.35 on tesseract
-/// 5.3.4 with osd.traineddata 1:4.1.0-2) — it is NOT a percentage and
-/// must always be recorded with those versions. U16 is only partly
-/// closed: re-tune on a real scanned corpus before ship.
+/// Spike A §2 proposed 2.0 (lowest observed *correct* confidence
+/// 2.20 on a one-sentence page; 2.0 sits just below it). M11c
+/// re-tuned on a real corpus (2026-12-05, tesseract 5.3.4 +
+/// osd.traineddata 1:4.1.0-2): 38 OSD measurements — the boss's real
+/// 6-page scan at all four displayed orientations (24), the same
+/// file already rotated upright (6), and the synthetic scan
+/// fixtures (8). 35 correct, 1 wrong, 2 refusals. Lowest correct
+/// 2.09 (already-upright table pages), highest wrong 0.93 — the
+/// threshold 2.0 sits inside the measured gap (0.93, 2.09], accepts
+/// every correct answer and rejects the one wrong answer, so it is
+/// KEPT. U16 is CLOSED by this re-tune (see CHANGELOG M11c).
+///
+/// The scale is tesseract-internal — it is NOT a percentage and must
+/// always be recorded with the tesseract + tessdata versions.
 pub const OSD_CONFIDENCE_THRESHOLD: f32 = 2.0;
 
 /// Render resolution for OSD, in dpi (spec §2.7: ~150 dpi grayscale).
@@ -166,6 +174,68 @@ impl Default for TesseractCli {
     }
 }
 
+/// The one user-facing message for a missing Tesseract engine (M11c
+/// A3). The UI block, the options-panel warning, and the job failure
+/// all use these exact words, so the user sees the same reason
+/// whichever layer stops the run.
+pub const TESSERACT_MISSING_MESSAGE: &str = "Tesseract is missing, so Auto-Rotate cannot detect page orientation. The app bundles Tesseract — reinstall the app to restore it, or install Tesseract and add it to your PATH.";
+
+/// Platform file name of the tesseract binary.
+fn tesseract_binary_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "tesseract.exe"
+    } else {
+        "tesseract"
+    }
+}
+
+/// Resolve the tesseract binary Auto-Rotate runs for OSD (M11c A2):
+/// `TESSERACT_BIN` wins when set (tests, power users — mirrors the
+/// `PDFIUM_LIB` override in `render.rs`); then the binary bundled
+/// next to the current exe (the Windows installer stages
+/// `tesseract.exe` beside the app exe, like `pdfium.dll`); then
+/// plain `"tesseract"` on PATH.
+pub fn resolve_tesseract_binary() -> PathBuf {
+    if let Ok(env_path) = std::env::var("TESSERACT_BIN") {
+        if !env_path.is_empty() {
+            return PathBuf::from(env_path);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let bundled = dir.join(tesseract_binary_name());
+            if bundled.exists() {
+                return bundled;
+            }
+        }
+    }
+    PathBuf::from(tesseract_binary_name())
+}
+
+/// Whether the tesseract binary at `binary` starts (`--version`
+/// exits 0). A missing or unstartable binary is the M11c A3
+/// preflight failure: the job must fail before any page is
+/// processed, never silently write an unchanged file.
+pub fn tesseract_runs(binary: &Path) -> bool {
+    Command::new(binary)
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Auto-Rotate preflight (M11c A3): `None` when the engine runs,
+/// else [`TESSERACT_MISSING_MESSAGE`]. Callers check this before
+/// starting the run; a failure means the job must not start at all.
+pub fn auto_rotate_preflight() -> Option<String> {
+    let binary = resolve_tesseract_binary();
+    if tesseract_runs(&binary) {
+        None
+    } else {
+        Some(TESSERACT_MISSING_MESSAGE.to_string())
+    }
+}
+
 impl OcrAdapter for TesseractCli {
     fn detect_orientation(&self, image_png: &Path) -> std::result::Result<Option<(u16, f32)>, String> {
         let output = Command::new(&self.binary)
@@ -208,15 +278,26 @@ impl OcrAdapter for TesseractCli {
 /// reported `Failed` and left unchanged — it never aborts the job
 /// (rule 11).
 ///
-/// Uses the default [`TesseractCli`] for OSD; see
-/// [`auto_rotate_with_ocr`] to inject a different OCR adapter.
+/// Uses the resolved [`TesseractCli`] for OSD (M11c A2: the binary
+/// bundled next to the exe wins over PATH); see
+/// [`auto_rotate_with_ocr`] to inject a different OCR adapter. This
+/// function itself never fails fast on a missing engine — a page
+/// whose detection fails is reported `Failed` and left unchanged
+/// (rule 11). The app layer runs [`auto_rotate_preflight`] first and
+/// refuses the run outright when the engine is missing (M11c A3).
 pub fn auto_rotate(
     input: &Path,
     output: &Path,
     progress: &mut dyn FnMut(usize, usize),
     cancel: &AtomicBool,
 ) -> std::result::Result<Vec<PageRotationResult>, Error> {
-    auto_rotate_with_ocr(input, output, &TesseractCli::new(), progress, cancel)
+    auto_rotate_with_ocr(
+        input,
+        output,
+        &TesseractCli::with_binary(resolve_tesseract_binary()),
+        progress,
+        cancel,
+    )
 }
 
 /// Auto-rotate with an injected OCR adapter (same contract as

@@ -1152,6 +1152,17 @@ fn run_rotate(
         amount: pdf_core::Rotation::Cw90,
         selection: pdf_core::PageSelection::All,
     });
+    // M11c A3: Auto-Rotate needs Tesseract. A missing engine fails
+    // the whole job BEFORE any page is processed and BEFORE any
+    // output is written (boss decision 2026-12-05: never write an
+    // unchanged file and call it Done — the 2026-12-05 smoke test
+    // did exactly that on all 6 pages). Manual Rotate needs no
+    // engine and is unaffected.
+    if matches!(rotate, RotateRequest::Auto) {
+        if let Some(message) = pdf_core::auto_rotate_preflight() {
+            return Err(RunEnd::Failed(message));
+        }
+    }
     // Total pages across the batch, for progress. Inputs were already
     // validated by `start_job`, so this cannot fail in practice; a
     // failure here still names the file.
@@ -1754,6 +1765,73 @@ mod tests {
             other => panic!("rotate job should succeed, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_rotate_auto_without_tesseract_fails_without_output() {
+        // M11c A3 (boss rule 2026-12-05): with no Tesseract, an
+        // Auto-Rotate job FAILS with a message and writes NO output
+        // file — the 2026-12-05 smoke test wrote an unchanged file
+        // and reported Done instead. The guard restores TESSERACT_BIN
+        // when the run ends, so the override cannot leak into other
+        // tests in this process.
+        let dir = unique_temp_dir("rotate-auto-no-tesseract");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("scan-4rot.pdf"), &input).unwrap();
+        let mut req = base_request("T-ORG-09", vec![input], &dir);
+        req.rotate = Some(RotateRequest::Auto);
+        let message = {
+            let _guard = TesseractBinGuard::set("/nonexistent/tesseract-xyz");
+            match run_to_end(start_job(req)) {
+                JobMsg::Failed { message } => message,
+                other => panic!("auto job without tesseract must fail, got {:?}", other),
+            }
+        };
+        assert!(
+            message.contains("Tesseract"),
+            "failure must name the missing engine, got: {message}"
+        );
+        // No output file: the preflight fails before any path is
+        // resolved or written (the default name is in-rotated.pdf).
+        assert!(
+            !dir.join("in-rotated.pdf").exists(),
+            "a failed Auto-Rotate run must not leave an output file"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// RAII guard for the `TESSERACT_BIN` override (M11c): restores
+    /// the previous value (or removes the variable) on drop, so a
+    /// test that simulates a missing engine never leaks the override
+    /// into other tests running in the same process.
+    struct TesseractBinGuard {
+        prev: Option<std::ffi::OsString>,
+    }
+
+    impl TesseractBinGuard {
+        fn set(value: &str) -> Self {
+            let prev = std::env::var_os("TESSERACT_BIN");
+            // SAFETY: edition 2024 marks env mutation unsafe (it is
+            // process-global). This guard is only used by the one
+            // test that simulates a missing engine, and no other
+            // test in this binary runs an Auto-Rotate job while it
+            // is held; the value is restored on drop.
+            unsafe { std::env::set_var("TESSERACT_BIN", value) };
+            TesseractBinGuard { prev }
+        }
+    }
+
+    impl Drop for TesseractBinGuard {
+        fn drop(&mut self) {
+            // SAFETY: same as `set` above — restores the value this
+            // guard replaced.
+            unsafe {
+                match &self.prev {
+                    Some(value) => std::env::set_var("TESSERACT_BIN", value),
+                    None => std::env::remove_var("TESSERACT_BIN"),
+                }
+            }
+        }
     }
 
     #[test]

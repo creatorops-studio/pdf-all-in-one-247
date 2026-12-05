@@ -1,0 +1,76 @@
+Bundled Tesseract components in this installer
+==============================================
+
+Tesseract itself and the Leptonica image library carry their full
+license texts in this folder (tesseract.txt, leptonica.txt). The
+other libraries below are the runtime dependencies of tesseract.exe
+(the transitive DLL closure, computed from the UB Mannheim build —
+see third-party/tesseract-win64/README.md in the source repo); their
+licenses are named here with their upstream projects, where the full
+texts live.
+
+Engine
+------
+- Tesseract 5.4.0 (UB Mannheim build 20240606), tesseract.exe +
+  libtesseract-5.dll — Apache License 2.0 (tesseract.txt).
+  <https://github.com/tesseract-ocr/tesseract>
+  <https://github.com/UB-Mannheim/tesseract>
+- Leptonica (libleptonica-6.dll) — Leptonica license, BSD-style
+  (leptonica.txt). <https://github.com/DanBloomberg/leptonica>
+
+Trained data (tessdata/)
+------------------------
+- eng.traineddata, osd.traineddata (tesseract-ocr/tessdata_fast) —
+  Apache License 2.0 (same text as tesseract.txt).
+  <https://github.com/tesseract-ocr/tessdata_fast>
+
+Runtime libraries (DLLs beside tesseract.exe)
+---------------------------------------------
+- libarchive-13.dll (libarchive) — BSD 2-Clause.
+  <https://github.com/libarchive/libarchive>
+- libb2-1.dll (libb2, BLAKE2) — CC0 1.0.
+  <https://github.com/BLAKE2/libb2>
+- libbz2-1.dll (bzip2) — bzip2 license (BSD-style).
+  <https://sourceware.org/bzip2/>
+- libcrypto-3-x64.dll (OpenSSL 3) — Apache License 2.0.
+  <https://www.openssl.org/>
+- libdeflate.dll (libdeflate) — MIT.
+  <https://github.com/ebiggers/libdeflate>
+- libexpat-1.dll (Expat) — MIT.
+  <https://github.com/libexpat/libexpat>
+- libgcc_s_seh-1.dll, libstdc++-6.dll, libwinpthread-1.dll
+  (MinGW-w64 runtime) — GPL-3.0 with the GCC Runtime Library
+  Exception (bundling them with the application is permitted).
+  <https://www.mingw-w64.org/>
+- libgif-7.dll (giflib) — MIT.
+  <https://giflib.sourceforge.io/>
+- libiconv-2.dll (GNU libiconv) — LGPL-2.1.
+  <https://www.gnu.org/software/libiconv/>
+- libjbig-0.dll (jbig-kit) — GPL-2.0.
+  <https://github.com/ziriax/jbig-kit>
+- libjpeg-8.dll (libjpeg-turbo) — BSD-style (IJG + BSD).
+  <https://github.com/libjpeg-turbo/libjpeg-turbo>
+- libLerc.dll (LERC) — Apache License 2.0.
+  <https://github.com/Esri/lerc>
+- liblz4.dll (LZ4) — BSD 2-Clause.
+  <https://github.com/lz4/lz4>
+- liblzma-5.dll (XZ Utils) — Public domain (0BSD-style).
+  <https://github.com/tukaani-project/xz>
+- libopenjp2-7.dll (OpenJPEG) — BSD 2-Clause.
+  <https://github.com/uclouvain/openjpeg>
+- libpng16-16.dll (libpng) — libpng license (BSD-style).
+  <http://www.libpng.org/pub/png/libpng.html>
+- libsharpyuv-0.dll, libwebp-7.dll, libwebpmux-3.dll (libwebp) —
+  BSD 3-Clause. <https://developers.google.com/speed/webp>
+- libtiff-6.dll (libtiff) — libtiff license (BSD-style).
+  <https://libtiff.org/>
+- libzstd.dll (Zstandard) — BSD 3-Clause.
+  <https://github.com/facebook/zstd>
+- zlib1.dll (zlib) — zlib license.
+  <https://www.zlib.net/>
+
+Note: the license names above are the projects' standard licences as
+checked at vendoring time (2026-12-05). A full audit of the exact
+license text of every transitive DLL is still open before commercial
+distribution; the two engine licences that the app itself depends on
+(Tesseract, Leptonica) are included in full here.

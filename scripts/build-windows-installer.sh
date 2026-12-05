@@ -3,13 +3,14 @@
 #
 # Pipeline (see docs/packaging.md for the full rationale):
 #   1. cross-compile the release binary for x86_64-pc-windows-gnu (MinGW)
-#   2. stage exe + pdfium.dll + licenses into dist/win-x64-stage/
+#   2. stage exe + pdfium.dll + tesseract + licenses into dist/win-x64-stage/
 #   3. vpk pack (Velopack 1.2.161) -> dist/win-x64/Setup.exe + nupkg + releases.win.json
 #   4. SHA-256 for every artifact + BUILD-INFO.txt
 #   5. unpack the .nupkg and verify pdfium.dll + exe inside it match
 #      the staged hashes (M11b: a truncated pdfium.dll reached a
 #      user's machine in the 2026-12-05 smoke test while Velopack
-#      reported success — the pack step must fail loudly instead)
+#      reported success — the pack step must fail loudly instead);
+#      the same check covers the bundled tesseract files (M11c)
 #
 # Requirements: rust target x86_64-pc-windows-gnu, MinGW-w64 GCC,
 # .NET SDK 8, `vpk` 1.2.161 on PATH. Binaries are NEVER committed:
@@ -31,6 +32,13 @@ TARGET="x86_64-pc-windows-gnu"
 PDFIUM_DLL="spikes/spike-d-pdfium/pdfium/win/bin/pdfium.dll"
 PDFIUM_LICENSE="spikes/spike-d-pdfium/pdfium/licenses/pdfium.txt"
 
+# M11c A2: vendored Tesseract Windows runtime (UB Mannheim 5.4.0;
+# see third-party/tesseract-win64/README.md for provenance, the DLL
+# closure, and hashes). tesseract.exe + libtesseract-5.dll are stored
+# stripped of .debug sections (101 MB -> 4.2 MB); the other DLLs are
+# pristine upstream bytes.
+TESSERACT_DIR="third-party/tesseract-win64"
+
 # Workspace version is the single source of truth for --packVersion.
 VERSION="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\([0-9.]*\)".*/\1/')"
 STAGE_DIR="dist/win-x64-stage"
@@ -42,6 +50,15 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 command -v cargo >/dev/null || fail "cargo not on PATH"
 [ -f "$PDFIUM_DLL" ] || fail "pdfium.dll not found at $PDFIUM_DLL"
 [ -f "$PDFIUM_LICENSE" ] || fail "PDFium license not found at $PDFIUM_LICENSE"
+# M11c A2: the full Tesseract runtime closure is 26 DLLs + the exe.
+[ -f "$TESSERACT_DIR/tesseract.exe" ] || fail "tesseract.exe not found at $TESSERACT_DIR"
+[ -f "$TESSERACT_DIR/libtesseract-5.dll" ] || fail "libtesseract-5.dll not found at $TESSERACT_DIR"
+[ "$(ls "$TESSERACT_DIR"/*.dll | wc -l)" = "26" ] || fail "expected 26 Tesseract DLLs in $TESSERACT_DIR (see third-party/tesseract-win64/README.md)"
+[ -f "$TESSERACT_DIR/tessdata/eng.traineddata" ] || fail "eng.traineddata not found at $TESSERACT_DIR/tessdata"
+[ -f "$TESSERACT_DIR/tessdata/osd.traineddata" ] || fail "osd.traineddata not found at $TESSERACT_DIR/tessdata"
+[ -f "$TESSERACT_DIR/licenses/tesseract.txt" ] || fail "tesseract license not found at $TESSERACT_DIR/licenses"
+[ -f "$TESSERACT_DIR/licenses/leptonica.txt" ] || fail "leptonica license not found at $TESSERACT_DIR/licenses"
+[ -f "$TESSERACT_DIR/licenses/NOTICE-tesseract.txt" ] || fail "tesseract NOTICE not found at $TESSERACT_DIR/licenses"
 
 # Linker: the persistent MinGW copy in $HOME (see docs/packaging.md §2).
 # It survives VM restarts; plain apt-installed MinGW does not. The
@@ -71,6 +88,13 @@ cp "$EXE" "$STAGE_DIR/$MAIN_EXE"
 cp "$PDFIUM_DLL" "$STAGE_DIR/pdfium.dll"
 cp LICENSE "$STAGE_DIR/LICENSE"
 cp "$PDFIUM_LICENSE" "$STAGE_DIR/THIRD-PARTY-LICENSES/pdfium.txt"
+# M11c A2: Tesseract runtime beside the exe (the app resolves it
+# like pdfium.dll) + tessdata under tessdata/ (the layout the
+# Windows tesseract build searches relative to its exe).
+cp "$TESSERACT_DIR/tesseract.exe" "$TESSERACT_DIR"/*.dll "$STAGE_DIR/"
+mkdir -p "$STAGE_DIR/tessdata"
+cp "$TESSERACT_DIR/tessdata/eng.traineddata" "$TESSERACT_DIR/tessdata/osd.traineddata" "$STAGE_DIR/tessdata/"
+cp "$TESSERACT_DIR/licenses/tesseract.txt" "$TESSERACT_DIR/licenses/leptonica.txt" "$TESSERACT_DIR/licenses/NOTICE-tesseract.txt" "$STAGE_DIR/THIRD-PARTY-LICENSES/"
 
 command -v vpk >/dev/null || fail "vpk not on PATH (dotnet tool install -g vpk --version 1.2.161; needs .NET SDK 8)"
 # vpk has no --version flag (it exits 1): read the version from
@@ -105,6 +129,13 @@ echo "== checksums + build info =="
     echo "vpk: $VPK_VERSION"
     echo "pdfium.dll bytes: $(stat -c%s "$PDFIUM_DLL")"
     echo "pdfium.dll sha256: $(sha256sum "$PDFIUM_DLL" | cut -d' ' -f1)"
+    echo "tesseract: UB Mannheim 5.4.0.20240606 (see third-party/tesseract-win64/README.md)"
+    echo "tesseract.exe bytes: $(stat -c%s "$TESSERACT_DIR/tesseract.exe")"
+    echo "tesseract.exe sha256: $(sha256sum "$TESSERACT_DIR/tesseract.exe" | cut -d' ' -f1)"
+    echo "libtesseract-5.dll sha256: $(sha256sum "$TESSERACT_DIR/libtesseract-5.dll" | cut -d' ' -f1)"
+    echo "tessdata eng sha256: $(sha256sum "$TESSERACT_DIR/tessdata/eng.traineddata" | cut -d' ' -f1)"
+    echo "tessdata osd sha256: $(sha256sum "$TESSERACT_DIR/tessdata/osd.traineddata" | cut -d' ' -f1)"
+    echo "tesseract dll count: $(ls "$TESSERACT_DIR"/*.dll | wc -l)"
     echo "exe bytes: $(stat -c%s "$EXE")"
     echo "exe sha256: $(sha256sum "$EXE" | cut -d' ' -f1)"
     echo "artifacts:"
@@ -126,17 +157,30 @@ trap 'rm -rf "$VERIFY_DIR"' EXIT
 unzip -q "$NUPKG" -d "$VERIFY_DIR"
 [ -f "$VERIFY_DIR/lib/app/pdfium.dll" ] || fail "pdfium.dll missing inside $NUPKG"
 [ -f "$VERIFY_DIR/lib/app/$MAIN_EXE" ] || fail "$MAIN_EXE missing inside $NUPKG"
+# M11c: the bundled Tesseract files get the same treatment.
+[ -f "$VERIFY_DIR/lib/app/tesseract.exe" ] || fail "tesseract.exe missing inside $NUPKG"
+[ -f "$VERIFY_DIR/lib/app/libtesseract-5.dll" ] || fail "libtesseract-5.dll missing inside $NUPKG"
+[ -f "$VERIFY_DIR/lib/app/tessdata/eng.traineddata" ] || fail "eng.traineddata missing inside $NUPKG"
+[ -f "$VERIFY_DIR/lib/app/tessdata/osd.traineddata" ] || fail "osd.traineddata missing inside $NUPKG"
 NUPKG_PDFIUM_SHA="$(sha256sum "$VERIFY_DIR/lib/app/pdfium.dll" | cut -d' ' -f1)"
 NUPKG_EXE_SHA="$(sha256sum "$VERIFY_DIR/lib/app/$MAIN_EXE" | cut -d' ' -f1)"
 SOURCE_PDFIUM_SHA="$(sha256sum "$PDFIUM_DLL" | cut -d' ' -f1)"
 SOURCE_EXE_SHA="$(sha256sum "$EXE" | cut -d' ' -f1)"
 [ "$NUPKG_PDFIUM_SHA" = "$SOURCE_PDFIUM_SHA" ] || fail "pdfium.dll inside nupkg ($NUPKG_PDFIUM_SHA) differs from staged source ($SOURCE_PDFIUM_SHA)"
 [ "$NUPKG_EXE_SHA" = "$SOURCE_EXE_SHA" ] || fail "exe inside nupkg ($NUPKG_EXE_SHA) differs from built exe ($SOURCE_EXE_SHA)"
+NUPKG_TESSERACT_SHA="$(sha256sum "$VERIFY_DIR/lib/app/tesseract.exe" | cut -d' ' -f1)"
+NUPKG_TESSDATA_OSD_SHA="$(sha256sum "$VERIFY_DIR/lib/app/tessdata/osd.traineddata" | cut -d' ' -f1)"
+SOURCE_TESSERACT_SHA="$(sha256sum "$TESSERACT_DIR/tesseract.exe" | cut -d' ' -f1)"
+SOURCE_TESSDATA_OSD_SHA="$(sha256sum "$TESSERACT_DIR/tessdata/osd.traineddata" | cut -d' ' -f1)"
+[ "$NUPKG_TESSERACT_SHA" = "$SOURCE_TESSERACT_SHA" ] || fail "tesseract.exe inside nupkg ($NUPKG_TESSERACT_SHA) differs from staged source ($SOURCE_TESSERACT_SHA)"
+[ "$NUPKG_TESSDATA_OSD_SHA" = "$SOURCE_TESSDATA_OSD_SHA" ] || fail "osd.traineddata inside nupkg ($NUPKG_TESSDATA_OSD_SHA) differs from staged source ($SOURCE_TESSDATA_OSD_SHA)"
 {
     echo "pdfium.dll sha256 (in nupkg): $NUPKG_PDFIUM_SHA"
     echo "exe sha256 (in nupkg): $NUPKG_EXE_SHA"
+    echo "tesseract.exe sha256 (in nupkg): $NUPKG_TESSERACT_SHA"
+    echo "osd.traineddata sha256 (in nupkg): $NUPKG_TESSDATA_OSD_SHA"
 } >> "$OUT_DIR/BUILD-INFO.txt"
-echo "nupkg contents verified: pdfium.dll + exe match staged hashes"
+echo "nupkg contents verified: pdfium.dll + exe + tesseract match staged hashes"
 
 echo "== done =="
 ls -l "$OUT_DIR"

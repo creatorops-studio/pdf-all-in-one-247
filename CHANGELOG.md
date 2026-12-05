@@ -17,6 +17,202 @@ first.
 
 ---
 
+## 2026-12-05 — M11c: Auto-Rotate preflight + results table + bundle Tesseract
+
+- **Diagnosis (smoke test 2026-12-05, báo cáo điều tra mục 2):** Auto-Rotate
+  không chạy trên file scan thật của boss vì 2 bug độc lập: (a) máy boss
+  không có Tesseract, app không bundle/tải/kiểm tra trước → 6 trang đều
+  `Failed` âm thầm, job vẫn `Done`, file output trùng byte tuyệt đối với
+  file gốc chưa xoay (SHA-256 `2b3c999c…97ece`); (b) UI làm rơi bảng
+  góc/confidence C5b dù dữ liệu đã có sẵn trong `rotation_results`.
+  Logic detection trong `pdf-core` là ĐÚNG (OSD phát hiện đúng 90° cả 6
+  trang, conf 4.15–14.53; output xoay 270° rồi OSD cross-check về 0°).
+- **Boss quyết 2026-12-05 10:45 (3 quyết định, làm theo đúng từng chữ):**
+  (1) A2 — NHÉT Tesseract vào bộ cài (không làm A1 lazy-download);
+  (2) đồng ý commit file scan thật của boss làm test fixture — boss đã
+  biết file chứa bảng kho nội bộ và repo là public, vẫn chốt "có";
+  (3) YÊU CẦU CỨNG — khi thiếu Tesseract, job báo lỗi rồi DỪNG, KHÔNG
+  xuất file ("đừng xuất file rác máy"). Quy tắc mới này THAY THẾ hành vi
+  cũ (job `Done` dù trang `Failed`) — xem A3 bên dưới.
+- **A3 preflight — cơ chế chính (chặn "Done giả"):**
+  `crates/pdf-core/src/auto_rotate.rs` thêm `resolve_tesseract_binary()`
+  (`TESSERACT_BIN` env thắng, rồi binary cạnh exe, rồi `"tesseract"` trên
+  PATH — cùng mẫu `PDFIUM_LIB` ở `render.rs`), `tesseract_runs()` (chạy
+  `tesseract --version`, exit 0 mới tính là có), `auto_rotate_preflight()`
+  và hằng `TESSERACT_MISSING_MESSAGE` (một câu duy nhất cho mọi tầng).
+  `crates/app/src/job.rs` `run_rotate`: khi `RotateRequest::Auto`, gọi
+  preflight TRƯỚC mọi xử lý — thiếu engine thì trả `RunEnd::Failed`
+  (message rõ ràng), không resolve/ghi file output nào. Manual Rotate
+  không cần engine, không bị ảnh hưởng. `crates/app/src/app.rs`:
+  `open_tool` refresh cache `rotate_tesseract_available` khi mở T-ORG-09
+  (~10 ms); `options_ready` chặn Run (nút disabled + lý do hiện bên cạnh)
+  khi Auto được chọn mà cache = false; `start_run` kiểm tra live lại một
+  lần nữa (phòng caller bypass nút); panel T-ORG-09 hiện cảnh báo ngay
+  cạnh lựa chọn Auto (cùng mẫu panel OCR). `auto_rotate()` (pdf-core) giờ
+  dùng binary đã resolve (bundle cạnh exe thắng PATH) — nhưng pdf-core
+  KHÔNG fail-fast khi thiếu engine: per-page `Failed` vẫn đúng rule 11
+  (test cũ `auto_rotate_missing_tesseract_reports_failed_pages` vẫn pass);
+  preflight fail-fast chỉ ở tầng app/job.
+- **A4 cảnh báo:** `poll_channels` (job `Done`) đếm `Failed`/`Unchanged`
+  từ `rotation_results` trên toàn batch; nếu > 0, notice "Done" được nối
+  thêm: "Note: N of M pages left unchanged (F failed, U could not be
+  determined) — see the table below." Sau A3, thiếu engine không bao giờ
+  tới được đây (job đã fail trước) — A4 chỉ còn ý nghĩa cho trang fail
+  vì lý do khác (trang hỏng, stored `/Rotate` không phải bội 90°, OSD từ
+  chối). Bảng trong result panel chỉ hiện file đầu tiên (theo quy tắc
+  panel hiện 1 file); notice đếm toàn batch.
+- **B bảng kết quả C5b:** `JobResult` thêm
+  `rotation_results: Option<Vec<PageRotationResult>>`;
+  `poll_channels` copy từ `JobOutput`; result panel render bảng
+  **Trang | Góc cuối | Confidence | Phương pháp** (`egui::Grid`, 4 cột):
+  góc dạng `270°`; confidence `"{:.2}"` khi có, `"—"` khi `None` (U-20
+  vẫn mở — không bịa số cho text-vote/unchanged/failed); phương pháp
+  `text-vote`/`osd`/`unchanged`/`failed`. Chỉ Auto-Rotate mới có rows
+  (`None` ở mọi tool khác → bảng không hiện).
+- **A2 bundle Tesseract vào installer:**
+  - Nguồn: UB Mannheim `tesseract-ocr-w64-setup-5.4.0.20240606.exe`
+    (50.175.248 B, SHA-256
+    `c885fff6998e0608ba4bb8ab51436e1c6775c2bafc2559a19b423e18678b60c9`,
+    tải qua TLS từ github.com — release không công bố checksum nên đây
+    là hash quan sát được, ghi lại để đối chiếu khi tải lại).
+  - **Vì sao 5.4.0, không phải 5.3.4:** repo UB Mannheim chỉ có ĐÚNG 1
+    release kèm asset tải được (v5.4.0.20240606); tag v5.3.4.20240503 và
+    v5.5.3.20260724 không có asset (404 khi hỏi release theo tag).
+    Ngưỡng OSD 2.0 được tune trên 5.3.4 — xem mục U16 bên dưới + việc
+    còn mở (smoke test Windows kiểm chứng lại OSD trên bản bundle
+    5.4.0).
+  - **Closure runtime:** 26 DLL + `tesseract.exe` (tính bằng
+    `objdump -p` lan truyền qua import table; mọi import không resolve
+    được đều là DLL hệ thống Windows — `KERNEL32`, `USER32`, `msvcrt`,
+    …). Chỉ vendor `eng.traineddata` + `osd.traineddata` (không lấy
+    training tools, docs, man pages của installer — 139 file / 249 MB).
+  - **Strip debug:** `libtesseract-5.dll` mang ~97 MB section
+    `.debug_*` (`.debug_info` một mình ~81 MB) và `tesseract.exe`
+    ~1,4 MB. `x86_64-w64-mingw32-strip --strip-debug` chỉ gỡ các
+    section đó: libtesseract 101.471.336 → 4.197.120 B, exe 1.585.024 →
+    126.348 B. Kiểm chứng: export table giống hệt trước/sau (9.010
+    symbol), import table của exe giống hệt, không còn section
+    `.debug`. 25 DLL còn lại không có debug section — và `strip` vẫn
+    viết lại bytes dù không gỡ gì — nên chúng được copy NGUYÊN BẢN từ
+    installer (repo bytes = upstream bytes). Hai file đã strip được
+    ghi rõ hash trước/sau trong `third-party/tesseract-win64/README.md`
+    để tái tạo/đối chiếu.
+  - **Vendor trong repo:** `third-party/tesseract-win64/` (~36 MB:
+    exe + 26 DLL + `tessdata/` + `licenses/` + README provenance).
+    Lý do vendor thay vì tải lúc pack: theo mẫu `pdfium.dll` đã có
+    trong repo (`spikes/spike-d-pdfium/pdfium/win/bin/`); và file
+    `libtesseract-5.dll` gốc 101 MB vượt giới hạn 100 MB/file của
+    GitHub nên không thể push bản chưa strip.
+  - **License:** `licenses/tesseract.txt` (Apache-2.0, nguyên văn từ
+    `doc/LICENSE` của installer), `licenses/leptonica.txt` (Leptonica
+    license BSD-style, lấy từ upstream DanBloomberg/leptonica),
+    `licenses/NOTICE-tesseract.txt` (danh mục toàn bộ component +
+    license + upstream). Cả 3 được copy vào
+    `THIRD-PARTY-LICENSES/` của installer. Audit đầy đủ từng chữ của
+    license cho 25 DLL transitive (libpng, libjpeg-turbo, libtiff,
+    …) vẫn còn mở — xem "Việc còn mở".
+  - **Script** (`scripts/build-windows-installer.sh`): kiểm tra đủ
+    26 DLL + exe + 2 traineddata + 3 file license trước khi pack;
+    stage `tesseract.exe` + DLL cạnh exe, `tessdata/` cạnh exe (layout
+    bản Windows của tesseract tự tìm tessdata cạnh exe — không cần
+    `TESSDATA_PREFIX`); ghi version + hash (exe, libtesseract,
+    eng/osd) + số DLL vào `BUILD-INFO.txt`; verify sau pack mở rộng
+    sang `tesseract.exe` + `osd.traineddata` trong `.nupkg` (cùng mẫu
+    M11b). Setup.exe tăng 22.743.610 B (M10) → 38.616.750 B (nupkg
+    31.102.638 B). `docs/packaging.md` §1/§3/§4 cập nhật theo.
+  - **Thay đổi spec (ghi theo quy tắc CHANGELOG):** A2 thay thế
+    trigger lazy-download E7 (`architecture-spec.md` §3.1 E7: Tesseract
+    lazy, trigger lần Run đầu của OCR/Auto-Rotate) — từ nay Tesseract
+    được bundle lúc cài, không tải về lúc chạy. LibreOffice vẫn lazy
+    như cũ.
+- **Fixture file scan thật:** `fixtures/scan-real-boss-6page.pdf`
+  (2.937.869 B, SHA-256
+  `ec66657fa7ca067f4c545746beb9a7f2bc6106fe4fd0224386bc33cc12d711a2`,
+  md5 `e8b41c68102bfa5cb112dcc50ab5e7ca`) — lấy qua SSH từ
+  `E:\Downloads\Scan\img-Z03155617.pdf` trên máy boss, kiểm chứng
+  size + hash khớp trước khi commit; ghi vào `fixtures/MANIFEST.md`
+  (kèm lý do boss đồng ý). 6 trang Letter, không text layer, mỗi trang
+  1 ảnh JPEG 1700×2200 @200 dpi, chữ nằm ngang 90°.
+- **Re-tune ngưỡng U16 — NGƯỠNG GIỮ NGUYÊN 2.0, U16 ĐÓNG:**
+  probe 2026-12-05 (tesseract 5.3.4 + osd.traineddata 1:4.1.0-2, render
+  150 dpi grayscale, `tesseract --psm 0`): **38 phép đo — 35 đúng,
+  1 sai, 2 từ chối.** Corpus: file boss ở cả 4 hướng hiển thị (24 phép
+  đo, xoay ảnh bằng PIL), file boss đã xoay đúng về 0° (6), fixture
+  scan tổng hợp (8). Confidence đúng thấp nhất **2.09** (trang 5–6 của
+  file boss sau khi xoay về 0°), sai cao nhất **0.93** (trang 1 file
+  boss ở hướng 0°, OSD đoán 180°). Ngưỡng 2.0 nằm trong khoảng đo được
+  (0.93, 2.09]: nhận đúng cả 35 đáp án đúng, loại đúng đáp án sai duy
+  nhất — nên **GIỮ 2.0, không đổi code**. 2 từ chối là trang ít chữ và
+  trang trắng (OSD không trả confidence — đúng hành vi từ chối, không
+  phải đoán mò). Kết quả thô:
+  `spikes/spike-a-osd/u16-retune-results.json`; doc comment của
+  `OSD_CONFIDENCE_THRESHOLD` và `docs/spike-a-osd.md` §2 đã cập nhật
+  (U16 đóng). Lưu ý: biên mỏng ở phía đúng (2.09 so với 2.0) — trang
+  bảng ít chữ sau khi xoay thẳng có thể rơi dưới ngưỡng ở lần chạy
+  khác; đó là false-negative an toàn (trang ở yên, không xoay sai),
+  không phải false-positive.
+- **Test mới (5 test, đều pass — xem số liệu full suite bên dưới):**
+  - `crates/pdf-core/tests/auto_rotate_m8.rs`
+    `auto_rotate_vector_real_scan_boss_file`: file thật 6× Osd 270,
+    conf ≥ 2.0, `/Rotate` output 270×6, OSD cross-check output 0° cả
+    6 trang.
+  - `crates/app/src/job.rs`
+    `start_job_rotate_auto_without_tesseract_fails_without_output`:
+    `TESSERACT_BIN` trỏ binary không tồn tại → job `Failed` có
+    message nêu Tesseract, KHÔNG có file output `in-rotated.pdf`
+    (guard RAII khôi phục env sau run; chỉ test này trong binary dùng
+    Auto job nên không race).
+  - `crates/app/tests/kittest_autorotate_m11c.rs` (2 test): chạy
+    Auto-Rotate thật trên `text-4rot.pdf` (4 rows text-vote
+    0/270/180/90, conf "—" ×4) và `scan-4rot.pdf` (4 rows osd,
+    conf ≥ 2.0) — assert cả state `rotation_results` lẫn cell label
+    exact trong cây widget (heading "Rotation results", 4×
+    "text-vote"/"osd", từng góc đúng 1 lần).
+  - `crates/app/tests/kittest_autorotate_no_engine.rs` (1 test, file
+    riêng — 1 test/binary để override `TESSERACT_BIN` không race):
+    mở T-ORG-09 ở chế độ Auto khi thiếu engine → `start_run()` false,
+    notice nêu Tesseract, không job, không file output, cảnh báo hiện
+    trên trang.
+- **Kiểm chứng build Windows:** `scripts/build-windows-installer.sh`
+  chạy đủ (cross-compile release `x86_64-pc-windows-gnu` với code M11c
+  mới + pack) exit 0: exe mới 22.582.991 B, SHA-256
+  `1e27545993d702c187023494593cd41e6fa3f9c7c80b91c0a06348dba97af61c`,
+  Setup.exe 38.616.750 B, SHA-256
+  `8b6408a021374ce3e65398696cae12a26fcf6e4257374f9f729ff2a7e80ac6b8`,
+  verify trong nupkg pass (pdfium + exe + tesseract). Lưu ý: lần chạy
+  `--skip-build` đầu tiên fail vì `/tmp` (tmpfs 512 MB) hết chỗ khi
+  vpk copy stage — đã dọn scratch `/tmp` (239 MB tess-extract + 48 MB
+  setup exe + 16 MB strip-test + 36 MB renders re-tune) rồi chạy lại
+  pass; không phải lỗi code. (Bản pack này dùng exe M11c mới; bản
+  `--skip-build` trước đó dùng exe M10 cũ chỉ để kiểm chứng script.)
+- **Test full suite:** `cargo test --workspace` với `PDFIUM_LIB` spike-D,
+  2026-12-05: **208/208 pass, 0 fail** (app lib 56,
+  kittest_autorotate_m11c 2, kittest_autorotate_no_engine 1,
+  kittest_flow 6, kittest_m7 9, kittest_m9g 9, kittest_rtl 7,
+  auto_rotate_m8 9, compress_m9 8, export_m9 12, images_to_pdf_m9 13,
+  merge_m7 16, merge_m8 8, ocr_m9 9, organize_m9 14, render_integrity 4,
+  render_smoke 1, rotate_m8 7, security_m9 10, split_m8 7).
+  `cargo check --workspace` pass (chỉ warning có sẵn: unused deps +
+  lopdf deprecated API ở `security.rs`).
+- **Việc còn mở:**
+  - Smoke test tay trên Windows thật (bắt buộc trước khi coi xong):
+    cài Setup.exe M11c → `tesseract --version` chạy được từ thư mục
+    cài (bundle load đúng, đủ DLL + tessdata) → Auto-Rotate file scan
+    thật của boss → 6× Osd 270, cross-check 0°; kiểm tra bảng C5b hiện
+    đúng; gỡ Tesseract khỏi PATH máy test rồi chạy lại để thấy job
+    Failed có message (A3) thay vì Done giả.
+  - OSD trên bản bundle 5.4.0 chưa được đo trực tiếp (VM Linux không
+    chạy được exe Windows) — ngưỡng 2.0 tune trên 5.3.4; smoke test
+    trên sẽ xác nhận 6 trang file boss vẫn qua ngưỡng trên 5.4.0.
+  - Audit license đầy đủ từng chữ cho 25 DLL transitive (chỉ mới ghi
+    tên license + upstream trong NOTICE; 2 text đầy đủ đã có là
+    Tesseract Apache-2.0 và Leptonica BSD).
+  - i18n: các chuỗi mới (bảng, cảnh báo, message thiếu engine) đang
+    hardcode tiếng Anh như các chuỗi panel T-ORG-09/OCR hiện có — chưa
+    đưa vào bảng ngôn ngữ (EN/AR/DE).
+  - Batch Auto-Rotate nhiều file: bảng chỉ hiện file đầu tiên (theo
+    quy tắc panel hiện 1 file); notice A4 đếm toàn batch.
+
 ## 2026-12-05 — M11b: Verify pdfium hash at startup + verify after pack (P0)
 
 - **Diagnosis (smoke test 2026-12-05, báo cáo điều tra mục 4; chẩn đoán

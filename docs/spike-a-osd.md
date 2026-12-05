@@ -104,6 +104,21 @@ page unchanged and report method `unchanged`.
   OSD's own refusal. The threshold value must always be recorded with the
   tesseract + tessdata versions above.
 
+  **Update 2026-12-05 (M11c) — U16 CLOSED.** The re-tune ran on a real
+  corpus (tesseract 5.3.4 + osd.traineddata 1:4.1.0-2): 38 OSD
+  measurements — the boss's real 6-page scan at all four displayed
+  orientations (24), the same file already rotated upright (6), and the
+  synthetic scan fixtures (8). Result: 35 correct, 1 wrong, 2 refusals
+  (low-text and blank pages — OSD refuses, no confidence at all).
+  Lowest correct confidence 2.09 (already-upright table pages),
+  highest wrong 0.93 — the threshold 2.0 sits inside the measured gap
+  (0.93, 2.09], accepts every correct answer and rejects the one wrong
+  answer, so it is **KEPT at 2.0**. Raw results:
+  `spikes/spike-a-osd/u16-retune-results.json`; full record in
+  CHANGELOG M11c. Note the bundled Tesseract is 5.4.0 (M11c A2), one
+  minor version above the tuned 5.3.4 — the Windows smoke test
+  re-checks OSD on the boss's scan against the bundled build.
+
 ## 3. Mapping rules — both CONFIRMED (with one required clarification)
 
 ### 3a. Text vote: final `/Rotate` EQUALS θ — CONFIRMED

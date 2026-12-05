@@ -1,0 +1,344 @@
+[
+  {
+    "label": "boss-orig p1",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 4.15,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-orig p2",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 14.53,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-orig p3",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 11.84,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-orig p4",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 13.39,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-orig p5",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 7.59,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-orig p6",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 4.48,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-rotated p1",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 6.3,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-rotated p2",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 15.67,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-rotated p3",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 9.11,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-rotated p4",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 13.7,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-rotated p5",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 2.09,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss-rotated p6",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 2.09,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p1 PIL-rot90",
+    "true_displayed_cw": 0,
+    "osd_orientation": 180,
+    "osd_confidence": 0.93,
+    "script": "Cyrillic",
+    "correct": false,
+    "answered": true
+  },
+  {
+    "label": "boss p1 PIL-rot180",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 3.36,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p1 PIL-rot270",
+    "true_displayed_cw": 180,
+    "osd_orientation": 180,
+    "osd_confidence": 2.18,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p2 PIL-rot90",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 15.09,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p2 PIL-rot180",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 16.83,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p2 PIL-rot270",
+    "true_displayed_cw": 180,
+    "osd_orientation": 180,
+    "osd_confidence": 14.52,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p3 PIL-rot90",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 10.31,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p3 PIL-rot180",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 12.47,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p3 PIL-rot270",
+    "true_displayed_cw": 180,
+    "osd_orientation": 180,
+    "osd_confidence": 10.65,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p4 PIL-rot90",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 13.25,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p4 PIL-rot180",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 13.53,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p4 PIL-rot270",
+    "true_displayed_cw": 180,
+    "osd_orientation": 180,
+    "osd_confidence": 12.24,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p5 PIL-rot90",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 2.99,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p5 PIL-rot180",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 8.43,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p5 PIL-rot270",
+    "true_displayed_cw": 180,
+    "osd_orientation": 180,
+    "osd_confidence": 4.05,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p6 PIL-rot90",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 5.32,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p6 PIL-rot180",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 2.48,
+    "script": "Cyrillic",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "boss p6 PIL-rot270",
+    "true_displayed_cw": 180,
+    "osd_orientation": 180,
+    "osd_confidence": 4.46,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "scan-4rot.pdf p1",
+    "true_displayed_cw": 0,
+    "osd_orientation": 0,
+    "osd_confidence": 15.47,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "scan-4rot.pdf p2",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 15.71,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "scan-4rot.pdf p3",
+    "true_displayed_cw": 180,
+    "osd_orientation": 180,
+    "osd_confidence": 12.51,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "scan-4rot.pdf p4",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 15.31,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "scan-lowtext-90.pdf p1",
+    "true_displayed_cw": 90,
+    "osd_orientation": null,
+    "osd_confidence": null,
+    "script": null,
+    "correct": false,
+    "answered": false
+  },
+  {
+    "label": "scan-fewlines-90.pdf p1",
+    "true_displayed_cw": 90,
+    "osd_orientation": 90,
+    "osd_confidence": 5.92,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "scan-oneline-270.pdf p1",
+    "true_displayed_cw": 270,
+    "osd_orientation": 270,
+    "osd_confidence": 2.2,
+    "script": "Latin",
+    "correct": true,
+    "answered": true
+  },
+  {
+    "label": "scan-nearblank-0.pdf p1",
+    "true_displayed_cw": 0,
+    "osd_orientation": null,
+    "osd_confidence": null,
+    "script": null,
+    "correct": false,
+    "answered": false
+  }
+]

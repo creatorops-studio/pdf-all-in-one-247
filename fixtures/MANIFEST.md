@@ -21,6 +21,21 @@ rotated R degrees clockwise away from upright. Verified visually on renders
 Sizes: text-4rot 8,050 B; scan-4rot 445,033 B; lowtext 10,609 B; nearblank
 6,832 B; fewlines 36,417 B; oneline 20,668 B. All pages Letter.
 
+## Real-scan fixture (M11c, 2026-12-05)
+
+| File | Pages | Content | Displayed rotation per page | md5 | sha256 |
+|---|---|---|---|---|---|
+| `scan-real-boss-6page.pdf` | 6 | The boss's real scanned warehouse table (Vietnamese, small text), Letter 612×792, one JPEG 1700×2200 @200 dpi per page, no text layer | all 6 pages 90° | `e8b41c68102bfa5cb112dcc50ab5e7ca` | `ec66657fa7ca067f4c545746beb9a7f2bc6106fe4fd0224386bc33cc12d711a2` |
+
+Committed with the boss's explicit approval (2026-12-05 10:45): he knows
+the file holds an internal warehouse table and the repo is public, and
+still said yes — it is the real corpus the U16 threshold re-tune ran on
+(CHANGELOG M11c) and the regression vector for the missing-Tesseract
+silent failure (every page `Failed`, job still `Done`). OSD on the file
+(tesseract 5.3.4 + osd.traineddata): all 6 pages 90°, confidence
+4.15–14.53; after rotation the cross-check reads 0° on all 6 pages
+(pages 5–6 at confidence 2.09 — the thinnest margin in the corpus).
+
 ## Verification variants (NOT fixtures — live in `spikes/spike-a-osd/verify/`)
 
 Built by `spikes/spike-a-osd/run_osd.py` to check the mapping rules:

@@ -61,6 +61,12 @@ pub struct JobResult {
     pub path: PathBuf,
     pub output_size: u64,
     pub pages: Option<usize>,
+    /// Per-page Auto-Rotate results (M11c B, C5b): the rows of the
+    /// results table. `None` for every other tool. Copied from
+    /// `JobOutput` in `poll_channels`; confidence is `None` for the
+    /// TextVote/Unchanged/Failed methods (U-20 still open — the
+    /// table shows "—" there, it never invents a number).
+    pub rotation_results: Option<Vec<pdf_core::PageRotationResult>>,
 }
 
 /// A running job: the worker handle plus the progress shown so far.
@@ -118,6 +124,17 @@ pub fn format_size(bytes: u64) -> String {
         format!("{:.0} KB", bytes as f64 / KB as f64)
     } else {
         format!("{} B", bytes)
+    }
+}
+
+/// Method label for the Auto-Rotate results table (M11c B, C5b).
+/// The short spec ids, not sentences: the table shows one per row.
+fn rotation_method_label(method: pdf_core::DetectionMethod) -> &'static str {
+    match method {
+        pdf_core::DetectionMethod::TextVote => "text-vote",
+        pdf_core::DetectionMethod::Osd => "osd",
+        pdf_core::DetectionMethod::Unchanged => "unchanged",
+        pdf_core::DetectionMethod::Failed => "failed",
     }
 }
 
@@ -224,6 +241,14 @@ pub struct PdfApp {
     /// 90° clockwise, all pages.
     rotate_auto: bool,
     rotate_amount: pdf_core::Rotation,
+    /// Cached Tesseract availability for the Rotate page (M11c A3):
+    /// `Some(true)` when `tesseract --version` runs, `Some(false)`
+    /// when it does not, `None` before the page was ever opened.
+    /// Refreshed in `open_tool` for T-ORG-09 (cheap, ~10 ms) so
+    /// `options_ready` — called every frame — never spawns a
+    /// process. `start_run` re-checks live as the second line of
+    /// defence.
+    rotate_tesseract_available: Option<bool>,
     /// Output file name field, pre-filled with a sensible default (§5.3).
     output_name: String,
     /// Whether the user has typed a custom output name. A user-edited
@@ -302,6 +327,7 @@ impl Default for PdfApp {
             pdf_images_quality: 85,
             rotate_auto: false,
             rotate_amount: pdf_core::Rotation::Cw90,
+            rotate_tesseract_available: None,
             output_name: String::new(),
             output_name_edited: false,
             output_dir: None,
@@ -710,6 +736,16 @@ impl PdfApp {
                     vec![self.ocr_available_languages[0].clone()];
             }
         }
+        // M11c A3: refresh the cached Tesseract check when the
+        // Rotate page opens (cheap: `tesseract --version`, ~10 ms).
+        // The cached value drives the options-panel warning and
+        // disables Run while Auto-Rotate is picked; `start_run`
+        // re-checks live as the second line of defence.
+        if tool_id == "T-ORG-09" {
+            self.rotate_tesseract_available = Some(pdf_core::tesseract_runs(
+                &pdf_core::resolve_tesseract_binary(),
+            ));
+        }
     }
 
     /// Back to Home (ui-spec §5.1). The job, if running, keeps running in
@@ -789,6 +825,16 @@ impl PdfApp {
         if tool_id == "T-SEC-02" && self.unlock_password.is_empty() {
             self.notice = "Enter the current password to unlock this file.".to_string();
             return false;
+        }
+        // M11c A3 (second line of defence — the button is already
+        // disabled by `options_ready`, but direct callers bypass
+        // it): Auto-Rotate must not start without Tesseract. The
+        // live check runs once per Run press, never per frame.
+        if tool_id == "T-ORG-09" && self.rotate_auto {
+            if let Some(message) = pdf_core::auto_rotate_preflight() {
+                self.notice = message;
+                return false;
+            }
         }
         let protect = if tool_id == "T-SEC-01" {
             Some(job::ProtectRequest {
@@ -903,8 +949,13 @@ impl PdfApp {
     /// Whether the current options-panel state allows a run for
     /// `tool_id` (M9g): `None` means ready, `Some(reason)` is the
     /// plain-language reason Run stays disabled. Only the password
-    /// tools can block here — every other panel always has a valid
-    /// state (its controls only offer valid values).
+    /// tools and (M11c A3) Auto-Rotate without Tesseract can block
+    /// here — every other panel always has a valid state (its
+    /// controls only offer valid values).
+    ///
+    /// M11c A3 adds one more blocker: Auto-Rotate without Tesseract.
+    /// The check reads the value cached in `open_tool`, never a
+    /// live process spawn — this runs every frame.
     fn options_ready(&self, tool_id: &str) -> Option<String> {
         match tool_id {
             "T-SEC-01" => {
@@ -919,6 +970,13 @@ impl PdfApp {
             "T-SEC-02" => {
                 if self.unlock_password.is_empty() {
                     Some("Enter the current password to unlock this file.".to_string())
+                } else {
+                    None
+                }
+            }
+            "T-ORG-09" => {
+                if self.rotate_auto && self.rotate_tesseract_available == Some(false) {
+                    Some(pdf_core::TESSERACT_MISSING_MESSAGE.to_string())
                 } else {
                     None
                 }
@@ -978,6 +1036,10 @@ impl PdfApp {
                                     path: output.path.clone(),
                                     output_size: output.size,
                                     pages: output.pages,
+                                    // M11c B: the Auto-Rotate rows for
+                                    // the results table; None for
+                                    // every other tool.
+                                    rotation_results: output.rotation_results.clone(),
                                 },
                             );
                             self.notice = if outputs.len() > 1 {
@@ -985,6 +1047,43 @@ impl PdfApp {
                             } else {
                                 "Done — your file is ready below.".to_string()
                             };
+                            // M11c A4: when some pages could not be
+                            // rotated, say so in the notice — a plain
+                            // "Done" would hide that those pages are
+                            // still sideways. Counts span the whole
+                            // batch; the table shows the first file.
+                            // (A missing engine never reaches here:
+                            // A3 fails the job before it starts.)
+                            let mut failed = 0usize;
+                            let mut unchanged = 0usize;
+                            let mut total = 0usize;
+                            for output in &outputs {
+                                if let Some(rows) = &output.rotation_results {
+                                    total += rows.len();
+                                    failed += rows
+                                        .iter()
+                                        .filter(|r| {
+                                            r.method == pdf_core::DetectionMethod::Failed
+                                        })
+                                        .count();
+                                    unchanged += rows
+                                        .iter()
+                                        .filter(|r| {
+                                            r.method == pdf_core::DetectionMethod::Unchanged
+                                        })
+                                        .count();
+                                }
+                            }
+                            if failed + unchanged > 0 {
+                                self.notice.push_str(&format!(
+                                    " Note: {} of {} page{} left unchanged ({} failed, {} could not be determined) — see the table below.",
+                                    failed + unchanged,
+                                    total,
+                                    if total == 1 { "" } else { "s" },
+                                    failed,
+                                    unchanged
+                                ));
+                            }
                         }
                         // A successful Run is the event that records
                         // the tool in Recently Used and the output in
@@ -1868,6 +1967,14 @@ impl PdfApp {
                             "180°",
                         );
                     }
+                    // M11c A3: Auto-Rotate needs Tesseract — say so
+                    // on the page itself, next to the picked mode
+                    // (same pattern as the OCR panel). Manual turns
+                    // need no engine and never show this.
+                    if self.rotate_auto && self.rotate_tesseract_available == Some(false) {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, pdf_core::TESSERACT_MISSING_MESSAGE);
+                    }
                 }
                 "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05" => {
                     // M9g: render resolution for every image format;
@@ -2278,6 +2385,36 @@ impl PdfApp {
                 ));
             }
             aligned_label(ui, rtl, &result_line);
+            // M11c B: the per-page Auto-Rotate table (C5b). Only
+            // Auto-Rotate runs carry rows; every other tool has
+            // None, so the table never appears there. Confidence
+            // shows "—" when there is none (U-20 still open — no
+            // number is invented for text-vote / unchanged / failed
+            // pages).
+            if let Some(rows) = &result.rotation_results {
+                ui.add_space(8.0);
+                aligned_label(ui, rtl, "Rotation results:");
+                egui::Grid::new("rotation_results")
+                    .num_columns(4)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        ui.label("Page");
+                        ui.label("Final angle");
+                        ui.label("Confidence");
+                        ui.label("Method");
+                        ui.end_row();
+                        for row in rows {
+                            ui.label(row.page.to_string());
+                            ui.label(format!("{}°", row.rotation));
+                            ui.label(match row.confidence {
+                                Some(c) => format!("{c:.2}"),
+                                None => "—".to_string(),
+                            });
+                            ui.label(rotation_method_label(row.method));
+                            ui.end_row();
+                        }
+                    });
+            }
             // The three result actions are real in M7. Open
             // hands the file to the OS default app (the
             // in-app viewer is not built yet — PROVISIONAL).

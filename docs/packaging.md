@@ -27,11 +27,27 @@ below end to end (build → stage → `vpk pack` → SHA-256).
   - `LICENSE` (Apache-2.0) + `THIRD-PARTY-LICENSES/pdfium.txt` (the
     BSD-style PDFium license; spec §3.3 requires the license text that
     ships with the binary to be included in the installer).
+  - `tesseract.exe` + 26 DLLs + `tessdata/eng.traineddata` +
+    `tessdata/osd.traineddata` — the Tesseract OCR engine (UB Mannheim
+    5.4.0 build; M11c A2, vendored under
+    `third-party/tesseract-win64/`, see its README for provenance, the
+    DLL closure, and hashes). The app resolves it next to its own exe
+    (`crates/pdf-core/src/auto_rotate.rs`,
+    `resolve_tesseract_binary`), like `pdfium.dll`, so Auto-Rotate and
+    OCR work on a machine that never installed Tesseract.
+  - `THIRD-PARTY-LICENSES/tesseract.txt` (Apache-2.0),
+    `THIRD-PARTY-LICENSES/leptonica.txt` (Leptonica license),
+    `THIRD-PARTY-LICENSES/NOTICE-tesseract.txt` (inventory of the
+    bundled Tesseract components and their licences).
 - **What is NOT in the installer** (spec §4, lazy-download design):
-  Tesseract + tessdata (OCR / Auto-Rotate OSD), LibreOffice headless
-  (office conversion). They download on first use, verified by SHA-256
-  before use, and are cached under
-  `%LocalAppData%\PDF All in One 247\engines\`.
+  LibreOffice headless (office conversion). It downloads on first use,
+  verified by SHA-256 before use, and is cached under
+  `%LocalAppData%\PDF All in One 247\engines\`. (Tesseract + tessdata
+  used to be in this list too — M11c A2 bundles them instead, boss
+  decision 2026-12-05, after the 2026-12-05 smoke test showed a
+  machine without Tesseract silently failing every Auto-Rotate page;
+  the E7 lazy-download trigger is superseded for Tesseract — see
+  CHANGELOG M11c.)
 
 ## 2. Build machine requirements
 
@@ -120,7 +136,7 @@ cargo build --release --target x86_64-pc-windows-gnu
   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_AR=x86_64-w64-mingw32-ar
   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RANLIB=x86_64-w64-mingw32-ranlib
         ↓  target/x86_64-pc-windows-gnu/release/pdf-all-in-one-247.exe
-stage  → dist/win-x64-stage/        (exe + pdfium.dll + licenses)
+stage  → dist/win-x64-stage/        (exe + pdfium.dll + tesseract + licenses)
 vpk "[win]" pack --packId com.senguyen.pdfallinone247
          --packVersion <workspace version>   (0.1.0 for M10)
          --packDir dist/win-x64-stage
@@ -173,6 +189,17 @@ document — see §6. What is verified on the Linux build VM:
    73.4% of the real 7,586,816 B file, byte-identical over the shared
    prefix; Velopack reported success, no Defender hit, no event-log
    error).
+8. (M11c, 2026-12-05) The same post-pack check covers the bundled
+   Tesseract files: the build fails if `lib/app/tesseract.exe` or
+   `lib/app/tessdata/osd.traineddata` inside the `.nupkg` differ from
+   the staged sources, and their in-nupkg SHA-256 hashes are appended
+   to `BUILD-INFO.txt` (which also records the Tesseract version,
+   `tesseract.exe` / `libtesseract-5.dll` / tessdata hashes, and the
+   DLL count — 26). The staged Tesseract set is checked before
+   packing: `tesseract.exe`, `libtesseract-5.dll`, 26 DLLs total,
+   both traineddata files, and the three license files must all be
+   present. Setup.exe grew from 22,743,610 B (M10) to ~38.6 MB with
+   Tesseract bundled (nupkg ~31.1 MB).
 
 ## 4a. PDFium integrity — startup check and binary replacement (M11b)
 

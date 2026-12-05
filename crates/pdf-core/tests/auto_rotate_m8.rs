@@ -244,6 +244,56 @@ fn auto_rotate_vector_4_osd() {
 }
 
 #[test]
+fn auto_rotate_vector_real_scan_boss_file() {
+    // M11c: the boss's real 6-page scan (fixtures/scan-real-boss-6page.pdf,
+    // committed with his approval 2026-12-05). Every page displays 90°
+    // CW with no text layer, so OSD must answer all 6: rotation 270,
+    // method Osd, confidence >= 2.0. This is the regression vector for
+    // the 2026-12-05 smoke test, where all 6 pages silently Failed
+    // (missing Tesseract) and the job still reported Done.
+    if !pdfium_available() {
+        eprintln!("SKIPPED real-scan test: PDFIUM_LIB is unset or missing");
+        return;
+    }
+    if !tesseract_available() {
+        eprintln!("SKIPPED real-scan test: tesseract is missing");
+        return;
+    }
+    let input = fixture("scan-real-boss-6page.pdf");
+    let (_dir, output, results) = run_auto_rotate(&input);
+    assert_eq!(
+        results
+            .iter()
+            .map(|r| (r.page, r.rotation, r.method))
+            .collect::<Vec<_>>(),
+        vec![
+            (1, 270, DetectionMethod::Osd),
+            (2, 270, DetectionMethod::Osd),
+            (3, 270, DetectionMethod::Osd),
+            (4, 270, DetectionMethod::Osd),
+            (5, 270, DetectionMethod::Osd),
+            (6, 270, DetectionMethod::Osd),
+        ]
+    );
+    for r in &results {
+        let c = r.confidence.expect("osd pages carry a confidence");
+        assert!(
+            c >= 2.0,
+            "page {} confidence {c} must clear the 2.0 threshold",
+            r.page
+        );
+    }
+    assert_eq!(rotations_of(&output), vec![270, 270, 270, 270, 270, 270]);
+
+    // Cross-check: every output page displays upright (OSD reads 0°).
+    for page in 0..6u32 {
+        let (orientation, _) = osd_orientation_of_render(&output, page)
+            .unwrap_or_else(|| panic!("OSD cross-check must answer for output page {}", page + 1));
+        assert_eq!(orientation, 0, "output page {} must display upright", page + 1);
+    }
+}
+
+#[test]
 fn auto_rotate_vector_6_already_upright() {
     // T-ORG-09 vector 6: an already-upright text PDF → every page
     // rotation 0 with method text-vote, output displays identically.
