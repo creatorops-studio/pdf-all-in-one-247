@@ -17,6 +17,92 @@ first.
 
 ---
 
+## 2026-12-05 — M11b: Verify pdfium hash at startup + verify after pack (P0)
+
+- **Diagnosis (smoke test 2026-12-05, báo cáo điều tra mục 4; chẩn đoán
+  qua SSH bởi main chat, boss cho phép) — H1(a) ĐƯỢC XÁC NHẬN, H2 BỊ
+  LOẠI:** file `pdfium.dll` sai trên máy boss (5.566.668 B, SHA
+  `2AEB30D5…`) là tiền tố byte-chính-xác của file đúng, bị cắt ngắn
+  lúc Velopack giải nén khi cài (08:30:30 ngày 5/12). So sánh
+  byte-by-byte 5.566.668 byte chung: diffs = 0 (cả 6 chunk 1 MB đều
+  0 khác biệt); file sai = đúng 73,4% đầu của `pdfium.dll` thật.
+  Header PE giống hệt nhau (MZ, peOff 120, machine 0x8664, 10
+  sections, bảng section giống từng byte); điểm cắt nằm giữa section
+  `.rdata` (bắt đầu 0x4E3A00, dài 2.313.216 B; file dừng ở 5.566.668
+  B, mới được ~449 KB trong `.rdata`). Chuỗi `FPDF_InitLibrary`
+  (bad 0 / good 2), `KERNEL32.dll` (0/1) đều mất; version resource
+  nằm ở `.rsrc` cuối file nên VER của file sai trống hoàn toàn, file
+  đúng là FileVersion 158.0.8125.0, ProductName `pdfium`, Company
+  `Google Inc.`, Desc `PDFium (compiled by github.com/bblanchon)`.
+  Đây là lý do LoadLibrary báo lỗi 193 (ERROR_BAD_EXE_FORMAT):
+  header còn nguyên nhưng thiếu phần thân, loader không resolve
+  được import/relocation. MSVCP140/VCRUNTIME140/api-ms-win-crt = 0
+  ở cả 2 file — bản pdfium này link tĩnh, không liên quan MSVC
+  runtime. Đã loại trừ: `packages\` chỉ có đúng 1 file `.nupkg`
+  nguyên vẹn (15.229.498 B) + `.velopack_lock`, không nupkg lạ;
+  Defender: 7 lần phát hiện trong lịch sử đều cũ (tháng 3–11/2026),
+  không lần nào ngày 5/12, không chạm tới app hay `pdfium.dll`;
+  Event log Application 08:20–08:45 không có lỗi nào — Velopack báo
+  thành công dù file chưa ghi đủ. File `.bad` vẫn giữ nguyên trên
+  máy boss (`current\pdfium.dll.bad`) nếu cần đối chiếu thêm. Gói
+  cài nguyên vẹn (nupkg SHA `ff79bae0…` khớp VM; file trong nupkg
+  đúng 7.586.816 B / SHA `4b0dec92…`); app không tự tải/ghi đè
+  `pdfium.dll`. Chi tiết đầy đủ trong báo cáo
+  `~/workspace/your_files/Bao-cao-dieu-tra-4-bug-smoke-test-PDF-2026-12-05.md`
+  mục 4.
+- **Fix (a) — verify lúc khởi động (`crates/pdf-core/src/render.rs`):**
+  hằng mới `EXPECTED_PDFIUM_SHA256 =
+  4b0dec92555d69437bef0df37be630181ab3e83a6823ca264ede355a4f2ef994`
+  (64 ký tự) và `EXPECTED_PDFIUM_LEN: u64 = 7_586_816` (đo spike D);
+  hàm public mới `verify_pdfium_library(path)` đọc file, kiểm tra
+  size + SHA-256 (dep mới `sha2 = "0.10"` ở `[workspace.dependencies]`
+  + `crates/pdf-core/Cargo.toml`; pdf-core trước đây chưa có crate
+  hash nào). `pdfium_gateway()` gọi verify cho ứng viên `.dll`
+  TRƯỚC `bind_to_library` và phân biệt 3 trạng thái thay vì gộp
+  thành "missing": (1) không thấy file → `missing`; (2) thấy file
+  nhưng sai size/hash → `corrupt: expected sha256 <…> (7586816 B),
+  got <…> (<n> B) — reinstall/repair`; (3) hash đúng nhưng
+  LoadLibrary lỗi → `could not load … (Windows error …)`. Câu
+  `"PDFium rendering engine is missing"` cũ hiện cả khi file tồn tại
+  nhưng load lỗi (thông báo boss thấy là `"Thumbnail unavailable:
+  ..."` ở `app.rs:1143` qua `error.rs:50-51`) — giờ chỉ dùng khi
+  thật sự không có file nào; có file nhưng hỏng thì message là
+  `"could not be loaded"` + lý do `corrupt`/`could not load`. Ứng
+  viên không phải `.dll` (Linux `.so`, macOS `.dylib`) là binary
+  khác, khác hash nên bỏ qua bước verify. Khi đổi bản pdfium mới:
+  cập nhật hằng + `docs/packaging.md` (§4a, quy trình 4 bước) +
+  CHANGELOG.
+- **Fix (b) — verify sau khi pack
+  (`scripts/build-windows-installer.sh`, bước 5 mới):** sau `vpk
+  pack`, giải nén `.nupkg` ra thư mục tạm, `sha256sum
+  lib/app/pdfium.dll` + exe trong gói, so với hash file nguồn đã
+  stage; fail build nếu khác. `BUILD-INFO.txt` ghi thêm hash của
+  file TRONG nupkg (`pdfium.dll sha256 (in nupkg)` / `exe sha256 (in
+  nupkg)`), không chỉ file nguồn. Đã kiểm chứng logic với nupkg M10
+  thật: hash trong gói khớp hash nguồn (`pdfium.dll 4b0dec92…`, exe
+  `80040612…`).
+- **Tests mới (4, `crates/pdf-core/tests/render_integrity.rs`):**
+  `corrupt_file_is_rejected_as_corrupt` (file giả sai hash → lỗi
+  chứa `corrupt` + hash kỳ vọng đầy đủ + `reinstall/repair`),
+  `missing_file_is_reported_missing_not_corrupt`,
+  `spike_windows_dll_matches_expected_hash` (assert hash của
+  `spikes/spike-d-pdfium/pdfium/win/bin/pdfium.dll` khớp hằng — tránh
+  quên cập nhật hằng khi đổi binary → báo corrupt sai), và
+  `good_library_binds_ok` (bind OK với lib tốt, qua `PDFIUM_LIB`
+  trỏ `.so` Linux như `render_smoke`).
+- **Tests:** `cargo check` toàn workspace pass; `cargo test
+  --workspace` (với `PDFIUM_LIB` trỏ `.so` Linux): **203 passed, 0
+  failed** — app 86 (lib 55 + kittest_flow 6 + kittest_m7 9 +
+  kittest_m9g 9 + kittest_rtl 7) + pdf-core 117 (trong đó test mới
+  `render_integrity` 4/4 pass, `render_smoke` 1/1).
+- **Still open:** nhánh LoadLibrary thật (hash đúng nhưng bind lỗi)
+  chỉ test được trên Windows — test Linux chỉ cover nhánh hash.
+  Trên máy Windows thật: cài bản có DLL bị cắt ngắn phải thấy
+  message `corrupt` lúc khởi động thay vì LoadLibrary error 193.
+- **NOT in scope (P1, cân nhắc sau khi P0 chạy ổn):** self-heal /
+  Velopack hook / tích hợp crate velopack. Không đụng Auto-Rotate
+  hay UI trong hạng mục này.
+
 ## 2026-12-05 — M11a: Fix "Show in Folder" for paths with spaces (raw_arg /select)
 
 - **Bug (smoke test 2026-12-05, báo cáo điều tra mục 3):** nút

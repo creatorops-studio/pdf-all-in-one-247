@@ -6,6 +6,10 @@
 #   2. stage exe + pdfium.dll + licenses into dist/win-x64-stage/
 #   3. vpk pack (Velopack 1.2.161) -> dist/win-x64/Setup.exe + nupkg + releases.win.json
 #   4. SHA-256 for every artifact + BUILD-INFO.txt
+#   5. unpack the .nupkg and verify pdfium.dll + exe inside it match
+#      the staged hashes (M11b: a truncated pdfium.dll reached a
+#      user's machine in the 2026-12-05 smoke test while Velopack
+#      reported success — the pack step must fail loudly instead)
 #
 # Requirements: rust target x86_64-pc-windows-gnu, MinGW-w64 GCC,
 # .NET SDK 8, `vpk` 1.2.161 on PATH. Binaries are NEVER committed:
@@ -106,6 +110,33 @@ echo "== checksums + build info =="
     echo "artifacts:"
     ls -l "$OUT_DIR"
 } > "$OUT_DIR/BUILD-INFO.txt"
+
+# M11b: verify the files INSIDE the packed .nupkg, not just the staged
+# sources. The 2026-12-05 smoke test proved a pack can report success
+# while the installed pdfium.dll is truncated (73.4% of the real file),
+# so the build must fail here if the packaged bytes differ from what
+# was staged. The in-nupkg hashes are also appended to BUILD-INFO.txt
+# so the release record shows the packaged bytes, not only the sources.
+echo "== verifying files inside the .nupkg =="
+command -v unzip >/dev/null || fail "unzip not on PATH (needed to verify the .nupkg contents)"
+NUPKG="$(ls "$OUT_DIR"/*-full.nupkg)"
+[ -f "$NUPKG" ] || fail "no -full.nupkg found in $OUT_DIR"
+VERIFY_DIR="$(mktemp -d)"
+trap 'rm -rf "$VERIFY_DIR"' EXIT
+unzip -q "$NUPKG" -d "$VERIFY_DIR"
+[ -f "$VERIFY_DIR/lib/app/pdfium.dll" ] || fail "pdfium.dll missing inside $NUPKG"
+[ -f "$VERIFY_DIR/lib/app/$MAIN_EXE" ] || fail "$MAIN_EXE missing inside $NUPKG"
+NUPKG_PDFIUM_SHA="$(sha256sum "$VERIFY_DIR/lib/app/pdfium.dll" | cut -d' ' -f1)"
+NUPKG_EXE_SHA="$(sha256sum "$VERIFY_DIR/lib/app/$MAIN_EXE" | cut -d' ' -f1)"
+SOURCE_PDFIUM_SHA="$(sha256sum "$PDFIUM_DLL" | cut -d' ' -f1)"
+SOURCE_EXE_SHA="$(sha256sum "$EXE" | cut -d' ' -f1)"
+[ "$NUPKG_PDFIUM_SHA" = "$SOURCE_PDFIUM_SHA" ] || fail "pdfium.dll inside nupkg ($NUPKG_PDFIUM_SHA) differs from staged source ($SOURCE_PDFIUM_SHA)"
+[ "$NUPKG_EXE_SHA" = "$SOURCE_EXE_SHA" ] || fail "exe inside nupkg ($NUPKG_EXE_SHA) differs from built exe ($SOURCE_EXE_SHA)"
+{
+    echo "pdfium.dll sha256 (in nupkg): $NUPKG_PDFIUM_SHA"
+    echo "exe sha256 (in nupkg): $NUPKG_EXE_SHA"
+} >> "$OUT_DIR/BUILD-INFO.txt"
+echo "nupkg contents verified: pdfium.dll + exe match staged hashes"
 
 echo "== done =="
 ls -l "$OUT_DIR"

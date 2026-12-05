@@ -32,6 +32,16 @@
 //! Packaging must ship the binary next to the executable; a missing binary
 //! is a typed error, never a crash (§3.5).
 //!
+//! Integrity (M11b, 2026-12-05): before binding, a Windows `pdfium.dll`
+//! candidate is checked against `EXPECTED_PDFIUM_SHA256` /
+//! `EXPECTED_PDFIUM_LEN` (spike D measurement). A truncated DLL — the
+//! smoke-test failure of 2026-12-05, where Velopack reported success
+//! while writing only 73.4% of the file — is reported as `corrupt`,
+//! not as "missing" and not as a bare load failure. Non-DLL candidates
+//! (Linux `.so`, macOS `.dylib`) are different binaries with different
+//! hashes, so they skip the check. When the PDFium binary is replaced,
+//! update both constants, `docs/packaging.md`, and CHANGELOG.md.
+//!
 //! Threading: PDFium makes no thread-safety guarantees, so all PDFium calls
 //! go through one serialised gateway — a single `Mutex<Pdfium>` (§3.5).
 
@@ -39,8 +49,61 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use pdfium_render::prelude::*;
+use sha2::{Digest, Sha256};
 
 use crate::error::{PdfCoreError, Result};
+
+/// Expected SHA-256 of the shipped Windows `pdfium.dll`
+/// (chromium/8125 build from `bblanchon/pdfium-binaries`, measured in
+/// spike D, `docs/spike-d-pdfium.md`). Full 64 hex characters.
+/// Verified at startup before binding (M11b) and after `vpk pack`
+/// in `scripts/build-windows-installer.sh`.
+pub const EXPECTED_PDFIUM_SHA256: &str =
+    "4b0dec92555d69437bef0df37be630181ab3e83a6823ca264ede355a4f2ef994";
+
+/// Expected byte length of the shipped Windows `pdfium.dll`
+/// (same spike D binary as `EXPECTED_PDFIUM_SHA256`).
+pub const EXPECTED_PDFIUM_LEN: u64 = 7_586_816;
+
+/// Check a PDFium library file against the expected size and SHA-256
+/// (M11b). This is the hash half of the startup check; it does NOT
+/// bind the library, so it runs on any platform (including this Linux
+/// VM, where the Windows DLL cannot be loaded).
+///
+/// Distinguishes the three failure states the gateway used to collapse
+/// into one misleading "missing" message:
+/// - file absent/unreadable → error containing `missing`;
+/// - file present but wrong size/hash → error containing `corrupt`
+///   with expected vs. actual hash and sizes, plus the repair hint;
+/// - file present with the right hash → `Ok(())` (a later `bind_to_library`
+///   failure is then reported as `could not load`, never as `missing`).
+pub fn verify_pdfium_library(path: &Path) -> Result<()> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            return Err(PdfCoreError::Engine(format!(
+                "PDFium library missing at {}: {}",
+                path.display(),
+                e
+            )));
+        }
+    };
+    let actual_len = bytes.len() as u64;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let actual_sha256 = format!("{:x}", hasher.finalize());
+    if actual_len != EXPECTED_PDFIUM_LEN || actual_sha256 != EXPECTED_PDFIUM_SHA256 {
+        return Err(PdfCoreError::Engine(format!(
+            "PDFium library is corrupt at {}: expected sha256 {} ({} B), got {} ({} B) — reinstall/repair the app (reinstall or repair via the installer)",
+            path.display(),
+            EXPECTED_PDFIUM_SHA256,
+            EXPECTED_PDFIUM_LEN,
+            actual_sha256,
+            actual_len
+        )));
+    }
+    Ok(())
+}
 
 /// A rendered page bitmap: RGBA bytes, row-major, top to bottom.
 #[derive(Debug, Clone)]
@@ -101,11 +164,45 @@ fn pdfium_gateway() -> Result<&'static Mutex<Pdfium>> {
     }
 
     let candidates = candidate_library_paths();
+    // Three distinct failure states (M11b) — never collapse them into
+    // one "missing" message: (1) no candidate file exists at all,
+    // (2) a file exists but fails the size/hash check (`corrupt`),
+    // (3) the hash is right but binding fails (`could not load`).
+    // `last_error` keeps the most informative failure seen; a later
+    // candidate may still bind, so the loop always tries them all.
+    let mut saw_existing_file = false;
     let mut last_error = String::from("PDFium library not found");
     for candidate in &candidates {
         if !candidate.exists() {
-            last_error = format!("PDFium library not found at {}", candidate.display());
+            if !saw_existing_file {
+                last_error = format!("PDFium library not found at {}", candidate.display());
+            }
             continue;
+        }
+        saw_existing_file = true;
+        // M11b: verify the Windows DLL before binding. A truncated DLL
+        // otherwise fails inside LoadLibrary as ERROR_BAD_EXE_FORMAT
+        // with no indication that the file itself is short. Only `.dll`
+        // candidates are checked — the Linux `.so` / macOS `.dylib`
+        // are different binaries with different hashes.
+        if candidate
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+        {
+            match verify_pdfium_library(candidate) {
+                Ok(()) => {}
+                // `verify` only ever returns `Engine`, whose Display
+                // adds a "pdf engine error: " prefix — unwrap the inner
+                // detail so the gateway message reads cleanly.
+                Err(PdfCoreError::Engine(detail)) => {
+                    last_error = detail;
+                    continue;
+                }
+                Err(other) => {
+                    last_error = format!("{other}");
+                    continue;
+                }
+            }
         }
         match Pdfium::bind_to_library(candidate) {
             Ok(bindings) => {
@@ -113,19 +210,33 @@ fn pdfium_gateway() -> Result<&'static Mutex<Pdfium>> {
                 return Ok(GATEWAY.get_or_init(|| Mutex::new(pdfium)));
             }
             Err(e) => {
-                last_error = format!("could not load PDFium library at {}: {:?}", candidate.display(), e);
+                last_error = format!(
+                    "could not load PDFium library at {}: {:?}",
+                    candidate.display(),
+                    e
+                );
             }
         }
     }
-    let message = format!(
-        "PDFium rendering engine is missing (tried: {}). {}",
-        candidates
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", "),
-        last_error
-    );
+    // "missing" is only truthful when no candidate file existed at
+    // all; otherwise the last recorded failure (corrupt / could not
+    // load) already names the problem.
+    let tried = candidates
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message = if saw_existing_file {
+        format!(
+            "PDFium rendering engine could not be loaded (tried: {}). {}",
+            tried, last_error
+        )
+    } else {
+        format!(
+            "PDFium rendering engine is missing (tried: {}). {}",
+            tried, last_error
+        )
+    };
     let _ = BIND_ERROR.set(message.clone());
     Err(PdfCoreError::Engine(message))
 }

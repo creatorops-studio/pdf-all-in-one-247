@@ -162,6 +162,53 @@ document — see §6. What is verified on the Linux build VM:
    Linux-only dependency.
 6. The staged exe runs `--headless` only under Wine — **not available on
    this VM, not attempted** (see §6).
+7. (M11b, 2026-12-05) The build script unpacks the `.nupkg` after
+   `vpk pack` and fails the build if `lib/app/pdfium.dll` or
+   `lib/app/pdf-all-in-one-247.exe` inside it differ from the staged
+   sources; their in-nupkg SHA-256 hashes are appended to
+   `BUILD-INFO.txt` (the pre-M11b lines only recorded the source
+   files). This catches a pack that reports success while writing a
+   truncated file — exactly what the 2026-12-05 smoke test found on
+   the boss's machine (installed `pdfium.dll` 5,566,668 B, the first
+   73.4% of the real 7,586,816 B file, byte-identical over the shared
+   prefix; Velopack reported success, no Defender hit, no event-log
+   error).
+
+## 4a. PDFium integrity — startup check and binary replacement (M11b)
+
+At startup the app verifies the Windows `pdfium.dll` before binding
+it (`crates/pdf-core/src/render.rs`: `verify_pdfium_library`, called
+from `pdfium_gateway`). The expected values are the spike D
+measurement of the shipped binary:
+
+- SHA-256 `4b0dec92555d69437bef0df37be630181ab3e83a6823ca264ede355a4f2ef994`
+- size 7,586,816 B
+
+held in `EXPECTED_PDFIUM_SHA256` / `EXPECTED_PDFIUM_LEN`. The gateway
+now distinguishes three states instead of one "missing" message:
+file absent → `missing`; file present with wrong size/hash →
+`corrupt: expected sha256 … (7586816 B), got … (<n> B) —
+reinstall/repair`; hash right but bind fails → `could not load …`.
+Only `.dll` candidates are hash-checked (the Linux `.so` / macOS
+`.dylib` are different binaries with different hashes). The test
+`spike_windows_dll_matches_expected_hash`
+(`crates/pdf-core/tests/render_integrity.rs`) asserts the spike-D
+binary matches the constants, so a binary swap without a constants
+update fails the test suite instead of reporting good installs as
+corrupt.
+
+**Replacing the PDFium binary — all four steps, no exceptions:**
+1. put the new DLL at `spikes/spike-d-pdfium/pdfium/win/bin/pdfium.dll`;
+2. update `EXPECTED_PDFIUM_SHA256` / `EXPECTED_PDFIUM_LEN` in
+   `crates/pdf-core/src/render.rs`;
+3. update the hash/size in this section;
+4. record the change in CHANGELOG.md (with the reason and the date).
+
+Still open (M11b): the real LoadLibrary branch (hash right, bind
+fails) can only be exercised on Windows — the Linux tests cover the
+hash half only. A truncated-DLL install on a real Windows machine
+should now surface the `corrupt` message at startup instead of
+LoadLibrary error 193.
 
 ## 5. Code signing — BLOCKER for a real release
 

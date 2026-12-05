@@ -27,6 +27,9 @@ tiff = "0.11.3"
 # encryption key and the trailer /ID. Already in Cargo.lock as a
 # transitive dependency; pinned here as a direct one.
 getrandom = "0.4"
+# SHA-256 for the PDFium binary integrity check at startup (M11b):
+# a truncated pdfium.dll must be reported as corrupt, not "missing".
+sha2 = "0.10"
 thiserror = "2"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
