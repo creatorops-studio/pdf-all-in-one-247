@@ -300,18 +300,23 @@ fn popular_icon_boxes_match_category_colours() {
         let card_x = first.min.x + col * (card_w + 8.0);
         let card_y = first.min.y + row * (84.0 + 8.0);
         // Icon box: 40×40 at (card_x + 10, card centre y - 20).
-        // Sample a patch in the icon's top-left, away from the
-        // white abbreviation letters (centred) and clear of the
-        // rounded corners: x cx-18..cx-11, y cy-17..cy-9.
+        // Sample a patch in the icon's bottom-right, on solid
+        // category fill: the 19 px abbreviation letters are
+        // centred, so their ink ends above icon_y + 27, and the
+        // patch at icon_x + 30..34, icon_y + 30..34 is clear of
+        // them and well inside the 9 px rounded corner (the old
+        // top-left patch sat on the corner arc — with the M12
+        // 1140 px cap the fractional card_x put 1–2 of its pixels
+        // outside the icon, so T-CMP-01 read 0.88 instead of
+        // >= 0.95 although the icon itself was correct).
         let cx = card_x + 10.0 + 20.0;
         let cy = card_y + 42.0;
-        let x0 = ((cx - 18.0) * s) as u32;
-        let x1 = ((cx - 11.0) * s) as u32;
-        let y0 = ((cy - 17.0) * s) as u32;
-        let y1 = ((cy - 9.0) * s) as u32;
+        let x0 = ((cx + 10.0) * s) as u32;
+        let x1 = ((cx + 14.0) * s) as u32;
+        let y0 = ((cy + 10.0) * s) as u32;
+        let y1 = ((cy + 14.0) * s) as u32;
         let c = category_color(tool.category);
-        let (frac, total) =
-            fraction_matching(&image, (x0, y0, x1, y1), [c.r(), c.g(), c.b()]);
+        let (frac, total) = fraction_matching(&image, (x0, y0, x1, y1), [c.r(), c.g(), c.b()]);
         eprintln!(
             "popular {tool_id} ({}, {}) icon fill: {frac:.2} of {total} px are #{:02X}{:02X}{:02X}",
             tool.name,

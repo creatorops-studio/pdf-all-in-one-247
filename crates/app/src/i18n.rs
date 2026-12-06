@@ -2239,6 +2239,16 @@ pub fn relative_time_in(lang: Language, unix: u64) -> String {
 /// `when` is the already-localised relative time
 /// ([`relative_time_in`]); `moved` appends the "file has moved"
 /// note. File names and tool names stay untranslated by nature.
+/// The "file has moved" note on its own (M12: the mockup Recent
+/// Files row shows it as the grey status instead of green "Ready").
+pub fn moved_note(lang: Language) -> &'static str {
+    match lang {
+        Language::English => "file has moved",
+        Language::Arabic => "تم نقل الملف",
+        Language::German => "Datei wurde verschoben",
+    }
+}
+
 pub fn recent_file_label(
     lang: Language,
     name: &str,
@@ -2248,11 +2258,8 @@ pub fn recent_file_label(
 ) -> String {
     let mut s = format!("{name}  —  {tool_name}  —  {when}");
     if moved {
-        s.push_str(match lang {
-            Language::English => "  —  file has moved",
-            Language::Arabic => "  —  تم نقل الملف",
-            Language::German => "  —  Datei wurde verschoben",
-        });
+        s.push_str("  —  ");
+        s.push_str(moved_note(lang));
     }
     s
 }

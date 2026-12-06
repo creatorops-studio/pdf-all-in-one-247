@@ -146,6 +146,9 @@ pub struct LayoutMeasurements {
     pub browse_cards_rendered: usize,
     /// Rect of the status bar, if one was shown.
     pub status_bar_rect: Option<egui::Rect>,
+    /// Rect of the first Recent Files row, if one was shown
+    /// (M12: the mockup row is 36 px tall).
+    pub recent_first_rect: Option<egui::Rect>,
 }
 
 /// Format a byte count the way a user expects to read it.
@@ -203,6 +206,46 @@ pub const BG: egui::Color32 = egui::Color32::from_rgb(0x1E, 0x1E, 0x1E);
 pub const PANEL: egui::Color32 = egui::Color32::from_rgb(0x26, 0x26, 0x26);
 /// Border grey.
 pub const BORDER: egui::Color32 = egui::Color32::from_rgb(0x3A, 0x3A, 0x3A);
+/// M12 (mockup `.card span`) — card one-line (tool description)
+/// text #A8A8A8: the mockup's description grey, replacing egui's
+/// fainter `weak_text_color` at 12 px.
+pub const CARD_DESC: egui::Color32 = egui::Color32::from_rgb(0xA8, 0xA8, 0xA8);
+/// M12 (mockup `.drop`) — hero drop-zone fill, accent at 8%
+/// opacity: rgba(37, 99, 235, .08). A function, not a const:
+/// `from_rgba_unmultiplied` is not const in egui 0.37.
+pub fn drop_fill() -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 20)
+}
+/// M12 (mockup `.drop2`) — tool-page drop-zone dashed border grey.
+pub const DROP2_BORDER: egui::Color32 = egui::Color32::from_rgb(0x3D, 0x3D, 0x3D);
+/// M12 (mockup `.frow .meta`) — Recent Files meta grey #999999.
+pub const META_GREY: egui::Color32 = egui::Color32::from_rgb(0x99, 0x99, 0x99);
+/// M12 (mockup `.frow`) — Recent Files row divider #2C2C2C.
+pub const ROW_DIVIDER: egui::Color32 = egui::Color32::from_rgb(0x2C, 0x2C, 0x2C);
+/// M12 — default window size (boss decision 2026-12-06 19:53: "cho
+/// nó nhỏ thôi nhé. 1/2 hiện tại"). Literal half (640x400) was
+/// measured and REJECTED: the merged C5b Auto-Rotate table needs a
+/// 442 px central width (Method column ends at x=426..434 with the
+/// 320 px Options panel at 640 wide, so Confidence shows "10." and
+/// Method hides under the panel), file rows truncate the page count
+/// ("pages..."), and the "Ctrl+K to search" hint clips at the panel
+/// edge. 442 + 320 = 762 px is the smallest width that fits, so the
+/// default is 800x500 (38 px slack for longer file names / DE
+/// headers); 500 px is the smallest round height showing both Most
+/// Popular rows plus the Browse heading. See CHANGELOG M12.
+pub const DEFAULT_WINDOW_SIZE: [f32; 2] = [800.0, 500.0];
+/// M12 — smallest window the user can drag to: 768 px keeps the
+/// merged table fitting (central 448 px vs 442 px needed); 400 px
+/// was probe-verified usable (first Popular card + Run + status bar
+/// all visible).
+pub const MIN_WINDOW_SIZE: [f32; 2] = [768.0, 400.0];
+/// M12 — Home content max width (mockup `.win`: max-width 1180 px
+/// with 20 px padding each side = 1140 px of content): at
+/// 1920x1080 maximised the Most Popular cards stretched to ~610 px
+/// wide with empty interiors and ~35% of the height below was dead
+/// black space. Content wider than this is centred with equal
+/// margins instead of stretching.
+pub const CONTENT_MAX_WIDTH: f32 = 1140.0;
 /// Faint accent fill for the selected palette row.
 pub fn accent_faint() -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 60)
@@ -306,8 +349,68 @@ fn paint_star(painter: &egui::Painter, rect: egui::Rect, filled: bool) {
         painter.add(egui::Shape::convex_polygon(
             points,
             egui::Color32::TRANSPARENT,
+            // Mockup `.card .star`: #666, 15 px. (An earlier M12
+            // draft brightened this to #A3A3A3 — reverted: the
+            // mockup is the standard, and it shows #666.)
             egui::Stroke::new(1.5, egui::Color32::from_rgb(0x66, 0x66, 0x66)),
         ));
+    }
+}
+
+/// Paint a dashed rounded-rect border (mockup `.drop` / `.drop2`):
+/// egui has no dashed-rect primitive, so the four straight edges
+/// are `Shape::dashed_line` runs (inset by the corner radius) and
+/// the four corners are solid quarter-circle arcs in the same
+/// stroke. Dash 8 px / gap 6 px, like a CSS `2px dashed` border.
+fn paint_dashed_rounded_rect(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    stroke: egui::Stroke,
+) {
+    let r = rect.shrink(stroke.width / 2.0);
+    let dash = 8.0;
+    let gap = 6.0;
+    let edges = [
+        [
+            egui::pos2(r.min.x + radius, r.min.y),
+            egui::pos2(r.max.x - radius, r.min.y),
+        ],
+        [
+            egui::pos2(r.min.x + radius, r.max.y),
+            egui::pos2(r.max.x - radius, r.max.y),
+        ],
+        [
+            egui::pos2(r.min.x, r.min.y + radius),
+            egui::pos2(r.min.x, r.max.y - radius),
+        ],
+        [
+            egui::pos2(r.max.x, r.min.y + radius),
+            egui::pos2(r.max.x, r.max.y - radius),
+        ],
+    ];
+    for edge in edges {
+        for shape in egui::Shape::dashed_line(&edge, stroke, dash, gap) {
+            painter.add(shape);
+        }
+    }
+    // Corner arcs: 6 segments each, solid, same stroke.
+    let corners = [
+        (egui::pos2(r.min.x + radius, r.min.y + radius), 180.0),
+        (egui::pos2(r.max.x - radius, r.min.y + radius), 270.0),
+        (egui::pos2(r.max.x - radius, r.max.y - radius), 0.0),
+        (egui::pos2(r.min.x + radius, r.max.y - radius), 90.0),
+    ];
+    for (center, start_deg) in corners {
+        let mut prev: Option<egui::Pos2> = None;
+        for i in 0..=6 {
+            let a = (start_deg + i as f32 * 15.0).to_radians();
+            let p = egui::pos2(center.x + radius * a.cos(), center.y + radius * a.sin());
+            if let Some(q) = prev {
+                painter.line_segment([q, p], stroke);
+            }
+            prev = Some(p);
+        }
     }
 }
 
@@ -361,6 +464,10 @@ fn tool_card(
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter_at(rect);
     let hovered = resp.hovered();
+    // Mockup `.card`: #262626 fill, 1 px #383838 border (≈ the
+    // approved BORDER #3A3A3A), accent border on hover. An earlier
+    // M12 draft used a lighter invented surface/border — reverted:
+    // the mockup is the standard.
     painter.rect_filled(rect, 9.0, PANEL);
     painter.rect_stroke(
         rect,
@@ -369,6 +476,10 @@ fn tool_card(
         egui::StrokeKind::Middle,
     );
     // Icon box: category colour, two-letter abbreviation in white.
+    // Mockup `.card .ico`: 19 px on the 40 px box, 15 px on the
+    // 32 px mini box (M11d used 15/13 — the mockup sizes are
+    // bigger and stay inside the box: "MP" at 19 px is ~24 px
+    // wide). The two-letter icon is a mockup match — kept as-is.
     let icon_rect = if rtl {
         egui::Rect::from_min_size(
             egui::pos2(rect.max.x - 10.0 - icon, rect.min.y + (size.y - icon) / 2.0),
@@ -385,7 +496,7 @@ fn tool_card(
         icon_rect.center(),
         egui::Align2::CENTER_CENTER,
         tool_abbrev(name),
-        egui::FontId::proportional(if icon >= 40.0 { 15.0 } else { 13.0 }),
+        egui::FontId::proportional(if icon >= 40.0 { 19.0 } else { 15.0 }),
         egui::Color32::WHITE,
     );
     // Star (Most Popular only): top corner, mirrored in RTL.
@@ -436,12 +547,23 @@ fn tool_card(
     // text selection and would steal the card's click wherever the
     // text sits (found by the kittest star test — a click on the
     // one-line label did not open the tool).
-    text_ui.add(egui::Label::new(egui::RichText::new(name).strong().size(14.0)).selectable(false));
+    //
+    // Mockup sizes: Most Popular card (84 px) name 14 / desc 12;
+    // Browse mini card (64 px) name 13 / desc 11. Desc colour is
+    // the mockup #A8A8A8 (CARD_DESC).
+    let (name_size, desc_size) = if size.y >= 84.0 {
+        (14.0, 12.0)
+    } else {
+        (13.0, 11.0)
+    };
+    text_ui.add(
+        egui::Label::new(egui::RichText::new(name).strong().size(name_size)).selectable(false),
+    );
     text_ui.add(
         egui::Label::new(
             egui::RichText::new(one_line)
-                .size(12.0)
-                .color(text_ui.visuals().weak_text_color()),
+                .size(desc_size)
+                .color(CARD_DESC),
         )
         .selectable(false),
     );
@@ -681,13 +803,20 @@ impl Default for PdfApp {
 
 /// A section heading, right-aligned in RTL.
 ///
-/// M11d: a 4 px accent bar in front of a strong heading. The row is
-/// a `ui.horizontal` (sizes to its content — a `with_layout`
-/// horizontal row inside a `ScrollArea` swallows the full available
-/// height, see `rtl_row`) inside the same `top_down` wrapper the
-/// old heading used, so RTL right-alignment is unchanged: in RTL
-/// the heading comes first and the bar lands at the far right.
+/// Mockup `.sec`: a 4 px accent bar in front of a strong 15 px
+/// heading. The row is a `ui.horizontal` (sizes to its content —
+/// a `with_layout` horizontal row inside a `ScrollArea` swallows
+/// the full available height, see `rtl_row`) inside the same
+/// `top_down` wrapper the old heading used, so RTL right-alignment
+/// is unchanged: in RTL the heading comes first and the bar lands
+/// at the far right. The tool-page title is the one 19 px heading
+/// (mockup `.toolmain h2`) — see `section_heading_size`.
 fn section_heading(ui: &mut egui::Ui, rtl: bool, text: &str) {
+    section_heading_size(ui, rtl, text, 15.0);
+}
+
+/// [`section_heading`] with an explicit size (tool-page title: 19).
+fn section_heading_size(ui: &mut egui::Ui, rtl: bool, text: &str, size: f32) {
     let align = if rtl {
         egui::Align::Max
     } else {
@@ -700,11 +829,11 @@ fn section_heading(ui: &mut egui::Ui, rtl: bool, text: &str) {
                 ui.painter().rect_filled(rect, 2.0, ACCENT);
             };
             if rtl {
-                ui.heading(egui::RichText::new(text).strong());
+                ui.heading(egui::RichText::new(text).strong().size(size));
                 bar(ui);
             } else {
                 bar(ui);
-                ui.heading(egui::RichText::new(text).strong());
+                ui.heading(egui::RichText::new(text).strong().size(size));
             }
         });
     });
@@ -1830,7 +1959,8 @@ impl PdfApp {
         // via `TextEdit::horizontal_align`.
         let t = self.t();
         let rtl = self.is_rtl();
-        egui::Panel::top("top_bar").show(ui, |ui| {
+        // Mockup `.topbar`: 48 px tall.
+        egui::Panel::top("top_bar").exact_size(48.0).show(ui, |ui| {
             ui.with_layout(
                 if rtl {
                     egui::Layout::right_to_left(egui::Align::Center)
@@ -1857,6 +1987,15 @@ impl PdfApp {
                     // M11d: 36 px tall; the accent border while focused
                     // comes from the theme (`selection.stroke`, see
                     // `apply_theme`).
+                    //
+                    // M12 (mockup `.search`): the field carries a
+                    // 1.5 px accent border. In practice the theme's
+                    // focus border never shows: a click on this field
+                    // opens the palette at once, so the TextEdit
+                    // never holds keyboard focus. The border is
+                    // therefore painted here, always, to match the
+                    // mockup — where the search is the one blue
+                    // element in the top bar.
                     let search_width = (ui.available_width() - 170.0).max(200.0);
                     let resp = ui.add_sized(
                         [search_width, 36.0],
@@ -1867,6 +2006,12 @@ impl PdfApp {
                             } else {
                                 egui::Align2::LEFT_CENTER
                             }),
+                    );
+                    ui.painter().rect_stroke(
+                        resp.rect,
+                        8.0,
+                        egui::Stroke::new(1.5, ACCENT),
+                        egui::StrokeKind::Middle,
                     );
                     if resp.clicked() {
                         self.open_palette(self.home_search.clone());
@@ -2156,11 +2301,39 @@ impl PdfApp {
         // inside each row (egui's Grid has no RTL mode), headings are
         // right-aligned (see `section_heading`), and horizontal rows
         // flip via `rtl_row` / `rtl_context` (see those methods).
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.home_content(ui);
+        //
+        // M12: the Home content is capped at CONTENT_MAX_WIDTH and
+        // centred, so a maximised window no longer stretches the
+        // cards to ~610 px wide with empty interiors.
+        //
+        // M12 (mockup `.drop` / `.screen` margins): 14 px side
+        // margins, 12 px top margin (egui's CentralPanel default
+        // is 8 px all round).
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
+                    left: 14,
+                    right: 14,
+                    top: 12,
+                    bottom: 8,
+                }),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let avail = ui.available_width();
+                    let width = avail.min(CONTENT_MAX_WIDTH);
+                    let margin = (avail - width) / 2.0;
+                    ui.horizontal(|ui| {
+                        if margin > 0.0 {
+                            ui.add_space(margin);
+                        }
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
+                            self.home_content(ui);
+                        });
+                    });
+                });
             });
-        });
     }
 
     /// Home screen content (extracted for readability; the RTL
@@ -2176,28 +2349,60 @@ impl PdfApp {
         let lang = self.language();
         ui.set_width(ui.available_width());
 
-        // Hero drop zone (§4.2): 120 px tall (M11d, was ~180 px).
-        // Clicking opens the system file browser; dropping files has
-        // the same effect. Centred, so it needs no mirroring.
-        let drop_resp = ui
-            .allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 120.0),
-                egui::Layout::top_down(egui::Align::Center),
-                |ui| {
-                    ui.add_space(16.0);
-                    ui.heading(t.drop_heading);
-                    ui.label(t.drop_sub);
-                    if ui.button(t.browse_files).clicked() {
-                        self.open_picker("T-ORG-01");
-                    }
-                },
+        // Hero drop zone (§4.2): mockup `.drop` — 120 px tall,
+        // 2 px dashed accent border, faint accent fill, 17 px
+        // heading, 13 px #a8a8a8 sub-line, accent Browse button.
+        //
+        // The zone is reserved with `allocate_exact_size`: the old
+        // code used `allocate_ui_with_layout`, whose response rect
+        // follows the *content* (~90 px), so the "120 px" in the
+        // M11d comment never rendered. Clicking the zone opens the
+        // system file browser; dropping files has the same effect.
+        // Centred, so it needs no mirroring.
+        let (zone_rect, zone_resp) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 120.0),
+            egui::Sense::click(),
+        );
+        ui.painter().rect_filled(zone_rect, 10.0, drop_fill());
+        paint_dashed_rounded_rect(
+            ui.painter(),
+            zone_rect,
+            10.0,
+            egui::Stroke::new(2.0, ACCENT),
+        );
+        let mut zone_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(zone_rect)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        zone_ui.add_space(14.0);
+        zone_ui.label(egui::RichText::new(t.drop_heading).size(17.0));
+        zone_ui.label(
+            egui::RichText::new(t.drop_sub)
+                .size(13.0)
+                .color(egui::Color32::from_rgb(0xA8, 0xA8, 0xA8)),
+        );
+        zone_ui.add_space(4.0);
+        let mut browse_clicked = false;
+        if zone_ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new(t.browse_files)
+                        .strong()
+                        .color(egui::Color32::WHITE),
+                )
+                .fill(ACCENT)
+                .min_size(egui::vec2(0.0, 32.0)),
             )
-            .response;
-        self.measure.drop_zone_rect = Some(drop_resp.rect);
-        if drop_resp.clicked() {
+            .clicked()
+        {
+            browse_clicked = true;
+        }
+        self.measure.drop_zone_rect = Some(zone_rect);
+        if zone_resp.clicked() || browse_clicked {
             self.open_picker("T-ORG-01");
         }
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
         // "I want to…" task chips (§4.3): task language, fixed six.
         // In RTL the row flips (§8.3) so the first chip sits
@@ -2256,7 +2461,9 @@ impl PdfApp {
             self.open_tool(tool_id);
         }
         self.measure.chips_rect = Some(chips_resp.response.rect);
-        ui.add_space(8.0);
+        // Mockup: 14 px between the chips and the next section
+        // heading (`.sec` margin-top 14 px).
+        ui.add_space(14.0);
 
         // Most Popular six, fixed order (§4.5). No favourites row
         // and no recents row while they are empty (§4.8).
@@ -2331,7 +2538,9 @@ impl PdfApp {
             });
         self.measure.popular_first_rect = first_rect;
         self.measure.viewport_height = ui.ctx().viewport_rect().height();
-        ui.add_space(8.0);
+        // Mockup: 14 px between the grid and the next section
+        // heading (`.sec` margin-top 14 px).
+        ui.add_space(14.0);
 
         // Recently used tools (§6.2): shown only after the user
         // has used at least 2 tools. With 0 or 1 used tools the
@@ -2382,8 +2591,17 @@ impl PdfApp {
         // (via `i18n::tool_display`), like the Most Popular cards
         // above — the spike's English-only Browse cards are gone.
         section_heading(ui, rtl, t.browse_heading);
+        // Mockup `.sec` margin-bottom 8 px before the first
+        // category header.
+        ui.add_space(8.0);
         let mut browse_rendered = 0usize;
         for (i, category) in CATEGORIES.iter().enumerate() {
+            // Mockup `.cathead` margin-top 12 px between categories
+            // (8 px here — the grid's own 8 px row gap covers the
+            // rest).
+            if i > 0 {
+                ui.add_space(8.0);
+            }
             let tools: Vec<&registry::Tool> =
                 TOOLS.iter().filter(|t| t.category == *category).collect();
             let heading = format!("{} ({})", t.categories[i], tools.len());
@@ -2468,7 +2686,7 @@ impl PdfApp {
         // action is disabled — it is not removed silently.
         // The section is omitted entirely while empty (§4.8).
         // (The per-row Repeat action of §4.7 is not M7 scope.)
-        let recent: Vec<(String, String, PathBuf, u64, bool)> = self
+        let recent: Vec<(String, String, u64, PathBuf, u64, bool)> = self
             .usage
             .recent_files_display()
             .iter()
@@ -2489,6 +2707,7 @@ impl PdfApp {
                 (
                     name,
                     tool_name,
+                    e.size,
                     PathBuf::from(&e.path),
                     e.produced_unix,
                     exists,
@@ -2498,21 +2717,92 @@ impl PdfApp {
         if !recent.is_empty() {
             section_heading(ui, rtl, i18n::app_strings(lang).recent_files_heading);
             let mut open_recent: Option<PathBuf> = None;
-            for (name, tool_name, path, produced, exists) in &recent {
-                // M11f: the whole row is one localised sentence
-                // (name — tool — relative time, plus the moved note).
-                let label = i18n::recent_file_label(
-                    lang,
-                    name,
-                    tool_name,
-                    &i18n::relative_time_in(lang, *produced),
-                    !exists,
+            let mut first_row: Option<egui::Rect> = None;
+            for (name, tool_name, size, path, produced, exists) in &recent {
+                // M12 (mockup `.frow`): a 36 px row — file name
+                // semibold, meta grey "tool · size · time", and a
+                // green dot + "Ready" at the far end — instead of
+                // the old pill button that only showed
+                // "name — tool — time". The row is one manual
+                // interact region (labels don't steal clicks);
+                // it flips in RTL. A moved file is greyed out,
+                // its status reads the moved note in grey instead
+                // of green "Ready", and clicking does nothing.
+                let (row_rect, row_resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 36.0),
+                    egui::Sense::click(),
                 );
-                let resp = ui.add_enabled(*exists, egui::Button::new(label));
-                if resp.clicked() {
+                if first_row.is_none() {
+                    first_row = Some(row_rect);
+                }
+                ui.painter().line_segment(
+                    [row_rect.left_bottom(), row_rect.right_bottom()],
+                    egui::Stroke::new(1.0, ROW_DIVIDER),
+                );
+                let text_color = if *exists {
+                    ui.visuals().text_color()
+                } else {
+                    META_GREY
+                };
+                let row_layout = if rtl {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                } else {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                };
+                let mut row_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(row_rect.shrink2(egui::vec2(10.0, 0.0)))
+                        .layout(row_layout),
+                );
+                row_ui.label(
+                    egui::RichText::new(name.as_str())
+                        .strong()
+                        .size(13.0)
+                        .color(text_color),
+                );
+                let mut meta = format!(
+                    "{} · {} · {}",
+                    tool_name,
+                    format_size(*size),
+                    i18n::relative_time_in(lang, *produced),
+                );
+                if !exists {
+                    meta.push_str(&format!("  —  {}", i18n::moved_note(lang)));
+                }
+                row_ui.label(egui::RichText::new(meta).size(12.0).color(META_GREY));
+                // Status at the far end (mirrored in RTL): a
+                // painted green dot + "Ready" — ● (U+25CF) is
+                // not in the bundled font, so the dot is painted
+                // like the status bar's (see `show_status_bar`).
+                let status_layout = if rtl {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                } else {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                };
+                row_ui.with_layout(status_layout, |ui| {
+                    if *exists {
+                        ui.label(
+                            egui::RichText::new(i18n::app_strings(lang).ready)
+                                .strong()
+                                .size(12.0)
+                                .color(SUCCESS),
+                        );
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot_rect.center(), 4.0, SUCCESS);
+                    } else {
+                        ui.label(
+                            egui::RichText::new(i18n::moved_note(lang))
+                                .size(12.0)
+                                .color(META_GREY),
+                        );
+                    }
+                });
+                if row_resp.clicked() && *exists {
                     open_recent = Some(path.clone());
                 }
             }
+            self.measure.recent_first_rect = first_row;
             if let Some(path) = open_recent {
                 if let Err(_) = dialogs::open_with_default(&path) {
                     self.notice = i18n::app_strings(lang).could_not_open_file.to_string();
@@ -2776,8 +3066,10 @@ impl PdfApp {
                     let run_btn = ui.add_enabled(
                         ready,
                         egui::Button::new(
+                            // Mockup `.run`: 15 px, weight 800.
                             egui::RichText::new(run_label)
                                 .strong()
+                                .size(15.0)
                                 .color(egui::Color32::WHITE),
                         )
                         .fill(ACCENT)
@@ -2796,14 +3088,22 @@ impl PdfApp {
                     }
                     ui.label(&reason);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(t.cancel).clicked() {
+                        // Mockup `.cancel`: 40 px tall like Run.
+                        if ui
+                            .add(egui::Button::new(t.cancel).min_size(egui::vec2(0.0, 40.0)))
+                            .clicked()
+                        {
                             self.cancel_action();
                         }
                     });
                 });
             } else {
                 ui.horizontal(|ui| {
-                    if ui.button(t.cancel).clicked() {
+                    // Mockup `.cancel`: 40 px tall like Run.
+                    if ui
+                        .add(egui::Button::new(t.cancel).min_size(egui::vec2(0.0, 40.0)))
+                        .clicked()
+                    {
                         self.cancel_action();
                     }
                     if self.job.is_some() {
@@ -2825,8 +3125,10 @@ impl PdfApp {
                         let run_btn = ui.add_enabled(
                             ready,
                             egui::Button::new(
+                                // Mockup `.run`: 15 px, weight 800.
                                 egui::RichText::new(run_label)
                                     .strong()
+                                    .size(15.0)
                                     .color(egui::Color32::WHITE),
                             )
                             .fill(ACCENT)
@@ -2841,11 +3143,22 @@ impl PdfApp {
             }
         });
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.tool_central(ui, tool_id);
+        // M12 (mockup `.toolmain` padding 12 px 14 px): same side/top
+        // margins as the Home central panel.
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
+                    left: 14,
+                    right: 14,
+                    top: 12,
+                    bottom: 8,
+                }),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.tool_central(ui, tool_id);
+                });
             });
-        });
     }
 
     /// Tool page central content (extracted so the RTL context wrapper
@@ -2888,27 +3201,43 @@ impl PdfApp {
         if toggle_fav {
             self.toggle_favourite(tool_id);
         }
-        section_heading(ui, rtl, &tool_name);
+        section_heading_size(ui, rtl, &tool_name, 19.0);
         aligned_label(ui, rtl, &tool_one_line);
         ui.separator();
 
-        // Step 1 — Add files (§5.2). M11d: drop zone 84 px
-        // (was 100 px).
+        // Step 1 — Add files (§5.2). Mockup `.drop2`: an 84 px
+        // box with a 2 px dashed GREY (#3d3d3d) border, the label
+        // and the default Browse button in one centred row.
+        // Reserved with `allocate_exact_size` (see the Home drop
+        // zone note: `allocate_ui_with_layout`'s response rect
+        // follows the content, not the requested size).
         section_heading(ui, rtl, t.step1_heading);
-        let drop_resp = ui
-            .allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 84.0),
-                egui::Layout::top_down(egui::Align::Center),
-                |ui| {
-                    ui.add_space(12.0);
-                    ui.label(t.tool_drop_label);
-                    if ui.button(t.browse_files).clicked() {
-                        self.open_picker(tool_id);
-                    }
-                },
-            )
-            .response;
-        if drop_resp.clicked() {
+        let (zone_rect, zone_resp) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 84.0), egui::Sense::click());
+        paint_dashed_rounded_rect(
+            ui.painter(),
+            zone_rect,
+            9.0,
+            egui::Stroke::new(2.0, DROP2_BORDER),
+        );
+        let mut zone_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(zone_rect)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+        );
+        let browse_clicked = zone_ui
+            .centered_and_justified(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(t.tool_drop_label)
+                            .color(egui::Color32::from_rgb(0xA8, 0xA8, 0xA8)),
+                    );
+                    ui.button(t.browse_files).clicked()
+                })
+                .inner
+            })
+            .inner;
+        if zone_resp.clicked() || browse_clicked {
             self.open_picker(tool_id);
         }
 
@@ -2928,6 +3257,9 @@ impl PdfApp {
             // Merge) reorder + remove controls. The row flips in
             // RTL. The controls stay ASCII (^/v/x): ↑/↓/✕ are tofu
             // in the bundled font (see the M11d note at the top).
+            // Mockup `.file`: #262626 fill, 1 px #333 border —
+            // the approved PANEL/BORDER (an earlier M12 draft
+            // used an invented lighter frame — reverted).
             let row_layout = if rtl {
                 egui::Layout::right_to_left(egui::Align::Center)
             } else {

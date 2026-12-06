@@ -93,7 +93,14 @@ fn main() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("PDF All in One 247")
-            .with_inner_size([1280.0, 800.0]),
+            // M12 (boss decision 2026-12-06 19:53: half the current
+            // size): 800x500, not the literal 640x400 — measured
+            // 640x400 hides the C5b table's Method column (see
+            // app::DEFAULT_WINDOW_SIZE). Minimum 768x400 so the
+            // window cannot be dragged small enough to break the
+            // layout; never maximised by default.
+            .with_inner_size(pdf_all_in_one_247::app::DEFAULT_WINDOW_SIZE)
+            .with_min_inner_size(pdf_all_in_one_247::app::MIN_WINDOW_SIZE),
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(
