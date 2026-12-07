@@ -171,7 +171,8 @@ pub fn format_size(bytes: u64) -> String {
 // Colours are the approved ones, applied in exactly one place
 // ([`apply_theme`]): accent #2563EB, one colour per category, success
 // #22C55E, warning #F59E0B, error #EF4444, favourite star #FBBF24,
-// background #1E1E1E / panel #262626 / border #3A3A3A.
+// background #262626 / panel #303030 / border #3A3A3A (M13 light
+// palette, boss decision 6/12 21:59 — was #1E1E1E / #262626).
 //
 // FONT COVERAGE (measured 2026-12-05 with fontTools on the bundled
 // Ubuntu-Light TTF that egui ships): the geometric glyphs the
@@ -200,12 +201,20 @@ pub const WARNING: egui::Color32 = egui::Color32::from_rgb(0xF5, 0x9E, 0x0B);
 pub const ERROR: egui::Color32 = egui::Color32::from_rgb(0xEF, 0x44, 0x44);
 /// Favourite star gold.
 pub const STAR: egui::Color32 = egui::Color32::from_rgb(0xFB, 0xBF, 0x24);
-/// App background.
-pub const BG: egui::Color32 = egui::Color32::from_rgb(0x1E, 0x1E, 0x1E);
-/// Panel / card background.
-pub const PANEL: egui::Color32 = egui::Color32::from_rgb(0x26, 0x26, 0x26);
+/// App background (M13 light palette, boss decision 6/12 21:59).
+pub const BG: egui::Color32 = egui::Color32::from_rgb(0x26, 0x26, 0x26);
+/// Panel / card background (M13 light palette: was #262626).
+pub const PANEL: egui::Color32 = egui::Color32::from_rgb(0x30, 0x30, 0x30);
 /// Border grey.
 pub const BORDER: egui::Color32 = egui::Color32::from_rgb(0x3A, 0x3A, 0x3A);
+/// M13 (light palette) — band fill for the top / status / action
+/// bars: #2B2B2B.
+pub const BAND: egui::Color32 = egui::Color32::from_rgb(0x2B, 0x2B, 0x2B);
+/// M13 (light palette) — 1 px divider between a band and the
+/// content, and the Options panel inner edge: #444444.
+pub const BAND_BORDER: egui::Color32 = egui::Color32::from_rgb(0x44, 0x44, 0x44);
+/// M13 (light palette) — Options panel fill: #2A2A2A.
+pub const OPTIONS_FILL: egui::Color32 = egui::Color32::from_rgb(0x2A, 0x2A, 0x2A);
 /// M12 (mockup `.card span`) — card one-line (tool description)
 /// text #A8A8A8: the mockup's description grey, replacing egui's
 /// fainter `weak_text_color` at 12 px.
@@ -280,7 +289,10 @@ pub fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = PANEL;
-    visuals.extreme_bg_color = egui::Color32::from_rgb(0x19, 0x19, 0x19);
+    // M13: search field background #202020 — `TextEdit` paints its
+    // background from `text_edit_bg_color`, which defaults to
+    // `extreme_bg_color` (egui 0.37 `Visuals::text_edit_bg_color`).
+    visuals.extreme_bg_color = egui::Color32::from_rgb(0x20, 0x20, 0x20);
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
     visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
     visuals.widgets.hovered.bg_fill = ACCENT;
@@ -355,6 +367,46 @@ fn paint_star(painter: &egui::Painter, rect: egui::Rect, filled: bool) {
             egui::Stroke::new(1.5, egui::Color32::from_rgb(0x66, 0x66, 0x66)),
         ));
     }
+}
+
+/// M13 (light palette, boss decision 6/12 21:59) — which edge of a
+/// panel's outer rect gets the 1 px [`BAND_BORDER`] divider.
+enum BandEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// M13 — paint a 1 px [`BAND_BORDER`] divider along one edge of a
+/// panel's outer rect, AFTER `Panel::show` returns, so it covers
+/// the panel's own separator row exactly (top bar bottom y=47,
+/// action bar top y=434, status bar top y=479; Options panel inner
+/// edge x=480 LTR). The band FILL is set on the panel's frame
+/// (`.frame(Frame::side_top_panel(..).fill(..))`), never inside the
+/// panel closure: the content `Ui` is clipped to the frame's inner
+/// margin, so a fill painted there would miss the margins. Geometry
+/// is unchanged from M12 — only the colours move.
+fn paint_band_divider(painter: &egui::Painter, rect: egui::Rect, edge: BandEdge) {
+    let line = match edge {
+        BandEdge::Top => egui::Rect::from_min_max(
+            egui::pos2(rect.min.x, rect.min.y),
+            egui::pos2(rect.max.x, rect.min.y + 1.0),
+        ),
+        BandEdge::Bottom => egui::Rect::from_min_max(
+            egui::pos2(rect.min.x, rect.max.y - 1.0),
+            egui::pos2(rect.max.x, rect.max.y),
+        ),
+        BandEdge::Left => egui::Rect::from_min_max(
+            egui::pos2(rect.min.x, rect.min.y),
+            egui::pos2(rect.min.x + 1.0, rect.max.y),
+        ),
+        BandEdge::Right => egui::Rect::from_min_max(
+            egui::pos2(rect.max.x - 1.0, rect.min.y),
+            egui::pos2(rect.max.x, rect.max.y),
+        ),
+    };
+    painter.rect_filled(line, 0.0, BAND_BORDER);
 }
 
 /// Paint a dashed rounded-rect border (mockup `.drop` / `.drop2`):
@@ -1976,8 +2028,12 @@ impl PdfApp {
         // via `TextEdit::horizontal_align`.
         let t = self.t();
         let rtl = self.is_rtl();
-        // Mockup `.topbar`: 48 px tall.
-        egui::Panel::top("top_bar").exact_size(48.0).show(ui, |ui| {
+        // Mockup `.topbar`: 48 px tall. M13: band fill #2B2B2B +
+        // 1 px #444444 divider on the bottom edge (y=47).
+        let top_resp = egui::Panel::top("top_bar")
+            .exact_size(48.0)
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))
+            .show(ui, |ui| {
             ui.with_layout(
                 if rtl {
                     egui::Layout::right_to_left(egui::Align::Center)
@@ -2051,6 +2107,7 @@ impl PdfApp {
                 },
             );
         });
+        paint_band_divider(ui.painter(), top_resp.response.rect, BandEdge::Bottom);
     }
 
     fn open_palette(&mut self, query: String) {
@@ -2276,8 +2333,11 @@ impl PdfApp {
                 )
             }
         };
+        // M13: band fill #2B2B2B + 1 px #444444 divider on the top
+        // edge (y=479).
         let resp = egui::Panel::bottom("status_bar")
             .exact_size(26.0)
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))
             .show(ui, |ui| {
                 let layout = if rtl {
                     egui::Layout::right_to_left(egui::Align::Center)
@@ -2309,6 +2369,7 @@ impl PdfApp {
                     });
                 });
             });
+        paint_band_divider(ui.painter(), resp.response.rect, BandEdge::Top);
         self.measure.status_bar_rect = Some(resp.response.rect);
     }
 
@@ -2860,7 +2921,12 @@ impl PdfApp {
         } else {
             egui::Panel::right("options_panel")
         };
-        let panel_resp = panel.default_size(320.0).show(ui, |ui| {
+        // M13: Options fill #2A2A2A + 1 px #444444 divider on the
+        // inner edge (left when LTR, right when RTL).
+        let panel_resp = panel
+            .default_size(320.0)
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(OPTIONS_FILL))
+            .show(ui, |ui| {
             section_heading(ui, rtl, t.options_heading);
             ui.separator();
             match tool_id {
@@ -3050,6 +3116,14 @@ impl PdfApp {
                 ui.label(&self.thumb_status);
             }
         });
+        // M13: divider on the panel's inner edge — LTR the panel is
+        // on the right so its inner edge is its left edge (x=480);
+        // RTL it is on the left so the inner edge is its right edge.
+        paint_band_divider(
+            ui.painter(),
+            panel_resp.response.rect,
+            if rtl { BandEdge::Right } else { BandEdge::Left },
+        );
         self.measure.options_panel_rect = Some(panel_resp.response.rect);
         self.measure.options_panel_side = Some(panel_side);
 
@@ -3070,7 +3144,11 @@ impl PdfApp {
         } else {
             String::new()
         };
-        egui::Panel::bottom("action_bar").show(ui, |ui| {
+        // M13: band fill #2B2B2B + 1 px #444444 divider on the top
+        // edge (y=434).
+        let action_resp = egui::Panel::bottom("action_bar")
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))
+            .show(ui, |ui| {
             if rtl {
                 ui.horizontal(|ui| {
                     // Disabled until the minimum input is met, with the
@@ -3159,6 +3237,7 @@ impl PdfApp {
                 });
             }
         });
+        paint_band_divider(ui.painter(), action_resp.response.rect, BandEdge::Top);
 
         // M12 (mockup `.toolmain` padding 12 px 14 px): same side/top
         // margins as the Home central panel.

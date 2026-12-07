@@ -251,8 +251,9 @@ fn window_size_consts_are_800x500_default_768x400_min() {
     assert_eq!(CONTENT_MAX_WIDTH, 1140.0);
     // Mockup card surface/border: the approved palette is kept
     // (accent #2563EB + 6 category colours untouched); cards stay
-    // on PANEL #262626 with a BORDER #3A3A3A stroke.
-    assert_eq!([PANEL.r(), PANEL.g(), PANEL.b()], [0x26, 0x26, 0x26]);
+    // on PANEL #303030 with a BORDER #3A3A3A stroke (M13 light
+    // palette, boss decision 6/12 21:59 — was #262626).
+    assert_eq!([PANEL.r(), PANEL.g(), PANEL.b()], [0x30, 0x30, 0x30]);
     assert_eq!([BORDER.r(), BORDER.g(), BORDER.b()], [0x3A, 0x3A, 0x3A]);
 }
 
@@ -545,11 +546,11 @@ fn card_surface_and_border_render() {
     let x1 = ((first.max.x - 4.0) * s) as u32;
     let y0 = ((first.max.y - 8.0) * s) as u32;
     let y1 = ((first.max.y - 2.0) * s) as u32;
-    let (frac, total) = fraction_matching(&image, (x0, y0, x1, y1), [0x26, 0x26, 0x26]);
-    eprintln!("M12 card fill: {frac:.2} of {total} px are #262626");
+    let (frac, total) = fraction_matching(&image, (x0, y0, x1, y1), [0x30, 0x30, 0x30]);
+    eprintln!("M12 card fill: {frac:.2} of {total} px are #303030");
     assert!(
         frac >= 0.95,
-        "card fill must be #262626, only {frac:.2} matched"
+        "card fill must be #303030, only {frac:.2} matched"
     );
     // Card border: a 1 px stroke is half-covered by anti-aliasing
     // at the rect edge, so exact pixel sampling is fragile. Assert
