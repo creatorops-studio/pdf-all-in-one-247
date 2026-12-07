@@ -1186,6 +1186,41 @@ pub fn dialog_filter_labels(lang: Language) -> (&'static str, &'static str) {
     }
 }
 
+/// Filter labels for the native file picker with the first filter
+/// matching the tool's accepted extensions (M12 fix): PDF tools get
+/// "PDF files", image tools "Image files", Word tools "Word
+/// documents", anything else "Supported files"; the second filter is
+/// always "All files". All four primary labels are translated in
+/// every language (M11f rule: translate everything).
+pub fn dialog_filter_labels_for(
+    lang: Language,
+    extensions: &[&str],
+) -> (&'static str, &'static str) {
+    const IMAGE_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic", "gif"];
+    let (_, all) = dialog_filter_labels(lang);
+    if extensions.len() == 1 && extensions[0] == "pdf" {
+        dialog_filter_labels(lang)
+    } else if !extensions.is_empty() && extensions.iter().all(|e| IMAGE_EXTS.contains(e)) {
+        match lang {
+            Language::English => ("Image files", all),
+            Language::Arabic => ("ملفات الصور", all),
+            Language::German => ("Bilddateien", all),
+        }
+    } else if extensions.len() == 2 && extensions.contains(&"docx") && extensions.contains(&"doc") {
+        match lang {
+            Language::English => ("Word documents", all),
+            Language::Arabic => ("مستندات Word", all),
+            Language::German => ("Word-Dokumente", all),
+        }
+    } else {
+        match lang {
+            Language::English => ("Supported files", all),
+            Language::Arabic => ("الملفات المدعومة", all),
+            Language::German => ("Unterstützte Dateien", all),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Job strings (M11f)
 // ---------------------------------------------------------------------------
@@ -2494,6 +2529,55 @@ mod tests {
         assert_eq!(
             dialog_filter_labels(Language::English),
             ("PDF files", "All files")
+        );
+    }
+
+    /// M12 fix: the picker filter label follows the tool's accepted
+    /// extensions — image sets get "Image files", Word sets "Word
+    /// documents", anything else "Supported files" — translated in
+    /// every language, never empty, never the same as "All files".
+    #[test]
+    fn dialog_filter_labels_for_matches_extensions() {
+        let cases: [(&[&str], &str, &str, &str); 4] = [
+            (&["pdf"], "PDF files", "ملفات PDF", "PDF-Dateien"),
+            (
+                &["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic", "gif"],
+                "Image files",
+                "ملفات الصور",
+                "Bilddateien",
+            ),
+            (
+                &["docx", "doc"],
+                "Word documents",
+                "مستندات Word",
+                "Word-Dokumente",
+            ),
+            (
+                &["xlsx"],
+                "Supported files",
+                "الملفات المدعومة",
+                "Unterstützte Dateien",
+            ),
+        ];
+        for (exts, en, ar, de) in cases {
+            for lang in ALL_LANGS {
+                let (primary, all) = dialog_filter_labels_for(lang, exts);
+                assert!(!primary.trim().is_empty(), "{lang:?}: empty primary label");
+                assert!(!all.trim().is_empty(), "{lang:?}: empty All label");
+                assert_ne!(primary, all, "{lang:?}: labels must differ");
+            }
+            assert_eq!(dialog_filter_labels_for(Language::English, exts).0, en);
+            assert_eq!(dialog_filter_labels_for(Language::Arabic, exts).0, ar);
+            assert_eq!(dialog_filter_labels_for(Language::German, exts).0, de);
+        }
+        // The T-C2P-04 set (no gif) is an image set too.
+        assert_eq!(
+            dialog_filter_labels_for(
+                Language::English,
+                &["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic"]
+            )
+            .0,
+            "Image files"
         );
     }
 

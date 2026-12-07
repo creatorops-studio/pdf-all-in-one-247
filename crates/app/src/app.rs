@@ -1802,6 +1802,9 @@ impl PdfApp {
         // Metadata (page count / thumbnail) is requested after the loop:
         // the borrow of `files` above must end before `&mut self` is used.
         let mut to_request: Vec<(PathBuf, bool)> = Vec::new();
+        // M12 fix: a rejection notice must survive the end of this fn
+        // (see the clear below) — track whether anything was refused.
+        let mut rejected = false;
         for path in paths {
             let name = path
                 .file_name()
@@ -1813,11 +1816,13 @@ impl PdfApp {
                 .unwrap_or_default();
             if !accepted.iter().any(|a| *a == ext) {
                 self.notice = i18n::cannot_use_here(lang, &name, &accepted.join(", "));
+                rejected = true;
                 continue;
             }
             if let Some(max) = tool.max_files {
                 if files.len() >= max {
                     self.notice = i18n::only_n_files(lang, max);
+                    rejected = true;
                     continue;
                 }
             }
@@ -1837,7 +1842,14 @@ impl PdfApp {
         // The output name follows the first input (§5.3), unless the
         // user typed a custom name.
         self.refresh_output_name(tool_id);
-        self.notice.clear();
+        // M12 fix: the old unconditional clear erased the rejection
+        // notice set in the loop above, so the user never saw why
+        // their files were refused (C6 M12 FAIL: "0 files added" with
+        // no explanation). Only clear a stale notice when this add
+        // fully succeeded; keep the refusal notice otherwise.
+        if !rejected {
+            self.notice.clear();
+        }
     }
 
     /// Ask worker threads for a file's page count (through `pdf-core`),
@@ -1880,7 +1892,12 @@ impl PdfApp {
         if self.picker_rx.is_some() {
             return; // A picker is already open.
         }
-        self.picker_rx = Some(dialogs::pick_pdf_files_async_in(self.language()));
+        // M12 fix: the picker filter follows the tool (image tools
+        // show an "Image files" filter instead of "PDF files").
+        self.picker_rx = Some(dialogs::pick_files_async_in(
+            self.language(),
+            accepted_extensions(tool_id),
+        ));
         self.picker_tool = Some(tool_id);
     }
 
@@ -3676,9 +3693,36 @@ impl eframe::App for PdfApp {
 }
 
 /// File extensions a tool accepts, for the add-time refusal (§5.2).
+/// Read from the registry (`Tool.input_types`): every tool declares
+/// its own accepted types there, so a new image tool cannot silently
+/// fall back to PDF-only. (C6 M12 FAIL: "Images to PDF" T-C2P-11
+/// rejected every image because this fn only matched T-C2P-04.)
 fn accepted_extensions(tool_id: &str) -> Vec<&'static str> {
-    match tool_id {
-        "T-C2P-04" => vec!["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic"],
-        _ => vec!["pdf"],
+    match tool_by_id(tool_id) {
+        Some(tool) => tool.input_types.to_vec(),
+        None => vec!["pdf"],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M12 fix (C6 FAIL): the accepted extensions come from the
+    /// registry, so "Images to PDF" (T-C2P-11) accepts images
+    /// instead of silently falling back to PDF-only.
+    #[test]
+    fn accepted_extensions_come_from_registry() {
+        let images = accepted_extensions("T-C2P-11");
+        for ext in ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic", "gif"] {
+            assert!(images.contains(&ext), "T-C2P-11 must accept {ext}");
+        }
+        assert!(!images.contains(&"pdf"), "T-C2P-11 must not accept pdf");
+        assert_eq!(
+            accepted_extensions("T-C2P-04"),
+            vec!["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic"]
+        );
+        assert_eq!(accepted_extensions("T-ORG-01"), vec!["pdf"]);
+        assert_eq!(accepted_extensions("T-NOPE-00"), vec!["pdf"]);
     }
 }

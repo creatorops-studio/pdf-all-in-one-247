@@ -67,8 +67,8 @@ fn block_on<F: Future>(future: F) -> F::Output {
 /// receiver for the result: `Some(paths)` when files were chosen,
 /// `None` when the user cancelled the dialog. The returned `Pin<Box<...>>`
 /// dance is avoided by keeping the future on the worker thread only.
-/// Filter labels are English; use [`pick_pdf_files_async_in`] for a
-/// localised picker.
+/// Filter labels are English; use [`pick_files_async_in`] for a
+/// localised picker with a filter matching the tool.
 pub fn pick_pdf_files_async() -> Receiver<Option<Vec<PathBuf>>> {
     pick_pdf_files_async_in(crate::i18n::Language::English)
 }
@@ -76,18 +76,35 @@ pub fn pick_pdf_files_async() -> Receiver<Option<Vec<PathBuf>>> {
 /// Open the native multi-file picker with filter labels in `lang`
 /// (M11f): ("PDF files", "All files") localised. Same hand-rolled
 /// `block_on` pattern and result shape as [`pick_pdf_files_async`].
-///
-/// NOTE (M11f): the UI still calls [`pick_pdf_files_async`]
-/// (English) until the final M11 worker wires `App::language()`
-/// through here — that call site lives in `app.rs`, outside this
-/// milestone's file zone.
+/// Kept for PDF tools; other tools go through
+/// [`pick_files_async_in`] so the first filter matches what the tool
+/// accepts.
 pub fn pick_pdf_files_async_in(lang: crate::i18n::Language) -> Receiver<Option<Vec<PathBuf>>> {
+    pick_files_async_in(lang, vec!["pdf"])
+}
+
+/// Open the native multi-file picker on a worker thread with filter
+/// labels in `lang` and a first filter matching `extensions` (M12
+/// fix): image tools show an "Image files" filter, Word tools a
+/// "Word documents" filter, instead of the old hardcoded "PDF files"
+/// filter for every tool. The second filter is always "All files".
+/// Same hand-rolled `block_on` pattern and result shape as
+/// [`pick_pdf_files_async_in`].
+///
+/// NOTE: the dialog itself still cannot be exercised headlessly
+/// (spike E note at the top of this file); the label choice is
+/// unit-tested in `i18n` (`dialog_filter_labels_for`).
+pub fn pick_files_async_in(
+    lang: crate::i18n::Language,
+    extensions: Vec<&'static str>,
+) -> Receiver<Option<Vec<PathBuf>>> {
     let (tx, rx) = channel::<Option<Vec<PathBuf>>>();
-    let (pdf_label, all_label) = crate::i18n::dialog_filter_labels(lang);
+    let (primary_label, all_label) =
+        crate::i18n::dialog_filter_labels_for(lang, &extensions);
     thread::spawn(move || {
         let future = async {
             rfd::AsyncFileDialog::new()
-                .add_filter(pdf_label, &["pdf"])
+                .add_filter(primary_label, &extensions)
                 .add_filter(all_label, &["*"])
                 .pick_files()
                 .await
