@@ -171,8 +171,9 @@ pub fn format_size(bytes: u64) -> String {
 // Colours are the approved ones, applied in exactly one place
 // ([`apply_theme`]): accent #2563EB, one colour per category, success
 // #22C55E, warning #F59E0B, error #EF4444, favourite star #FBBF24,
-// background #262626 / panel #303030 / border #3A3A3A (M13 light
-// palette, boss decision 6/12 21:59 — was #1E1E1E / #262626).
+// background #1E1E1E / panel #262626 / border #383838 (M14 mockup
+// palette, boss decision 8/12 14:28 — was M13 #262626 / #303030 /
+// #3A3A3A).
 //
 // FONT COVERAGE (measured 2026-12-05 with fontTools on the bundled
 // Ubuntu-Light TTF that egui ships): the geometric glyphs the
@@ -201,20 +202,20 @@ pub const WARNING: egui::Color32 = egui::Color32::from_rgb(0xF5, 0x9E, 0x0B);
 pub const ERROR: egui::Color32 = egui::Color32::from_rgb(0xEF, 0x44, 0x44);
 /// Favourite star gold.
 pub const STAR: egui::Color32 = egui::Color32::from_rgb(0xFB, 0xBF, 0x24);
-/// App background (M13 light palette, boss decision 6/12 21:59).
-pub const BG: egui::Color32 = egui::Color32::from_rgb(0x26, 0x26, 0x26);
-/// Panel / card background (M13 light palette: was #262626).
-pub const PANEL: egui::Color32 = egui::Color32::from_rgb(0x30, 0x30, 0x30);
-/// Border grey.
-pub const BORDER: egui::Color32 = egui::Color32::from_rgb(0x3A, 0x3A, 0x3A);
-/// M13 (light palette) — band fill for the top / status / action
-/// bars: #2B2B2B.
-pub const BAND: egui::Color32 = egui::Color32::from_rgb(0x2B, 0x2B, 0x2B);
-/// M13 (light palette) — 1 px divider between a band and the
-/// content, and the Options panel inner edge: #444444.
-pub const BAND_BORDER: egui::Color32 = egui::Color32::from_rgb(0x44, 0x44, 0x44);
-/// M13 (light palette) — Options panel fill: #2A2A2A.
-pub const OPTIONS_FILL: egui::Color32 = egui::Color32::from_rgb(0x2A, 0x2A, 0x2A);
+/// App background (M14 mockup palette, boss decision 8/12 14:28).
+pub const BG: egui::Color32 = egui::Color32::from_rgb(0x1E, 0x1E, 0x1E);
+/// Panel / card background (M14 mockup palette: was #303030 in M13).
+pub const PANEL: egui::Color32 = egui::Color32::from_rgb(0x26, 0x26, 0x26);
+/// Border grey (M14 mockup palette: `.card` border #383838).
+pub const BORDER: egui::Color32 = egui::Color32::from_rgb(0x38, 0x38, 0x38);
+/// M14 (mockup palette) — band fill for the top / status / action
+/// bars: #232323.
+pub const BAND: egui::Color32 = egui::Color32::from_rgb(0x23, 0x23, 0x23);
+/// M14 (mockup palette) — 1 px divider between a band and the
+/// content, and the Options panel inner edge: #333333.
+pub const BAND_BORDER: egui::Color32 = egui::Color32::from_rgb(0x33, 0x33, 0x33);
+/// M14 (mockup palette) — Options panel fill: #222222.
+pub const OPTIONS_FILL: egui::Color32 = egui::Color32::from_rgb(0x22, 0x22, 0x22);
 /// M12 (mockup `.card span`) — card one-line (tool description)
 /// text #A8A8A8: the mockup's description grey, replacing egui's
 /// fainter `weak_text_color` at 12 px.
@@ -289,10 +290,10 @@ pub fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = PANEL;
-    // M13: search field background #202020 — `TextEdit` paints its
+    // M14: search field background #191919 — `TextEdit` paints its
     // background from `text_edit_bg_color`, which defaults to
     // `extreme_bg_color` (egui 0.37 `Visuals::text_edit_bg_color`).
-    visuals.extreme_bg_color = egui::Color32::from_rgb(0x20, 0x20, 0x20);
+    visuals.extreme_bg_color = egui::Color32::from_rgb(0x19, 0x19, 0x19);
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
     visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
     visuals.widgets.hovered.bg_fill = ACCENT;
@@ -369,7 +370,7 @@ fn paint_star(painter: &egui::Painter, rect: egui::Rect, filled: bool) {
     }
 }
 
-/// M13 (light palette, boss decision 6/12 21:59) — which edge of a
+/// M14 (mockup palette, boss decision 8/12 14:28) — which edge of a
 /// panel's outer rect gets the 1 px [`BAND_BORDER`] divider.
 enum BandEdge {
     Top,
@@ -378,7 +379,7 @@ enum BandEdge {
     Right,
 }
 
-/// M13 — paint a 1 px [`BAND_BORDER`] divider along one edge of a
+/// M14 — paint a 1 px [`BAND_BORDER`] divider along one edge of a
 /// panel's outer rect, AFTER `Panel::show` returns, so it covers
 /// the panel's own separator row exactly (top bar bottom y=47,
 /// action bar top y=434, status bar top y=479; Options panel inner
@@ -516,8 +517,8 @@ fn tool_card(
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter_at(rect);
     let hovered = resp.hovered();
-    // Mockup `.card`: #262626 fill, 1 px #383838 border (≈ the
-    // approved BORDER #3A3A3A), accent border on hover. An earlier
+    // Mockup `.card`: #262626 fill, 1 px #383838 border (the
+    // approved BORDER), accent border on hover. An earlier
     // M12 draft used a lighter invented surface/border — reverted:
     // the mockup is the standard.
     painter.rect_filled(rect, 9.0, PANEL);
@@ -2028,8 +2029,8 @@ impl PdfApp {
         // via `TextEdit::horizontal_align`.
         let t = self.t();
         let rtl = self.is_rtl();
-        // Mockup `.topbar`: 48 px tall. M13: band fill #2B2B2B +
-        // 1 px #444444 divider on the bottom edge (y=47).
+        // Mockup `.topbar`: 48 px tall. M14: band fill #232323 +
+        // 1 px #333333 divider on the bottom edge (y=47).
         let top_resp = egui::Panel::top("top_bar")
             .exact_size(48.0)
             .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))
@@ -2333,7 +2334,7 @@ impl PdfApp {
                 )
             }
         };
-        // M13: band fill #2B2B2B + 1 px #444444 divider on the top
+        // M14: band fill #232323 + 1 px #333333 divider on the top
         // edge (y=479).
         let resp = egui::Panel::bottom("status_bar")
             .exact_size(26.0)
@@ -2921,7 +2922,7 @@ impl PdfApp {
         } else {
             egui::Panel::right("options_panel")
         };
-        // M13: Options fill #2A2A2A + 1 px #444444 divider on the
+        // M14: Options fill #222222 + 1 px #333333 divider on the
         // inner edge (left when LTR, right when RTL).
         let panel_resp = panel
             .default_size(320.0)
@@ -3116,7 +3117,7 @@ impl PdfApp {
                 ui.label(&self.thumb_status);
             }
         });
-        // M13: divider on the panel's inner edge — LTR the panel is
+        // M14: divider on the panel's inner edge — LTR the panel is
         // on the right so its inner edge is its left edge (x=480);
         // RTL it is on the left so the inner edge is its right edge.
         paint_band_divider(
@@ -3144,7 +3145,7 @@ impl PdfApp {
         } else {
             String::new()
         };
-        // M13: band fill #2B2B2B + 1 px #444444 divider on the top
+        // M14: band fill #232323 + 1 px #333333 divider on the top
         // edge (y=434).
         let action_resp = egui::Panel::bottom("action_bar")
             .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))

@@ -26,7 +26,7 @@
 //! The demo is the mockup at `~/workspace/pdf-ui-mockup/mockup.html`
 //! and it is the sole reference standard: Home drop zone 120 px
 //! with a 2 px dashed #2563EB border, cards 84 px / mini cards
-//! 64 px on #262626 with a #3A3A3A border, Recent Files as 36 px
+//! 64 px on #262626 with a #383838 border, Recent Files as 36 px
 //! rows (name + tool + size + time + green Ready), tool drop zone
 //! 84 px with a 2 px dashed grey (#3D3D3D) border, search with a
 //! 1.5 px #2563EB border, content capped at 1140 px.
@@ -56,7 +56,7 @@
 //! 5. Home content is capped at 1140 px: at 1920x1080 the first
 //!    Most Popular card is <= 380 px wide (was ~610 px).
 //! 6. Cards render on the mockup surface/border (PANEL #262626,
-//!    BORDER #3A3A3A) — sampled pixels, not just the constants.
+//!    BORDER #383838) — sampled pixels, not just the constants.
 //! 7. Recent Files rows match the mockup: 36 px tall, name + tool
 //!    + size + time + green "Ready" in one row band (after a real
 //!    Merge run).
@@ -251,10 +251,11 @@ fn window_size_consts_are_800x500_default_768x400_min() {
     assert_eq!(CONTENT_MAX_WIDTH, 1140.0);
     // Mockup card surface/border: the approved palette is kept
     // (accent #2563EB + 6 category colours untouched); cards stay
-    // on PANEL #303030 with a BORDER #3A3A3A stroke (M13 light
-    // palette, boss decision 6/12 21:59 — was #262626).
-    assert_eq!([PANEL.r(), PANEL.g(), PANEL.b()], [0x30, 0x30, 0x30]);
-    assert_eq!([BORDER.r(), BORDER.g(), BORDER.b()], [0x3A, 0x3A, 0x3A]);
+    // on PANEL #262626 with a BORDER #383838 stroke (M14 mockup
+    // palette, boss decision 8/12 14:28 — was #303030 / #3A3A3A
+    // in M13).
+    assert_eq!([PANEL.r(), PANEL.g(), PANEL.b()], [0x26, 0x26, 0x26]);
+    assert_eq!([BORDER.r(), BORDER.g(), BORDER.b()], [0x38, 0x38, 0x38]);
 }
 
 // ---------------------------------------------------------------------------
@@ -546,16 +547,16 @@ fn card_surface_and_border_render() {
     let x1 = ((first.max.x - 4.0) * s) as u32;
     let y0 = ((first.max.y - 8.0) * s) as u32;
     let y1 = ((first.max.y - 2.0) * s) as u32;
-    let (frac, total) = fraction_matching(&image, (x0, y0, x1, y1), [0x30, 0x30, 0x30]);
-    eprintln!("M12 card fill: {frac:.2} of {total} px are #303030");
+    let (frac, total) = fraction_matching(&image, (x0, y0, x1, y1), [0x26, 0x26, 0x26]);
+    eprintln!("M12 card fill: {frac:.2} of {total} px are #262626");
     assert!(
         frac >= 0.95,
-        "card fill must be #303030, only {frac:.2} matched"
+        "card fill must be #262626, only {frac:.2} matched"
     );
     // Card border: a 1 px stroke is half-covered by anti-aliasing
     // at the rect edge, so exact pixel sampling is fragile. Assert
     // the contrast the mockup border colour gives instead:
-    // #3A3A3A reads 1.46:1 against the #1E1E1E background, and the
+    // #383838 reads 1.42:1 against the #1E1E1E background, and the
     // #262626 fill reads 1.10:1.
     fn rel_lum(rgb: [u8; 3]) -> f32 {
         let f = |c: u8| {
@@ -569,7 +570,7 @@ fn card_surface_and_border_render() {
         0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2])
     }
     let bg = rel_lum([0x1E, 0x1E, 0x1E]);
-    let border_ratio = (rel_lum([0x3A, 0x3A, 0x3A]) + 0.05) / (bg + 0.05);
+    let border_ratio = (rel_lum([0x38, 0x38, 0x38]) + 0.05) / (bg + 0.05);
     let fill_ratio = (rel_lum([0x26, 0x26, 0x26]) + 0.05) / (bg + 0.05);
     eprintln!("M12 card border contrast vs bg: {border_ratio:.2}:1; fill: {fill_ratio:.2}:1");
     assert!(
