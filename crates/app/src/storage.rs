@@ -207,9 +207,18 @@ pub struct Settings {
     /// Update channel: `"stable"` (default) or `"beta"`.
     #[serde(default = "default_channel")]
     pub update_channel: String,
+    /// M16: interface theme (`"dark"` default, or `"light"`). An
+    /// unknown stored value falls back to Dark at read time
+    /// (`Theme::from_name`); the stored string itself is kept.
+    #[serde(default = "default_theme")]
+    pub theme: String,
     /// Whether the first-run onboarding has been seen.
     #[serde(default)]
     pub onboarding_seen: bool,
+}
+
+fn default_theme() -> String {
+    "dark".to_string()
 }
 
 fn default_channel() -> String {
@@ -222,6 +231,7 @@ impl Default for Settings {
             language: None,
             default_output_dir: None,
             update_channel: default_channel(),
+            theme: default_theme(),
             onboarding_seen: false,
         }
     }
@@ -456,6 +466,7 @@ mod tests {
         settings.language = Some("de".to_string());
         settings.default_output_dir = Some(PathBuf::from("/tmp/out"));
         settings.update_channel = "beta".to_string();
+        settings.theme = "light".to_string();
         settings.onboarding_seen = true;
         save_settings_to(&settings, &path);
 
@@ -466,7 +477,24 @@ mod tests {
             Some(PathBuf::from("/tmp/out"))
         );
         assert_eq!(loaded.update_channel, "beta");
+        assert_eq!(loaded.theme, "light");
         assert!(loaded.onboarding_seen);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn settings_theme_defaults_to_dark_and_old_files_still_load() {
+        // M16: a settings.json written before the theme existed has
+        // no `theme` field — it loads as Dark, and an unknown stored
+        // theme value is read as Dark by `Theme::from_name` (the
+        // app layer decides that; storage keeps the raw string).
+        let dir = unique_temp_path("settings-theme");
+        let path = dir.join("settings.json");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, r#"{"update_channel":"stable"}"#).unwrap();
+        assert_eq!(load_settings_from(&path).theme, "dark");
+        fs::write(&path, r#"{"theme":"sepia"}"#).unwrap();
+        assert_eq!(load_settings_from(&path).theme, "sepia");
         fs::remove_dir_all(&dir).ok();
     }
 

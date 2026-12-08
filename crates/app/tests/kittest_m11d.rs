@@ -37,7 +37,7 @@
 use std::path::PathBuf;
 
 use egui_kittest::{Harness, kittest::Queryable};
-use pdf_all_in_one_247::app::{PdfApp, Screen, apply_theme, category_color, tool_abbrev};
+use pdf_all_in_one_247::app::{PdfApp, Screen, Theme, apply_theme, category_color, tool_abbrev};
 use tempfile::TempDir;
 
 fn harness_1280x800() -> Harness<'static, PdfApp> {
@@ -268,8 +268,10 @@ fn approved_palette_and_abbreviations() {
 fn theme_applies_without_panic() {
     // `apply_theme` on a bare context must not panic and must set
     // the approved values (checked through the context's style).
+    // M16: both themes — Dark keeps the M14 mockup values, Light
+    // paints the new light palette (light-grey panel, white cards).
     let ctx = egui::Context::default();
-    apply_theme(&ctx);
+    apply_theme(&ctx, Theme::Dark);
     let style = ctx.style_of(ctx.theme());
     assert_eq!(
         style.visuals.selection.bg_fill,
@@ -281,6 +283,35 @@ fn theme_applies_without_panic() {
     );
     assert_eq!(style.spacing.item_spacing, egui::vec2(6.0, 4.0));
     assert_eq!(style.spacing.button_padding, egui::vec2(10.0, 6.0));
+    assert_eq!(
+        style.visuals.panel_fill,
+        egui::Color32::from_rgb(0x1E, 0x1E, 0x1E)
+    );
+    // Dark body text is the palette value = egui's dark default.
+    assert_eq!(
+        style.visuals.text_color(),
+        egui::Color32::from_rgb(0x8C, 0x8C, 0x8C)
+    );
+    apply_theme(&ctx, Theme::Light);
+    let style = ctx.style_of(ctx.theme());
+    assert_eq!(
+        style.visuals.panel_fill,
+        egui::Color32::from_rgb(0xF5, 0xF5, 0xF5)
+    );
+    assert_eq!(
+        style.visuals.window_fill,
+        egui::Color32::from_rgb(0xFF, 0xFF, 0xFF)
+    );
+    assert_eq!(
+        style.visuals.selection.bg_fill,
+        egui::Color32::from_rgb(0x25, 0x63, 0xEB)
+    );
+    // Light text is the palette value #1F2937 (14.7:1 on white) —
+    // NOT egui's light default #505050 and NOT black.
+    assert_eq!(
+        style.visuals.text_color(),
+        egui::Color32::from_rgb(0x1F, 0x29, 0x37)
+    );
 }
 
 #[test]

@@ -282,6 +282,18 @@ fn render_page(pdf: &Path, page_index: u32, dpi: f32, transparent: bool) -> Resu
     let document = pdfium
         .load_pdf_from_file(pdf, None)
         .map_err(map_load_error)?;
+    render_loaded_page(&document, page_index, dpi, transparent)
+}
+
+/// Render one page of an already-loaded document. Shared by the
+/// single-page [`render_page`] and the batch
+/// [`render_all_pages_rgba`] so both paths render identically.
+fn render_loaded_page(
+    document: &PdfDocument,
+    page_index: u32,
+    dpi: f32,
+    transparent: bool,
+) -> Result<PageBitmap> {
     let page_count = document.pages().len();
     if page_index as i32 >= page_count {
         return Err(PdfCoreError::PageOutOfRange(
@@ -310,6 +322,36 @@ fn render_page(pdf: &Path, page_index: u32, dpi: f32, transparent: bool) -> Resu
         height,
         rgba: rgba_image.into_raw(),
     })
+}
+
+/// Render EVERY page of a PDF to RGBA bitmaps at `dpi`, calling
+/// `on_page(page_index, bitmap)` after each page, in page order
+/// (M16, thumbnail speed).
+///
+/// The old thumbnail path re-loaded the document (and re-locked the
+/// PDFium gateway) for every page — 201 loads for a 200-page file
+/// (465 ms on this VM, bench_m16). One load here, one lock, and the
+/// callback keeps the progressive UI: each thumbnail appears as
+/// soon as it renders. A render failure on one page stops the batch
+/// with that page's error; pages already delivered stay delivered.
+/// Returns the number of pages rendered.
+pub fn render_all_pages_rgba<F>(pdf: &Path, dpi: f32, mut on_page: F) -> Result<usize>
+where
+    F: FnMut(u32, PageBitmap),
+{
+    let gateway = pdfium_gateway()?;
+    let pdfium = gateway.lock().map_err(|_| {
+        PdfCoreError::Engine("PDFium gateway lock was poisoned".to_string())
+    })?;
+    let document = pdfium
+        .load_pdf_from_file(pdf, None)
+        .map_err(map_load_error)?;
+    let count = document.pages().len();
+    for page_index in 0..count {
+        let bitmap = render_loaded_page(&document, page_index as u32, dpi, false)?;
+        on_page(page_index as u32, bitmap);
+    }
+    Ok(count as usize)
 }
 
 /// The Unicode text of one page (M9, T-CFP-12), in the order

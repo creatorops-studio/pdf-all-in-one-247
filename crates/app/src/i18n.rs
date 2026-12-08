@@ -1831,6 +1831,12 @@ pub struct AppStrings {
     pub settings_channel_stable: &'static str,
     /// `Beta`
     pub settings_channel_beta: &'static str,
+    /// `Theme` (M16)
+    pub settings_theme: &'static str,
+    /// `Dark` (M16)
+    pub settings_theme_dark: &'static str,
+    /// `Light` (M16)
+    pub settings_theme_light: &'static str,
     /// `Clear recent files`
     pub settings_clear_recents: &'static str,
     /// `Recent files cleared.`
@@ -1919,6 +1925,9 @@ const APP_EN: AppStrings = AppStrings {
     settings_update_channel: "Update channel",
     settings_channel_stable: "Stable",
     settings_channel_beta: "Beta",
+    settings_theme: "Theme",
+    settings_theme_dark: "Dark",
+    settings_theme_light: "Light",
     settings_clear_recents: "Clear recent files",
     settings_recents_cleared: "Recent files cleared.",
     settings_reset: "Reset settings",
@@ -1995,6 +2004,9 @@ const APP_AR: AppStrings = AppStrings {
     settings_update_channel: "قناة التحديث",
     settings_channel_stable: "مستقرة",
     settings_channel_beta: "تجريبية",
+    settings_theme: "السمة",
+    settings_theme_dark: "داكن",
+    settings_theme_light: "فاتح",
     settings_clear_recents: "مسح الملفات الأخيرة",
     settings_recents_cleared: "تم مسح الملفات الأخيرة.",
     settings_reset: "إعادة تعيين الإعدادات",
@@ -2071,6 +2083,9 @@ const APP_DE: AppStrings = AppStrings {
     settings_update_channel: "Update-Kanal",
     settings_channel_stable: "Stabil",
     settings_channel_beta: "Beta",
+    settings_theme: "Design",
+    settings_theme_dark: "Dunkel",
+    settings_theme_light: "Hell",
     settings_clear_recents: "Letzte Dateien löschen",
     settings_recents_cleared: "Letzte Dateien gelöscht.",
     settings_reset: "Einstellungen zurücksetzen",
@@ -2854,7 +2869,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 73] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 76] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -2929,6 +2944,9 @@ mod tests {
                 ("settings_update_channel", t.settings_update_channel),
                 ("settings_channel_stable", t.settings_channel_stable),
                 ("settings_channel_beta", t.settings_channel_beta),
+                ("settings_theme", t.settings_theme),
+                ("settings_theme_dark", t.settings_theme_dark),
+                ("settings_theme_light", t.settings_theme_light),
                 ("settings_clear_recents", t.settings_clear_recents),
                 ("settings_recents_cleared", t.settings_recents_cleared),
                 ("settings_reset", t.settings_reset),
@@ -2974,6 +2992,10 @@ mod tests {
         assert_eq!(en.settings_heading, "Settings");
         assert_eq!(en.settings_channel_stable, "Stable");
         assert_eq!(en.settings_channel_beta, "Beta");
+        // M16 spot-checks: the theme strings' English wording.
+        assert_eq!(en.settings_theme, "Theme");
+        assert_eq!(en.settings_theme_dark, "Dark");
+        assert_eq!(en.settings_theme_light, "Light");
         assert_eq!(
             en.thumbs_rendered,
             "Page thumbnails: {} of {} pages, rendered through pdf-core (PDFium)."

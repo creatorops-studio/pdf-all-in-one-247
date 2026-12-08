@@ -125,6 +125,16 @@ enum MetaMsg {
 /// happens on worker threads, so a many-page file never blocks the UI.
 pub const THUMB_DPI: f32 = 48.0;
 
+/// Thumbnail display width (M16, boss decision 8/12 20:09 — the
+/// 72 px previews were too small to read and sat in a single row).
+/// 132 px is ~1.8× the old size: at the 800 px default window the
+/// central column fits 3 per row and the grid wraps
+/// (`horizontal_wrapped` below) to as many rows as the file needs,
+/// so every page stays visible by scrolling, not by squinting. The
+/// 48 dpi render is ~408 px wide for a US-Letter page, so a 132 px
+/// display is still a downscale — no render-cost increase.
+pub const THUMB_DISPLAY_WIDTH: f32 = 132.0;
+
 /// Which screen is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -246,6 +256,124 @@ pub const DROP2_BORDER: egui::Color32 = egui::Color32::from_rgb(0x3D, 0x3D, 0x3D
 pub const META_GREY: egui::Color32 = egui::Color32::from_rgb(0x99, 0x99, 0x99);
 /// M12 (mockup `.frow`) — Recent Files row divider #2C2C2C.
 pub const ROW_DIVIDER: egui::Color32 = egui::Color32::from_rgb(0x2C, 0x2C, 0x2C);
+
+/// M16 (boss decision 8/12 20:07 — \"cho thêm setting nền light nhé\"):
+/// the app has two themes. Dark is the M14 mockup palette above
+/// (the `BG`/`PANEL`/… consts keep those values, so the existing
+/// M12/M14 colour tests still read them). Light is a NEW palette —
+/// the M13 \"light\" palette (#262626/#303030) was dark grey, not
+/// light at all, and the boss rejected it as flat/ugly, so it is NOT
+/// reused here. The light palette follows the light look of the
+/// public iLovePDF site (light-grey page, white cards, one strong
+/// accent) as a layout/colour idea only — no asset or text of theirs
+/// is copied. Accent #2563EB is the same in both themes.
+///
+/// Light palette (contrast measured 8/12/2026, WCAG ratios):
+/// - window #F5F5F5, card/band/options/search #FFFFFF, border #DADCE0
+/// - body text #1F2937 on white 14.7:1, card desc #5F6368 6.1:1,
+///   meta #757575 4.6:1, accent #2563EB on white 5.2:1
+/// - accent-as-text on dark stays #60A5FA (solid #2563EB is too dark
+///   for 12 px text on #262626); on light it is #2563EB itself
+///   (#60A5FA on white would be only 2.5:1)
+/// - success heading #4ADE80 on dark / #15803D on light; success
+///   border #14532D on dark / #86EFAC on light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Dark,
+    Light,
+}
+
+impl Theme {
+    /// Stored name in `settings.json` (`"dark"` / `"light"`).
+    /// Unknown values fall back to Dark, like the update channel.
+    pub fn from_name(name: &str) -> Theme {
+        match name {
+            "light" => Theme::Light,
+            _ => Theme::Dark,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Dark => "dark",
+            Theme::Light => "light",
+        }
+    }
+
+    pub fn palette(self) -> &'static Palette {
+        match self {
+            Theme::Dark => &DARK_PALETTE,
+            Theme::Light => &LIGHT_PALETTE,
+        }
+    }
+}
+
+/// One theme's full surface/text palette. Every colour the UI paints
+/// by hand comes from here (via [`PdfApp::palette`]); the module
+/// consts above are the Dark values, kept for the M12/M14 tests.
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    pub bg: egui::Color32,
+    pub panel: egui::Color32,
+    pub border: egui::Color32,
+    /// Body text (`Visuals::text_color` / non-interactive widgets).
+    /// Dark keeps egui's dark default (#8C8C8C) so the M14 look is
+    /// unchanged; Light is #1F2937 (14.7:1 on white, darker than
+    /// egui's light default #505050).
+    pub text: egui::Color32,
+    pub band: egui::Color32,
+    pub band_border: egui::Color32,
+    pub options_fill: egui::Color32,
+    pub search_bg: egui::Color32,
+    pub card_desc: egui::Color32,
+    pub meta_grey: egui::Color32,
+    pub row_divider: egui::Color32,
+    pub drop2_border: egui::Color32,
+    pub star_outline: egui::Color32,
+    pub accent_text: egui::Color32,
+    pub success_text: egui::Color32,
+    pub success_border: egui::Color32,
+}
+
+/// Dark theme = the M14 mockup palette.
+pub const DARK_PALETTE: Palette = Palette {
+    bg: BG,
+    panel: PANEL,
+    border: BORDER,
+    text: egui::Color32::from_rgb(0x8C, 0x8C, 0x8C),
+    band: BAND,
+    band_border: BAND_BORDER,
+    options_fill: OPTIONS_FILL,
+    search_bg: egui::Color32::from_rgb(0x19, 0x19, 0x19),
+    card_desc: CARD_DESC,
+    meta_grey: META_GREY,
+    row_divider: ROW_DIVIDER,
+    drop2_border: DROP2_BORDER,
+    star_outline: egui::Color32::from_rgb(0x66, 0x66, 0x66),
+    accent_text: ACCENT_LIGHT_TEXT,
+    success_text: egui::Color32::from_rgb(0x4A, 0xDE, 0x80),
+    success_border: egui::Color32::from_rgb(0x14, 0x53, 0x2D),
+};
+
+/// Light theme (M16, new — see the [`Theme`] docs).
+pub const LIGHT_PALETTE: Palette = Palette {
+    bg: egui::Color32::from_rgb(0xF5, 0xF5, 0xF5),
+    panel: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    border: egui::Color32::from_rgb(0xDA, 0xDC, 0xE0),
+    text: egui::Color32::from_rgb(0x1F, 0x29, 0x37),
+    band: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    band_border: egui::Color32::from_rgb(0xDA, 0xDC, 0xE0),
+    options_fill: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    search_bg: egui::Color32::from_rgb(0xFF, 0xFF, 0xFF),
+    card_desc: egui::Color32::from_rgb(0x5F, 0x63, 0x68),
+    meta_grey: egui::Color32::from_rgb(0x75, 0x75, 0x75),
+    row_divider: egui::Color32::from_rgb(0xE8, 0xEA, 0xED),
+    drop2_border: egui::Color32::from_rgb(0x9A, 0xA0, 0xA6),
+    star_outline: egui::Color32::from_rgb(0x9A, 0xA0, 0xA6),
+    accent_text: ACCENT,
+    success_text: egui::Color32::from_rgb(0x15, 0x80, 0x3D),
+    success_border: egui::Color32::from_rgb(0x86, 0xEF, 0xAC),
+};
 /// M12 — default window size (boss decision 2026-12-06 19:53: "cho
 /// nó nhỏ thôi nhé. 1/2 hiện tại"). Literal half (640x400) was
 /// measured and REJECTED: the merged C5b Auto-Rotate table needs a
@@ -290,26 +418,41 @@ pub fn category_color(category: &str) -> egui::Color32 {
 }
 
 /// Apply the approved theme to a context, in the one place that does
-/// it. Built on `Visuals::dark()` with the approved background /
-/// panel / border colours; hovered and active widgets fill accent
-/// with a white label (egui 0.37 paints button frames from
-/// `weak_bg_fill`, so both fills are set — setting only `bg_fill`
-/// would leave hovered buttons grey); the selection is accent, and
-/// the selection stroke is accent too, which is what gives the
-/// search field its accent border while focused (egui 0.37 paints a
-/// focused `TextEdit` frame with `selection.stroke`). Text sizes are
-/// the spec sizes (Body 14, Heading 19, Button 14) and the spacing
-/// is the denser M11d spacing.
-pub fn apply_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = BG;
-    visuals.window_fill = PANEL;
-    // M14: search field background #191919 — `TextEdit` paints its
-    // background from `text_edit_bg_color`, which defaults to
+/// it. Dark builds on `Visuals::dark()` with the M14 mockup
+/// background / panel / border colours; Light builds on
+/// `Visuals::light()` with the M16 light palette (see [`Theme`]).
+/// Hovered and active widgets fill accent with a white label in both
+/// themes (egui 0.37 paints button frames from `weak_bg_fill`, so
+/// both fills are set — setting only `bg_fill` would leave hovered
+/// buttons grey); the selection is accent, and the selection stroke
+/// is accent too, which is what gives the search field its accent
+/// border while focused (egui 0.37 paints a focused `TextEdit` frame
+/// with `selection.stroke`). Text sizes are the spec sizes (Body 14,
+/// Heading 19, Button 14) and the spacing is the denser M11d spacing.
+pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    let pal = theme.palette();
+    let mut visuals = match theme {
+        Theme::Dark => egui::Visuals::dark(),
+        Theme::Light => egui::Visuals::light(),
+    };
+    visuals.panel_fill = pal.bg;
+    visuals.window_fill = pal.panel;
+    // Body text comes from the palette, not from egui's defaults
+    // (M16 fix: the first light-theme test asserted black text, but
+    // `Visuals::light()` defaults to #505050 — and #505050 was never
+    // the documented value. Dark keeps egui's dark default #8C8C8C,
+    // so the M14 look is unchanged; Light is #1F2937, 14.7:1 on
+    // white). Only the non-interactive stroke is set — button text
+    // keeps its own egui default (#D7D7D7 dark / #3C3C3C light).
+    visuals.override_text_color = Some(pal.text);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, pal.text);
+    // Search field background — `TextEdit` paints its background
+    // from `text_edit_bg_color`, which defaults to
     // `extreme_bg_color` (egui 0.37 `Visuals::text_edit_bg_color`).
-    visuals.extreme_bg_color = egui::Color32::from_rgb(0x19, 0x19, 0x19);
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    // Dark #191919 (M14); light #FFFFFF.
+    visuals.extreme_bg_color = pal.search_bg;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, pal.border);
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, pal.border);
     visuals.widgets.hovered.bg_fill = ACCENT;
     visuals.widgets.hovered.weak_bg_fill = ACCENT;
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
@@ -355,8 +498,10 @@ pub fn tool_abbrev(name: &str) -> String {
 
 /// Paint a five-point star inside `rect` (favourite marker): filled
 /// gold when favourited, grey outline when not. Drawn with `epaint`
-/// because ★ (U+2605) is not in the bundled font.
-fn paint_star(painter: &egui::Painter, rect: egui::Rect, filled: bool) {
+/// because ★ (U+2605) is not in the bundled font. The outline colour
+/// comes from the palette (dark #666666 from the mockup, light
+/// #9AA0A6 — #666666 would be too heavy on a white card).
+fn paint_star(painter: &egui::Painter, rect: egui::Rect, filled: bool, outline: egui::Color32) {
     let c = rect.center();
     let outer = rect.width() / 2.0;
     let inner = outer * 0.42;
@@ -376,10 +521,11 @@ fn paint_star(painter: &egui::Painter, rect: egui::Rect, filled: bool) {
         painter.add(egui::Shape::convex_polygon(
             points,
             egui::Color32::TRANSPARENT,
-            // Mockup `.card .star`: #666, 15 px. (An earlier M12
-            // draft brightened this to #A3A3A3 — reverted: the
-            // mockup is the standard, and it shows #666.)
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(0x66, 0x66, 0x66)),
+            // Mockup `.card .star`: #666, 15 px (dark theme). An
+            // earlier M12 draft brightened this to #A3A3A3 —
+            // reverted: the mockup is the standard, and it shows
+            // #666. The light theme passes its own outline colour.
+            egui::Stroke::new(1.5, outline),
         ));
     }
 }
@@ -393,7 +539,7 @@ enum BandEdge {
     Right,
 }
 
-/// M14 — paint a 1 px [`BAND_BORDER`] divider along one edge of a
+/// M14 — paint a 1 px band-border divider along one edge of a
 /// panel's outer rect, AFTER `Panel::show` returns, so it covers
 /// the panel's own separator row exactly (top bar bottom y=47,
 /// action bar top y=434, status bar top y=479; Options panel inner
@@ -401,8 +547,14 @@ enum BandEdge {
 /// (`.frame(Frame::side_top_panel(..).fill(..))`), never inside the
 /// panel closure: the content `Ui` is clipped to the frame's inner
 /// margin, so a fill painted there would miss the margins. Geometry
-/// is unchanged from M12 — only the colours move.
-fn paint_band_divider(painter: &egui::Painter, rect: egui::Rect, edge: BandEdge) {
+/// is unchanged from M12 — only the colours move. The divider colour
+/// comes from the palette (dark #333333, light #DADCE0).
+fn paint_band_divider(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    edge: BandEdge,
+    border: egui::Color32,
+) {
     let line = match edge {
         BandEdge::Top => egui::Rect::from_min_max(
             egui::pos2(rect.min.x, rect.min.y),
@@ -421,7 +573,7 @@ fn paint_band_divider(painter: &egui::Painter, rect: egui::Rect, edge: BandEdge)
             egui::pos2(rect.max.x, rect.max.y),
         ),
     };
-    painter.rect_filled(line, 0.0, BAND_BORDER);
+    painter.rect_filled(line, 0.0, border);
 }
 
 /// Paint a dashed rounded-rect border (mockup `.drop` / `.drop2`):
@@ -527,6 +679,7 @@ fn tool_card(
     icon: f32,
     star: Option<bool>,
     rtl: bool,
+    pal: &Palette,
 ) -> (egui::Response, Option<egui::Rect>) {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter_at(rect);
@@ -535,11 +688,11 @@ fn tool_card(
     // approved BORDER), accent border on hover. An earlier
     // M12 draft used a lighter invented surface/border — reverted:
     // the mockup is the standard.
-    painter.rect_filled(rect, 9.0, PANEL);
+    painter.rect_filled(rect, 9.0, pal.panel);
     painter.rect_stroke(
         rect,
         9.0,
-        egui::Stroke::new(1.0, if hovered { ACCENT } else { BORDER }),
+        egui::Stroke::new(1.0, if hovered { ACCENT } else { pal.border }),
         egui::StrokeKind::Middle,
     );
     // Icon box: category colour, two-letter abbreviation in white.
@@ -579,7 +732,7 @@ fn tool_card(
                 egui::vec2(18.0, 18.0),
             )
         };
-        paint_star(&painter, r, filled);
+        paint_star(&painter, r, filled, pal.star_outline);
         r
     });
     // Text: name (strong) + one-line (small, muted), wrapped.
@@ -630,7 +783,7 @@ fn tool_card(
         egui::Label::new(
             egui::RichText::new(one_line)
                 .size(desc_size)
-                .color(CARD_DESC),
+                .color(pal.card_desc),
         )
         .selectable(false),
     );
@@ -1062,6 +1215,28 @@ impl PdfApp {
         self.save_settings();
     }
 
+    /// M16: the current theme, from persisted settings (Dark when
+    /// nothing is stored — the app shipped dark-only until M16).
+    pub fn theme(&self) -> Theme {
+        Theme::from_name(&self.settings.theme)
+    }
+
+    /// M16: the palette for the current theme. Every hand-painted
+    /// surface in the UI reads its colours from here, so switching
+    /// the theme repaints the whole app.
+    pub fn palette(&self) -> &'static Palette {
+        self.theme().palette()
+    }
+
+    /// M16: switch the theme, applying it at once (the next frame
+    /// re-runs [`apply_theme`] because `theme_applied` is cleared)
+    /// and remembering it in `settings.json` across restarts.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.settings.theme = theme.name().to_string();
+        self.save_settings();
+        self.theme_applied = false;
+    }
+
     /// M15: open the settings screen.
     pub fn open_settings(&mut self) {
         self.screen = Screen::Settings;
@@ -1133,6 +1308,9 @@ impl PdfApp {
         self.settings = storage::Settings::default();
         self.language = Language::English;
         self.save_settings();
+        // M16: the reset restores the Dark theme — re-apply the
+        // visuals next frame, or the app would keep showing Light.
+        self.theme_applied = false;
         self.notice.clear();
     }
 
@@ -2149,24 +2327,36 @@ impl PdfApp {
         let render_thumbs = with_thumb && is_pdf;
         thread::spawn(move || {
             let pages = pdf_core::render::page_count(&path).map_err(|e| e.to_string());
-            let total = pages.as_ref().ok().copied().unwrap_or(0);
             let _ = tx.send(MetaMsg::Pages {
                 path: path.clone(),
                 result: pages,
             });
             if render_thumbs {
-                for page in 0..total {
-                    let result = pdf_core::render::render_page_rgba(&path, page as u32, THUMB_DPI)
-                        .map(|bm| (bm.width, bm.height, bm.rgba))
-                        .map_err(|e| e.to_string());
-                    let done = tx.send(MetaMsg::PageThumb {
+                // M16: one load for all pages (render_all_pages_rgba)
+                // instead of one load per page — the callback keeps
+                // the progressive UI (each thumbnail appears as soon
+                // as it renders). A mid-batch failure is reported
+                // once, for the first page that did not render.
+                let delivered = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+                let delivered_in_cb = delivered.clone();
+                let batch = pdf_core::render::render_all_pages_rgba(
+                    &path,
+                    THUMB_DPI,
+                    |page, bm| {
+                        delivered_in_cb.store(page + 1, std::sync::atomic::Ordering::SeqCst);
+                        let _ = tx.send(MetaMsg::PageThumb {
+                            path: path.clone(),
+                            page,
+                            result: Ok((bm.width, bm.height, bm.rgba)),
+                        });
+                    },
+                );
+                if let Err(e) = batch {
+                    let _ = tx.send(MetaMsg::PageThumb {
                         path: path.clone(),
-                        page: page as u32,
-                        result,
+                        page: delivered.load(std::sync::atomic::Ordering::SeqCst),
+                        result: Err(e.to_string()),
                     });
-                    if done.is_err() {
-                        break;
-                    }
                 }
             }
         });
@@ -2390,7 +2580,7 @@ impl PdfApp {
         // 1 px #333333 divider on the bottom edge (y=47).
         let top_resp = egui::Panel::top("top_bar")
             .exact_size(48.0)
-            .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(self.palette().band))
             .show(ui, |ui| {
             ui.with_layout(
                 if rtl {
@@ -2464,7 +2654,7 @@ impl PdfApp {
                 },
             );
         });
-        paint_band_divider(ui.painter(), top_resp.response.rect, BandEdge::Bottom);
+        paint_band_divider(ui.painter(), top_resp.response.rect, BandEdge::Bottom, self.palette().band_border);
     }
 
     fn open_palette(&mut self, query: String) {
@@ -2602,7 +2792,7 @@ impl PdfApp {
                                         egui::RichText::new(label.to_uppercase())
                                             .small()
                                             .strong()
-                                            .color(ACCENT_LIGHT_TEXT),
+                                            .color(self.palette().accent_text),
                                     );
                                 }
                                 PaletteRow::Tool(tool) => {
@@ -2698,7 +2888,7 @@ impl PdfApp {
         // edge (y=479).
         let resp = egui::Panel::bottom("status_bar")
             .exact_size(26.0)
-            .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(self.palette().band))
             .show(ui, |ui| {
                 let layout = if rtl {
                     egui::Layout::right_to_left(egui::Align::Center)
@@ -2730,7 +2920,7 @@ impl PdfApp {
                     });
                 });
             });
-        paint_band_divider(ui.painter(), resp.response.rect, BandEdge::Top);
+        paint_band_divider(ui.painter(), resp.response.rect, BandEdge::Top, self.palette().band_border);
         self.measure.status_bar_rect = Some(resp.response.rect);
     }
 
@@ -2834,6 +3024,35 @@ impl PdfApp {
                             .clicked()
                         {
                             self.set_update_channel("beta");
+                        }
+                    });
+                    ui.add_space(8.0);
+
+                    // Theme (M16, boss decision 8/12 20:07): Dark is
+                    // the M14 mockup palette; Light is the new light
+                    // palette (light-grey window, white cards, same
+                    // accent). Applies at once and is remembered in
+                    // settings.json across restarts.
+                    aligned_label(ui, rtl, at.settings_theme);
+                    let theme = self.theme();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                theme != Theme::Dark,
+                                egui::Button::new(at.settings_theme_dark),
+                            )
+                            .clicked()
+                        {
+                            self.set_theme(Theme::Dark);
+                        }
+                        if ui
+                            .add_enabled(
+                                theme != Theme::Light,
+                                egui::Button::new(at.settings_theme_light),
+                            )
+                            .clicked()
+                        {
+                            self.set_theme(Theme::Light);
                         }
                     });
                     ui.add_space(8.0);
@@ -2958,7 +3177,7 @@ impl PdfApp {
         zone_ui.label(
             egui::RichText::new(t.drop_sub)
                 .size(13.0)
-                .color(egui::Color32::from_rgb(0xA8, 0xA8, 0xA8)),
+                .color(self.palette().card_desc),
         );
         zone_ui.add_space(4.0);
         let mut browse_clicked = false;
@@ -3143,6 +3362,7 @@ impl PdfApp {
                         40.0,
                         Some(starred),
                         rtl,
+                        self.palette(),
                     );
                     if i == 0 {
                         first_rect = Some(resp.rect);
@@ -3255,6 +3475,11 @@ impl PdfApp {
                     ..Default::default()
                 },
             );
+            // M16: hoisted before `rtl_context` (which takes
+            // `&mut self`): the palette is `Copy`, so the closure
+            // below uses this value instead of calling
+            // `self.palette()` inside the `&mut self` borrow.
+            let pal = self.palette();
             self.rtl_context(ui, |ui| {
                 egui::CollapsingHeader::new(header_job)
                     .default_open(i == 0)
@@ -3286,6 +3511,7 @@ impl PdfApp {
                                         32.0,
                                         None,
                                         rtl,
+                                        pal,
                                     );
                                     browse_rendered += 1;
                                     if resp.clicked() {
@@ -3364,12 +3590,12 @@ impl PdfApp {
                 }
                 ui.painter().line_segment(
                     [row_rect.left_bottom(), row_rect.right_bottom()],
-                    egui::Stroke::new(1.0, ROW_DIVIDER),
+                    egui::Stroke::new(1.0, self.palette().row_divider),
                 );
                 let text_color = if *exists {
                     ui.visuals().text_color()
                 } else {
-                    META_GREY
+                    self.palette().meta_grey
                 };
                 let row_layout = if rtl {
                     egui::Layout::right_to_left(egui::Align::Center)
@@ -3396,7 +3622,7 @@ impl PdfApp {
                 if !exists {
                     meta.push_str(&format!("  —  {}", i18n::moved_note(lang)));
                 }
-                row_ui.label(egui::RichText::new(meta).size(12.0).color(META_GREY));
+                row_ui.label(egui::RichText::new(meta).size(12.0).color(self.palette().meta_grey));
                 // Status at the far end (mirrored in RTL): a
                 // painted green dot + "Ready" — ● (U+25CF) is
                 // not in the bundled font, so the dot is painted
@@ -3421,7 +3647,7 @@ impl PdfApp {
                         ui.label(
                             egui::RichText::new(i18n::moved_note(lang))
                                 .size(12.0)
-                                .color(META_GREY),
+                                .color(self.palette().meta_grey),
                         );
                     }
                 });
@@ -3474,7 +3700,7 @@ impl PdfApp {
         // inner edge (left when LTR, right when RTL).
         let panel_resp = panel
             .default_size(320.0)
-            .frame(egui::Frame::side_top_panel(ui.style()).fill(OPTIONS_FILL))
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(self.palette().options_fill))
             .show(ui, |ui| {
             section_heading(ui, rtl, t.options_heading);
             ui.separator();
@@ -3638,7 +3864,7 @@ impl PdfApp {
                 }
             }
             ui.add_space(8.0);
-            option_group_heading(ui, rtl, at.output_heading, ACCENT_LIGHT_TEXT);
+            option_group_heading(ui, rtl, at.output_heading, self.palette().accent_text);
             aligned_label(ui, rtl, t.output_name_label);
             // Typing here marks the name as user-edited: the automatic
             // pre-fill must never overwrite it afterwards (§5.3).
@@ -3679,6 +3905,7 @@ impl PdfApp {
             ui.painter(),
             panel_resp.response.rect,
             if rtl { BandEdge::Right } else { BandEdge::Left },
+            self.palette().band_border,
         );
         self.measure.options_panel_rect = Some(panel_resp.response.rect);
         self.measure.options_panel_side = Some(panel_side);
@@ -3703,7 +3930,7 @@ impl PdfApp {
         // M14: band fill #232323 + 1 px #333333 divider on the top
         // edge (y=434).
         let action_resp = egui::Panel::bottom("action_bar")
-            .frame(egui::Frame::side_top_panel(ui.style()).fill(BAND))
+            .frame(egui::Frame::side_top_panel(ui.style()).fill(self.palette().band))
             .show(ui, |ui| {
             if rtl {
                 ui.horizontal(|ui| {
@@ -3793,7 +4020,7 @@ impl PdfApp {
                 });
             }
         });
-        paint_band_divider(ui.painter(), action_resp.response.rect, BandEdge::Top);
+        paint_band_divider(ui.painter(), action_resp.response.rect, BandEdge::Top, self.palette().band_border);
 
         // M12 (mockup `.toolmain` padding 12 px 14 px): same side/top
         // margins as the Home central panel.
@@ -3870,7 +4097,7 @@ impl PdfApp {
             ui.painter(),
             zone_rect,
             9.0,
-            egui::Stroke::new(2.0, DROP2_BORDER),
+            egui::Stroke::new(2.0, self.palette().drop2_border),
         );
         let mut zone_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -3882,7 +4109,7 @@ impl PdfApp {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(t.tool_drop_label)
-                            .color(egui::Color32::from_rgb(0xA8, 0xA8, 0xA8)),
+                            .color(self.palette().card_desc),
                     );
                     ui.button(t.browse_files).clicked()
                 })
@@ -3918,8 +4145,8 @@ impl PdfApp {
                 egui::Layout::left_to_right(egui::Align::Center)
             };
             egui::Frame::new()
-                .fill(PANEL)
-                .stroke(egui::Stroke::new(1.0, BORDER))
+                .fill(self.palette().panel)
+                .stroke(egui::Stroke::new(1.0, self.palette().border))
                 .corner_radius(8.0)
                 .inner_margin(egui::Margin::symmetric(10, 0))
                 .show(ui, |ui| {
@@ -3928,9 +4155,19 @@ impl PdfApp {
                         row_layout,
                         |ui| {
                             // "PDF" badge: white box, red letters.
+                            // M16: a 1 px palette-border outline, so
+                            // the white box stays visible on a white
+                            // row in the light theme (the row fill is
+                            // #FFFFFF there, the badge #FFFFFF too).
                             let (badge, _) = ui
                                 .allocate_exact_size(egui::vec2(26.0, 32.0), egui::Sense::hover());
                             ui.painter().rect_filled(badge, 3.0, egui::Color32::WHITE);
+                            ui.painter().rect_stroke(
+                                badge,
+                                3.0,
+                                egui::Stroke::new(1.0, self.palette().border),
+                                egui::StrokeKind::Middle,
+                            );
                             ui.painter().text(
                                 badge.center(),
                                 egui::Align2::CENTER_CENTER,
@@ -4009,6 +4246,18 @@ impl PdfApp {
         // (see `request_metadata`); a page whose render is still in
         // flight simply has no cell yet. The old single "first page"
         // preview is gone: the boss asked for all pages.
+        //
+        // M16 (boss decision 8/12 20:09 — thumbnails were 72 px in
+        // ONE row): the cells are 132 px now
+        // ([`THUMB_DISPLAY_WIDTH`]) and the grid wraps to as many
+        // rows as the file needs. Wrapping is a real `Grid` with a
+        // column count computed from the available width — NOT
+        // `horizontal_wrapped`: a `ui.vertical` cell goes through
+        // `scope_dyn`, which advances the cursor past the cell
+        // WITHOUT the wrap check (`next_space` is never called for
+        // a scope), so a wrapped row never wrapped, however wide
+        // its cells got (measured 8/12: 4 cells at 132 px sat in
+        // one row to x=566, past the 480 px central edge).
         let pdf_files: Vec<&InputFile> = files
             .iter()
             .filter(|f| f.path.extension().is_some_and(|e| e == "pdf"))
@@ -4016,22 +4265,38 @@ impl PdfApp {
         if !pdf_files.is_empty() {
             ui.add_space(8.0);
             section_heading(ui, rtl, at.pages_heading);
-            for file in &pdf_files {
+            for (file_idx, file) in pdf_files.iter().enumerate() {
                 aligned_label(ui, rtl, &file.name);
                 let total = self.thumb_pages.get(&file.path).copied().unwrap_or(0);
-                ui.horizontal_wrapped(|ui| {
-                    for page in 0..total {
-                        if let Some(tex) = self.page_thumbs.get(&(file.path.clone(), page)) {
-                            let size = tex.size_vec2();
-                            let width = 72.0;
-                            let height = size.y * (width / size.x);
-                            ui.vertical(|ui| {
-                                ui.image((tex.id(), egui::vec2(width, height)));
-                                ui.label(i18n::page_thumb_label(lang, page + 1));
-                            });
+                let gap = 6.0;
+                let cols = ((ui.available_width() + gap) / (THUMB_DISPLAY_WIDTH + gap))
+                    .floor()
+                    .max(1.0) as usize;
+                // The grid id is per ENTRY (index), not per file name:
+                // the same file can be added twice (a merge needs 2
+                // files, and the kittest_m7 retry re-adds the good
+                // file), and two grids with the same id make egui
+                // paint its "🔥 Id clash" debug text — which panics
+                // in tests whose font lacks the emoji glyph.
+                egui::Grid::new(format!("page_thumbs_{file_idx}_{}", file.name))
+                    .num_columns(cols)
+                    .spacing([gap, 8.0])
+                    .show(ui, |ui| {
+                        for page in 0..total {
+                            if let Some(tex) = self.page_thumbs.get(&(file.path.clone(), page)) {
+                                let size = tex.size_vec2();
+                                let width = THUMB_DISPLAY_WIDTH;
+                                let height = size.y * (width / size.x);
+                                ui.vertical(|ui| {
+                                    ui.image((tex.id(), egui::vec2(width, height)));
+                                    ui.label(i18n::page_thumb_label(lang, page + 1));
+                                });
+                            }
+                            if (page + 1) as usize % cols == 0 {
+                                ui.end_row();
+                            }
                         }
-                    }
-                });
+                    });
             }
             if !self.thumb_status.is_empty() {
                 ui.label(&self.thumb_status);
@@ -4076,10 +4341,7 @@ impl PdfApp {
             // ✓ (U+2713) is tofu in the bundled font.
             egui::Frame::new()
                 .fill(egui::Color32::from_rgba_unmultiplied(0x22, 0xC5, 0x5E, 25))
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    egui::Color32::from_rgb(0x14, 0x53, 0x2D),
-                ))
+                .stroke(egui::Stroke::new(1.0, self.palette().success_border))
                 .corner_radius(9.0)
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
@@ -4087,7 +4349,7 @@ impl PdfApp {
                     // (right-aligned in RTL, like `section_heading`).
                     let heading = egui::RichText::new(t.result_heading)
                         .strong()
-                        .color(egui::Color32::from_rgb(0x4A, 0xDE, 0x80));
+                        .color(self.palette().success_text);
                     if rtl {
                         ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                             ui.horizontal(|ui| {
@@ -4318,7 +4580,7 @@ impl eframe::App for PdfApp {
         // `set_style` every frame would request a repaint every
         // frame; once is enough (the style lives on the context).
         if !self.theme_applied {
-            apply_theme(&ctx);
+            apply_theme(&ctx, self.theme());
             self.theme_applied = true;
         }
         // Global shortcuts: Ctrl+K / Cmd+K opens the palette from anywhere

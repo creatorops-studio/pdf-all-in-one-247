@@ -63,7 +63,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use lopdf::ObjectId;
 
@@ -133,7 +133,11 @@ pub struct PageRotationResult {
 /// The adapter boundary keeps the OCR engine replaceable: a native
 /// binding (U9 — tesseract-rs vs kreuzberg-tesseract, still open) can
 /// replace the CLI behind this trait without changing `auto_rotate`.
-pub trait OcrAdapter {
+///
+/// M16: the trait is `Sync` — phase 1 detects pages on up to 4
+/// worker threads at once (the OSD spawn is ~1.1 s per page, see
+/// CHANGELOG M16), so one adapter instance is shared between them.
+pub trait OcrAdapter: Sync {
     /// Detect the displayed orientation of the page in `image_png`
     /// (a grayscale PNG render of the page).
     ///
@@ -367,16 +371,107 @@ pub fn detect_rotations_with_ocr(
 ) -> std::result::Result<Vec<PageRotationResult>, Error> {
     let info = open_and_validate(input)?;
     let page_count = info.page_count as u32;
+    let total = page_count as usize;
     let doc = load_validated_document(input)?;
     let page_ids: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
-    let mut results: Vec<PageRotationResult> = Vec::with_capacity(page_count as usize);
-    for (number, page_id) in &page_ids {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(Error::Cancelled);
+    // Stored rotations are read up front, so the lopdf document can
+    // be dropped before the (possibly long) scan.
+    let stored: Vec<(u32, i64)> = page_ids
+        .iter()
+        .map(|(n, id)| (*n, page_stored_rotation(&doc, *id)))
+        .collect();
+    drop(doc);
+
+    // M16 (boss 8/12 20:09 — "xoay vẫn chậm lắm"): phase 1 used to
+    // detect pages one by one. Profiling on this VM (bench_m16,
+    // 8/12) showed the per-page work is NOT the lopdf load or the
+    // 150 dpi render (44 ms) — it is the Tesseract OSD spawn,
+    // ~1.05 s per page, ~93% of a scanned page's detect time, and
+    // the text-vote path is 7 ms for 4 pages once PDFium is warm
+    // (the 1.4 s cold cost is the one-time PDFium bind, paid once
+    // per process, usually by the first thumbnail render). Lower
+    // OSD DPI is NOT an option: at 100 dpi the confidence collapses
+    // to 0.20 (below the 2.0 threshold, so the page would silently
+    // stay unrotated) and at 75/50 dpi the answer itself is wrong
+    // (270°/0° instead of 90°) — measured, not guessed. So the
+    // fix is concurrency: up to 4 worker threads detect pages in
+    // parallel (each OSD spawn is its own process; the PDFium
+    // renders serialize on the gateway lock, 44 ms each). A
+    // 6-page scan went from ~6.7 s to ~2.5 s on this VM (4 cores).
+    //
+    // Progress keeps the exact sequential contract the tests and
+    // the UI rely on — `(1, total), (2, total), …` in page order —
+    // even though the work finishes out of order: the main thread
+    // collects completions and only reports a page once every
+    // earlier page has reported too. A cancelled scan reports a
+    // prefix and returns `Error::Cancelled`, as before.
+    let workers = total.min(4).max(1);
+    let next = AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Option<PageRotationResult>>> =
+        (0..total).map(|_| std::sync::Mutex::new(None)).collect();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<usize>();
+    // Shared references for the worker closures: `move` would take
+    // the values themselves on the first spawn, so the references
+    // (which are `Copy`) are what each worker owns.
+    let next = &next;
+    let slots = &slots;
+    let stored = &stored;
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            let tx = done_tx.clone();
+            s.spawn(move || {
+                loop {
+                    if cancel.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let idx = next.fetch_add(1, Ordering::SeqCst);
+                    if idx >= total {
+                        break;
+                    }
+                    let (number, stored) = stored[idx];
+                    let row = detect_page_rotation(input, number, stored, ocr);
+                    *slots[idx].lock().expect("detect result slot") = Some(row);
+                    let _ = tx.send(number as usize);
+                }
+            });
         }
-        let stored = page_stored_rotation(&doc, *page_id);
-        results.push(detect_page_rotation(input, *number, stored, ocr));
-        progress(*number as usize, page_count as usize);
+        drop(done_tx);
+        let mut done = vec![false; total];
+        let mut next_report = 0usize;
+        let mut received = 0usize;
+        while received < total {
+            // `recv_timeout` (not blocking `recv`): when the scan
+            // is cancelled the workers stop starting pages, so some
+            // pages never complete — the loop must still notice the
+            // cancellation and return instead of waiting forever.
+            match done_rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(n) => {
+                    received += 1;
+                    done[n - 1] = true;
+                    while next_report < total && done[next_report] {
+                        next_report += 1;
+                        progress(next_report, total);
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        break;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+    if cancel.load(Ordering::SeqCst) {
+        return Err(Error::Cancelled);
+    }
+    let mut results: Vec<PageRotationResult> = Vec::with_capacity(total);
+    for slot in slots.iter() {
+        match slot.lock().expect("detect result slot").take() {
+            Some(row) => results.push(row),
+            // A page was never started (cancelled mid-run).
+            None => return Err(Error::Cancelled),
+        }
     }
     Ok(results)
 }
