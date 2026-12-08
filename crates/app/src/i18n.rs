@@ -1698,8 +1698,6 @@ pub fn job_ocr_failed_note(lang: Language, n: usize) -> String {
 /// size, or an engine detail — values that stay untranslated by
 /// nature (file names, numbers, engine detail).
 pub struct AppStrings {
-    /// `Settings is not built in this prototype.`
-    pub settings_not_built: &'static str,
     /// `A job is still running — cancel it before leaving this page.`
     pub job_still_running: &'static str,
     /// `"{}" is not built yet — it arrives with M9.` (`{}` = tool name)
@@ -1714,11 +1712,6 @@ pub struct AppStrings {
     pub save_copy_as: &'static str,
     /// `Could not save a copy there.`
     pub save_copy_failed: &'static str,
-    /// `Thumbnail: first page, rendered through pdf-core (PDFium),
-    /// {}x{} px.` (`{}` = width, `{}` = height)
-    pub thumb_rendered: &'static str,
-    /// `Thumbnail unavailable: {}.` (`{}` = engine detail)
-    pub thumb_unavailable: &'static str,
     /// `"{}" cannot be used here — this tool accepts {}.`
     /// (`{}` = file name, `{}` = accepted extensions)
     pub cannot_use_here: &'static str,
@@ -1788,8 +1781,6 @@ pub struct AppStrings {
     pub output_folder_heading: &'static str,
     /// `Choose folder…`
     pub choose_folder: &'static str,
-    /// `First page:`
-    pub first_page_label: &'static str,
     /// `Try again`
     pub try_again: &'static str,
     /// `Rotation results:`
@@ -1816,10 +1807,54 @@ pub struct AppStrings {
     /// verbatim in English so the options panel and the Run blocker
     /// show it in the interface language.
     pub tesseract_missing: &'static str,
+    /// `Pages` (M15: heading over the all-pages thumbnail grid)
+    pub pages_heading: &'static str,
+    /// `Page {}` (M15: caption under one page thumbnail)
+    pub page_thumb_label: &'static str,
+    /// `What do you want to do with "{}"?` (M15: Home tool chooser)
+    pub choose_tool_heading: &'static str,
+    /// `Pick a tool — your file will be carried over to it.`
+    pub choose_tool_sub: &'static str,
+    /// `Settings` (M15: the settings screen heading)
+    pub settings_heading: &'static str,
+    /// `Language`
+    pub settings_language: &'static str,
+    /// `Default output folder`
+    pub settings_output_folder: &'static str,
+    /// `Same folder as the input file`
+    pub settings_output_folder_default: &'static str,
+    /// `Use the input file's folder`
+    pub settings_use_input_folder: &'static str,
+    /// `Update channel`
+    pub settings_update_channel: &'static str,
+    /// `Stable`
+    pub settings_channel_stable: &'static str,
+    /// `Beta`
+    pub settings_channel_beta: &'static str,
+    /// `Clear recent files`
+    pub settings_clear_recents: &'static str,
+    /// `Recent files cleared.`
+    pub settings_recents_cleared: &'static str,
+    /// `Reset settings`
+    pub settings_reset: &'static str,
+    /// `Text recognition engine (Tesseract)`
+    pub settings_tesseract: &'static str,
+    /// `Found: {}`
+    pub settings_tesseract_found: &'static str,
+    /// `Not found — Auto-Rotate and OCR need it. Reinstall the app
+    /// to restore it.`
+    pub settings_tesseract_missing: &'static str,
+    /// `Page thumbnails: {} of {} pages, rendered through pdf-core
+    /// (PDFium).`
+    pub thumbs_rendered: &'static str,
+    /// `Page thumbnails unavailable: {}.`
+    pub thumbs_unavailable: &'static str,
+    /// `Scans every page first to find its angle, then rotates all
+    /// pages in one save.` (M15: Auto-Rotate flow note)
+    pub rotate_auto_expl: &'static str,
 }
 
 const APP_EN: AppStrings = AppStrings {
-    settings_not_built: "Settings is not built in this prototype.",
     job_still_running: "A job is still running — cancel it before leaving this page.",
     tool_not_built_m9: "{} is not built yet — it arrives with M9.",
     done_files: "Done — {} files are ready below.",
@@ -1827,8 +1862,6 @@ const APP_EN: AppStrings = AppStrings {
     cancelled_notice: "Cancelled — nothing was changed. Ready to run again.",
     save_copy_as: "Saved a copy as \"{}\".",
     save_copy_failed: "Could not save a copy there.",
-    thumb_rendered: "Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px.",
-    thumb_unavailable: "Thumbnail unavailable: {}.",
     cannot_use_here: "\"{}\" cannot be used here — this tool accepts {}.",
     dropped_pdfs_notice: "Dropped PDFs were added to Merge. (The file-type sheet of ui-spec §7.3 is not built yet.)",
     palette_hint: "Type what you want to do…  (Esc to close)",
@@ -1862,7 +1895,6 @@ const APP_EN: AppStrings = AppStrings {
     output_heading: "Output",
     output_folder_heading: "Output folder:",
     choose_folder: "Choose folder…",
-    first_page_label: "First page:",
     try_again: "Try again",
     rotation_results_heading: "Rotation results:",
     col_page: "Page",
@@ -1875,10 +1907,30 @@ const APP_EN: AppStrings = AppStrings {
     method_unchanged: "unchanged",
     method_failed: "failed",
     tesseract_missing: "Tesseract is missing, so Auto-Rotate cannot detect page orientation. The app bundles Tesseract — reinstall the app to restore it, or install Tesseract and add it to your PATH.",
+    pages_heading: "Pages",
+    page_thumb_label: "Page {}",
+    choose_tool_heading: "What do you want to do with \"{}\"?",
+    choose_tool_sub: "Pick a tool — your file will be carried over to it.",
+    settings_heading: "Settings",
+    settings_language: "Language",
+    settings_output_folder: "Default output folder",
+    settings_output_folder_default: "Same folder as the input file",
+    settings_use_input_folder: "Use the input file's folder",
+    settings_update_channel: "Update channel",
+    settings_channel_stable: "Stable",
+    settings_channel_beta: "Beta",
+    settings_clear_recents: "Clear recent files",
+    settings_recents_cleared: "Recent files cleared.",
+    settings_reset: "Reset settings",
+    settings_tesseract: "Text recognition engine (Tesseract)",
+    settings_tesseract_found: "Found: {}",
+    settings_tesseract_missing: "Not found — Auto-Rotate and OCR need it. Reinstall the app to restore it.",
+    thumbs_rendered: "Page thumbnails: {} of {} pages, rendered through pdf-core (PDFium).",
+    thumbs_unavailable: "Page thumbnails unavailable: {}.",
+    rotate_auto_expl: "Scans every page first to find its angle, then rotates all pages in one save.",
 };
 
 const APP_AR: AppStrings = AppStrings {
-    settings_not_built: "الإعدادات غير مبنية بعد في هذا النموذج.",
     job_still_running: "لا تزال هناك مهمة قيد التشغيل — ألغِها قبل مغادرة هذه الصفحة.",
     tool_not_built_m9: "{} غير مبنية بعد — ستصل مع M9.",
     done_files: "تم — {} ملفات جاهزة أدناه.",
@@ -1886,8 +1938,6 @@ const APP_AR: AppStrings = AppStrings {
     cancelled_notice: "تم الإلغاء — لم يتغيّر شيء. جاهز للتشغيل مجدداً.",
     save_copy_as: "تم حفظ نسخة باسم \"{}\".",
     save_copy_failed: "تعذّر حفظ نسخة هناك.",
-    thumb_rendered: "صورة مصغرة: الصفحة الأولى، عُرضت عبر pdf-core ‏(PDFium)‏، {}x{} بكسل.",
-    thumb_unavailable: "الصورة المصغرة غير متاحة: {}.",
     cannot_use_here: "لا يمكن استخدام \"{}\" هنا — هذه الأداة تقبل {}.",
     dropped_pdfs_notice: "أُضيفت ملفات PDF المُسقطة إلى الدمج. (ورقة أنواع الملفات في ui-spec §7.3 غير مبنية بعد.)",
     palette_hint: "اكتب ما تريد فعله… (Esc للإغلاق)",
@@ -1921,7 +1971,6 @@ const APP_AR: AppStrings = AppStrings {
     output_heading: "الإخراج",
     output_folder_heading: "مجلد الإخراج:",
     choose_folder: "اختر مجلداً…",
-    first_page_label: "الصفحة الأولى:",
     try_again: "حاول مجدداً",
     rotation_results_heading: "نتائج التدوير:",
     col_page: "الصفحة",
@@ -1934,10 +1983,30 @@ const APP_AR: AppStrings = AppStrings {
     method_unchanged: "دون تغيير",
     method_failed: "فشل",
     tesseract_missing: "Tesseract مفقود، لذا لا يمكن للتدوير التلقائي كشف اتجاه الصفحة. التطبيق يتضمن Tesseract — أعد تثبيت التطبيق لاستعادته، أو ثبّت Tesseract وأضفه إلى PATH.",
+    pages_heading: "الصفحات",
+    page_thumb_label: "صفحة {}",
+    choose_tool_heading: "ماذا تريد أن تفعل بملف \"{}\"؟",
+    choose_tool_sub: "اختر أداة — سيُنقل ملفك إليها.",
+    settings_heading: "الإعدادات",
+    settings_language: "اللغة",
+    settings_output_folder: "مجلد الإخراج الافتراضي",
+    settings_output_folder_default: "نفس مجلد ملف الإدخال",
+    settings_use_input_folder: "استخدام مجلد ملف الإدخال",
+    settings_update_channel: "قناة التحديث",
+    settings_channel_stable: "مستقرة",
+    settings_channel_beta: "تجريبية",
+    settings_clear_recents: "مسح الملفات الأخيرة",
+    settings_recents_cleared: "تم مسح الملفات الأخيرة.",
+    settings_reset: "إعادة تعيين الإعدادات",
+    settings_tesseract: "محرك التعرف على النص (Tesseract)",
+    settings_tesseract_found: "موجود: {}",
+    settings_tesseract_missing: "غير موجود — التدوير التلقائي والتعرف الضوئي يحتاجانه. أعد تثبيت التطبيق لاستعادته.",
+    thumbs_rendered: "صور مصغرة للصفحات: {} من {} صفحات، عُرضت عبر pdf-core ‏(PDFium)‏.",
+    thumbs_unavailable: "الصور المصغرة للصفحات غير متاحة: {}.",
+    rotate_auto_expl: "يفحص كل صفحة أولاً لمعرفة زاويتها، ثم يدوّر كل الصفحات دفعة واحدة عند الحفظ.",
 };
 
 const APP_DE: AppStrings = AppStrings {
-    settings_not_built: "Die Einstellungen sind in diesem Prototyp noch nicht gebaut.",
     job_still_running: "Es läuft noch ein Auftrag — brechen Sie ihn ab, bevor Sie diese Seite verlassen.",
     tool_not_built_m9: "{} ist noch nicht gebaut — es kommt mit M9.",
     done_files: "Fertig — {} Dateien sind unten bereit.",
@@ -1945,8 +2014,6 @@ const APP_DE: AppStrings = AppStrings {
     cancelled_notice: "Abgebrochen — es wurde nichts geändert. Bereit für einen neuen Versuch.",
     save_copy_as: "Eine Kopie wurde als „{}“ gespeichert.",
     save_copy_failed: "Dort konnte keine Kopie gespeichert werden.",
-    thumb_rendered: "Miniaturansicht: erste Seite, gerendert über pdf-core (PDFium), {}x{} px.",
-    thumb_unavailable: "Miniaturansicht nicht verfügbar: {}.",
     cannot_use_here: "„{}“ kann hier nicht verwendet werden — dieses Werkzeug akzeptiert {}.",
     dropped_pdfs_notice: "Abgelegte PDF-Dateien wurden zum Zusammenführen hinzugefügt. (Die Dateityp-Übersicht aus ui-spec §7.3 ist noch nicht gebaut.)",
     palette_hint: "Tippen Sie, was Sie tun möchten… (Esc zum Schließen)",
@@ -1980,7 +2047,6 @@ const APP_DE: AppStrings = AppStrings {
     output_heading: "Ausgabe",
     output_folder_heading: "Ausgabeordner:",
     choose_folder: "Ordner wählen…",
-    first_page_label: "Erste Seite:",
     try_again: "Erneut versuchen",
     rotation_results_heading: "Drehergebnisse:",
     col_page: "Seite",
@@ -1993,6 +2059,27 @@ const APP_DE: AppStrings = AppStrings {
     method_unchanged: "unverändert",
     method_failed: "fehlgeschlagen",
     tesseract_missing: "Tesseract fehlt, daher kann die automatische Drehung die Seitenausrichtung nicht erkennen. Die App enthält Tesseract — installieren Sie die App neu, um es wiederherzustellen, oder installieren Sie Tesseract und fügen Sie es zu PATH hinzu.",
+    pages_heading: "Seiten",
+    page_thumb_label: "Seite {}",
+    choose_tool_heading: "Was möchten Sie mit \"{}\" tun?",
+    choose_tool_sub: "Wählen Sie ein Werkzeug — Ihre Datei wird dorthin übernommen.",
+    settings_heading: "Einstellungen",
+    settings_language: "Sprache",
+    settings_output_folder: "Standard-Ausgabeordner",
+    settings_output_folder_default: "Gleicher Ordner wie die Eingabedatei",
+    settings_use_input_folder: "Ordner der Eingabedatei verwenden",
+    settings_update_channel: "Update-Kanal",
+    settings_channel_stable: "Stabil",
+    settings_channel_beta: "Beta",
+    settings_clear_recents: "Letzte Dateien löschen",
+    settings_recents_cleared: "Letzte Dateien gelöscht.",
+    settings_reset: "Einstellungen zurücksetzen",
+    settings_tesseract: "Texterkennungs-Engine (Tesseract)",
+    settings_tesseract_found: "Gefunden: {}",
+    settings_tesseract_missing: "Nicht gefunden — Automatische Drehung und OCR brauchen sie. Installieren Sie die App neu, um sie wiederherzustellen.",
+    thumbs_rendered: "Seitenminiaturen: {} von {} Seiten, gerendert über pdf-core (PDFium).",
+    thumbs_unavailable: "Seitenminiaturen nicht verfügbar: {}.",
+    rotate_auto_expl: "Scannt zuerst jede Seite, um ihren Winkel zu finden, und dreht dann alle Seiten in einem Speichervorgang.",
 };
 
 /// The app string table for a language.
@@ -2024,14 +2111,34 @@ pub fn save_copy_as(lang: Language, name: &str) -> String {
     fill(app_strings(lang).save_copy_as, &[name])
 }
 
-pub fn thumb_rendered(lang: Language, w: u32, h: u32) -> String {
-    let w = w.to_string();
-    let h = h.to_string();
-    fill(app_strings(lang).thumb_rendered, &[&w, &h])
+/// M15: all-pages thumbnail status — `done` of `total` pages
+/// rendered through pdf-core (PDFium). The status names the real
+/// path, as the old first-page status did (kittest_flow asserts
+/// "PDFium" is in it).
+pub fn thumbs_rendered(lang: Language, done: usize, total: usize) -> String {
+    let done = done.to_string();
+    let total = total.to_string();
+    fill(app_strings(lang).thumbs_rendered, &[&done, &total])
 }
 
-pub fn thumb_unavailable(lang: Language, detail: &str) -> String {
-    fill(app_strings(lang).thumb_unavailable, &[detail])
+pub fn thumbs_unavailable(lang: Language, detail: &str) -> String {
+    fill(app_strings(lang).thumbs_unavailable, &[detail])
+}
+
+/// M15: caption under one page thumbnail ("Page 3").
+pub fn page_thumb_label(lang: Language, page: u32) -> String {
+    let page = page.to_string();
+    fill(app_strings(lang).page_thumb_label, &[&page])
+}
+
+/// M15: Home tool-chooser heading for the picked file.
+pub fn choose_tool_heading(lang: Language, name: &str) -> String {
+    fill(app_strings(lang).choose_tool_heading, &[name])
+}
+
+/// M15: settings Tesseract status line ("Found: <path>").
+pub fn settings_tesseract_found(lang: Language, path: &str) -> String {
+    fill(app_strings(lang).settings_tesseract_found, &[path])
 }
 
 pub fn cannot_use_here(lang: Language, name: &str, accepted: &str) -> String {
@@ -2747,9 +2854,8 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 56] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 73] {
             [
-                ("settings_not_built", t.settings_not_built),
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
                 ("done_files", t.done_files),
@@ -2757,8 +2863,6 @@ mod tests {
                 ("cancelled_notice", t.cancelled_notice),
                 ("save_copy_as", t.save_copy_as),
                 ("save_copy_failed", t.save_copy_failed),
-                ("thumb_rendered", t.thumb_rendered),
-                ("thumb_unavailable", t.thumb_unavailable),
                 ("cannot_use_here", t.cannot_use_here),
                 ("dropped_pdfs_notice", t.dropped_pdfs_notice),
                 ("palette_hint", t.palette_hint),
@@ -2795,7 +2899,6 @@ mod tests {
                 ("output_heading", t.output_heading),
                 ("output_folder_heading", t.output_folder_heading),
                 ("choose_folder", t.choose_folder),
-                ("first_page_label", t.first_page_label),
                 ("try_again", t.try_again),
                 ("rotation_results_heading", t.rotation_results_heading),
                 ("col_page", t.col_page),
@@ -2808,6 +2911,36 @@ mod tests {
                 ("method_unchanged", t.method_unchanged),
                 ("method_failed", t.method_failed),
                 ("tesseract_missing", t.tesseract_missing),
+                ("pages_heading", t.pages_heading),
+                ("page_thumb_label", t.page_thumb_label),
+                ("choose_tool_heading", t.choose_tool_heading),
+                ("choose_tool_sub", t.choose_tool_sub),
+                ("settings_heading", t.settings_heading),
+                ("settings_language", t.settings_language),
+                ("settings_output_folder", t.settings_output_folder),
+                (
+                    "settings_output_folder_default",
+                    t.settings_output_folder_default,
+                ),
+                (
+                    "settings_use_input_folder",
+                    t.settings_use_input_folder,
+                ),
+                ("settings_update_channel", t.settings_update_channel),
+                ("settings_channel_stable", t.settings_channel_stable),
+                ("settings_channel_beta", t.settings_channel_beta),
+                ("settings_clear_recents", t.settings_clear_recents),
+                ("settings_recents_cleared", t.settings_recents_cleared),
+                ("settings_reset", t.settings_reset),
+                ("settings_tesseract", t.settings_tesseract),
+                ("settings_tesseract_found", t.settings_tesseract_found),
+                (
+                    "settings_tesseract_missing",
+                    t.settings_tesseract_missing,
+                ),
+                ("thumbs_rendered", t.thumbs_rendered),
+                ("thumbs_unavailable", t.thumbs_unavailable),
+                ("rotate_auto_expl", t.rotate_auto_expl),
             ]
         }
         for lang in ALL_LANGS {
@@ -2820,10 +2953,6 @@ mod tests {
         }
         // Spot-check the English row against the pre-M11f wording.
         let en = app_strings(Language::English);
-        assert_eq!(
-            en.settings_not_built,
-            "Settings is not built in this prototype."
-        );
         assert_eq!(
             en.job_still_running,
             "A job is still running — cancel it before leaving this page."
@@ -2839,9 +2968,19 @@ mod tests {
             "Cancelled — nothing was changed. Ready to run again."
         );
         assert_eq!(en.save_copy_as, "Saved a copy as \"{}\".");
+        // M15 spot-checks: the new strings' English wording.
+        assert_eq!(en.pages_heading, "Pages");
+        assert_eq!(en.page_thumb_label, "Page {}");
+        assert_eq!(en.settings_heading, "Settings");
+        assert_eq!(en.settings_channel_stable, "Stable");
+        assert_eq!(en.settings_channel_beta, "Beta");
         assert_eq!(
-            en.thumb_rendered,
-            "Thumbnail: first page, rendered through pdf-core (PDFium), {}x{} px."
+            en.thumbs_rendered,
+            "Page thumbnails: {} of {} pages, rendered through pdf-core (PDFium)."
+        );
+        assert_eq!(
+            en.rotate_auto_expl,
+            "Scans every page first to find its angle, then rotates all pages in one save."
         );
         assert_eq!(
             en.cannot_use_here,
@@ -2886,6 +3025,10 @@ mod tests {
                     continue;
                 }
                 if lang == Language::German && field == "percent_suffix" {
+                    continue;
+                }
+                // "Beta" is the same channel name in German.
+                if lang == Language::German && field == "settings_channel_beta" {
                     continue;
                 }
                 let other_value = fields(other)
@@ -3033,8 +3176,16 @@ mod tests {
             "Eine Kopie wurde als „x.pdf“ gespeichert."
         );
         assert_eq!(
-            thumb_rendered(Language::English, 100, 140),
-            "Thumbnail: first page, rendered through pdf-core (PDFium), 100x140 px."
+            thumbs_rendered(Language::English, 3, 4),
+            "Page thumbnails: 3 of 4 pages, rendered through pdf-core (PDFium)."
+        );
+        assert_eq!(
+            page_thumb_label(Language::German, 2),
+            "Seite 2"
+        );
+        assert_eq!(
+            choose_tool_heading(Language::English, "scan.pdf"),
+            "What do you want to do with \"scan.pdf\"?"
         );
         assert_eq!(
             cannot_use_here(Language::Arabic, "x.txt", "pdf"),

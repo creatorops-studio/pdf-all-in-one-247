@@ -71,6 +71,7 @@ use crate::document::{
     load_validated_document, open_and_validate, page_stored_rotation, set_page_rotation,
 };
 use crate::error::Error;
+use crate::process::no_window;
 use crate::render::{page_text_char_angles, render_page_rgba};
 
 /// Minimum Tesseract OSD confidence that rotates a page.
@@ -223,8 +224,10 @@ pub fn resolve_tesseract_binary() -> PathBuf {
 /// preflight failure: the job must fail before any page is
 /// processed, never silently write an unchanged file.
 pub fn tesseract_runs(binary: &Path) -> bool {
-    Command::new(binary)
-        .arg("--version")
+    // M15: no console window for the child (see `process::no_window`).
+    let mut cmd = Command::new(binary);
+    no_window(&mut cmd);
+    cmd.arg("--version")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -244,7 +247,10 @@ pub fn auto_rotate_preflight() -> Option<String> {
 
 impl OcrAdapter for TesseractCli {
     fn detect_orientation(&self, image_png: &Path) -> std::result::Result<Option<(u16, f32)>, String> {
-        let output = Command::new(&self.binary)
+        // M15: no console window for the child (see `process::no_window`).
+        let mut cmd = Command::new(&self.binary);
+        no_window(&mut cmd);
+        let output = cmd
             .arg(image_png)
             .arg("stdout")
             .arg("--psm")
@@ -308,6 +314,17 @@ pub fn auto_rotate(
 
 /// Auto-rotate with an injected OCR adapter (same contract as
 /// [`auto_rotate`]; the adapter is used for pages with no usable text).
+///
+/// M15 (boss point 3): two phases, not one page at a time.
+/// Phase 1 scans every page and fixes each page's rotation up front
+/// ([`detect_rotations_with_ocr`] — text vote, then Tesseract OSD for
+/// textless pages). Phase 2 applies ALL detected rotations in a single
+/// pass and writes the output once ([`apply_rotations`]). The old
+/// code detected a page and mutated the document inside the same
+/// per-page loop, so a long scan looked — and behaved — like
+/// rotating one page at a time; the result rows are identical, only
+/// the flow changed. Progress still reports after each scanned page,
+/// exactly as before, so existing progress assertions hold.
 pub fn auto_rotate_with_ocr(
     input: &Path,
     output: &Path,
@@ -315,9 +332,42 @@ pub fn auto_rotate_with_ocr(
     progress: &mut dyn FnMut(usize, usize),
     cancel: &AtomicBool,
 ) -> std::result::Result<Vec<PageRotationResult>, Error> {
+    let results = detect_rotations_with_ocr(input, ocr, progress, cancel)?;
+    apply_rotations(input, output, &results, cancel)?;
+    Ok(results)
+}
+
+/// Phase 1 of Auto-Rotate (M15): scan every page of `input` and
+/// decide its final rotation, WITHOUT writing any output file. The
+/// returned rows are the preset angles: the caller (or
+/// [`apply_rotations`]) applies them all at once afterwards.
+/// `progress` reports after each scanned page, `(done, total)`.
+/// A cancelled scan writes nothing and returns `Error::Cancelled`.
+pub fn detect_rotations(
+    input: &Path,
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<Vec<PageRotationResult>, Error> {
+    detect_rotations_with_ocr(
+        input,
+        &TesseractCli::with_binary(resolve_tesseract_binary()),
+        progress,
+        cancel,
+    )
+}
+
+/// Phase 1 with an injected OCR adapter (same contract as
+/// [`detect_rotations`]; the adapter is used for pages with no usable
+/// text).
+pub fn detect_rotations_with_ocr(
+    input: &Path,
+    ocr: &dyn OcrAdapter,
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<Vec<PageRotationResult>, Error> {
     let info = open_and_validate(input)?;
     let page_count = info.page_count as u32;
-    let mut doc = load_validated_document(input)?;
+    let doc = load_validated_document(input)?;
     let page_ids: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
     let mut results: Vec<PageRotationResult> = Vec::with_capacity(page_count as usize);
     for (number, page_id) in &page_ids {
@@ -325,12 +375,52 @@ pub fn auto_rotate_with_ocr(
             return Err(Error::Cancelled);
         }
         let stored = page_stored_rotation(&doc, *page_id);
-        let result = detect_page(input, &mut doc, *page_id, *number, stored, ocr);
-        results.push(result);
+        results.push(detect_page_rotation(input, *number, stored, ocr));
         progress(*number as usize, page_count as usize);
     }
-    doc.save(output).map_err(Error::Io)?;
     Ok(results)
+}
+
+/// Phase 2 of Auto-Rotate (M15): apply the preset `rotations`
+/// (one row per page, in page order, as returned by
+/// [`detect_rotations`]) to `input` and write `output` with a single
+/// `save`. Pages whose row is `Unchanged`/`Failed` keep their stored
+/// `/Rotate`; a stored value that is not a multiple of 90° is left
+/// alone, as in detection. A cancelled apply writes nothing.
+pub fn apply_rotations(
+    input: &Path,
+    output: &Path,
+    rotations: &[PageRotationResult],
+    cancel: &AtomicBool,
+) -> std::result::Result<(), Error> {
+    let info = open_and_validate(input)?;
+    if rotations.len() != info.page_count {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "rotation preset has {} rows for a {}-page document",
+                rotations.len(),
+                info.page_count
+            ),
+        )));
+    }
+    let mut doc = load_validated_document(input)?;
+    let page_ids: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
+    for ((number, page_id), row) in page_ids.iter().zip(rotations.iter()) {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
+        debug_assert_eq!(*number, row.page, "preset rows are in page order");
+        let stored_norm = page_stored_rotation(&doc, *page_id).rem_euclid(360) as u16;
+        if stored_norm % 90 != 0 {
+            continue;
+        }
+        if row.rotation != stored_norm {
+            set_page_rotation(&mut doc, *page_id, row.rotation as i64)?;
+        }
+    }
+    doc.save(output).map_err(Error::Io)?;
+    Ok(())
 }
 
 /// Outcome of the text-angle vote for one page.
@@ -344,13 +434,13 @@ enum TextVote {
     Tie,
 }
 
-/// Detect the rotation for one page and apply it to the document when
-/// a method answers. The page is left unchanged for `Unchanged` and
+/// Detect the rotation for one page (M15 phase 1): pure detection,
+/// the document is NOT touched here. The returned row already holds
+/// the final `/Rotate` the page should have; [`apply_rotations`]
+/// writes it. The page is left unchanged for `Unchanged` and
 /// `Failed` outcomes.
-fn detect_page(
+fn detect_page_rotation(
     input: &Path,
-    doc: &mut lopdf::Document,
-    page_id: ObjectId,
     number: u32,
     stored: i64,
     ocr: &dyn OcrAdapter,
@@ -382,7 +472,12 @@ fn detect_page(
             TextVote::Answer(displayed) => {
                 // θ = (360 − O) mod 360; final /Rotate EQUALS θ (rule 6).
                 let theta = (360 - displayed) % 360;
-                return apply_rotation(doc, page_id, number, stored_norm, theta, DetectionMethod::TextVote, None, failed);
+                return PageRotationResult {
+                    page: number,
+                    rotation: theta,
+                    confidence: None,
+                    method: DetectionMethod::TextVote,
+                };
             }
             TextVote::Tie => return unchanged(),
             TextVote::NoText => {} // Fall through to OSD.
@@ -408,46 +503,14 @@ fn detect_page(
                 // delta = (360 − O) mod 360 and the final stored value
                 // is (stored + delta) mod 360 (rule 8).
                 let delta = (360 - orientation) % 360;
-                let final_rotation = (stored_norm + delta) % 360;
-                apply_rotation(
-                    doc,
-                    page_id,
-                    number,
-                    stored_norm,
-                    final_rotation,
-                    DetectionMethod::Osd,
-                    Some(confidence),
-                    failed,
-                )
+                PageRotationResult {
+                    page: number,
+                    rotation: (stored_norm + delta) % 360,
+                    confidence: Some(confidence),
+                    method: DetectionMethod::Osd,
+                }
             }
         }
-    }
-}
-
-/// Set the page's `/Rotate` to `final_rotation` (when it differs from
-/// the stored value) and build the result. If writing the entry fails,
-/// the page is reported `Failed` unchanged.
-#[allow(clippy::too_many_arguments)]
-fn apply_rotation(
-    doc: &mut lopdf::Document,
-    page_id: ObjectId,
-    number: u32,
-    stored_norm: u16,
-    final_rotation: u16,
-    method: DetectionMethod,
-    confidence: Option<f32>,
-    failed: impl Fn() -> PageRotationResult,
-) -> PageRotationResult {
-    if final_rotation != stored_norm
-        && set_page_rotation(doc, page_id, final_rotation as i64).is_err()
-    {
-        return failed();
-    }
-    PageRotationResult {
-        page: number,
-        rotation: final_rotation,
-        confidence,
-        method,
     }
 }
 

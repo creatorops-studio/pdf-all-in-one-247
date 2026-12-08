@@ -167,8 +167,12 @@ pub fn open_with_default(path: &Path) -> std::io::Result<()> {
     let path_str = path.to_string_lossy().to_string();
     #[cfg(target_os = "windows")]
     {
+        // M15: `cmd /C start` spawns a console window of its own —
+        // hide it (CREATE_NO_WINDOW); the target app still opens.
+        use std::os::windows::process::CommandExt;
         std::process::Command::new("cmd")
             .args(["/C", "start", "", &path_str])
+            .creation_flags(0x0800_0000)
             .spawn()?;
     }
     #[cfg(target_os = "macos")]

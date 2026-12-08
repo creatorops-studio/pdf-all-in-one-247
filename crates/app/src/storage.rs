@@ -187,6 +187,90 @@ pub fn save(usage: &Usage) {
     save_to(usage, &usage_path());
 }
 
+/// Application settings (M15, boss point 5: Settings must work —
+/// spec/architecture-spec.md §7: interface language, default output
+/// folder, update channel, engine preferences, onboarding seen).
+/// Stored as plain local JSON next to `usage.json`
+/// (`settings.json`); no account, no identifier. Missing fields in
+/// an older file default, so the format can grow without migration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    /// Interface language code (`"en"`, `"ar"`, `"de"`); `None` =
+    /// English, the spec default (arch §6.1).
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Default output folder for runs; `None` = the input file's
+    /// folder (the §5.3 default). A per-run folder picked on a tool
+    /// page still wins over this for that run.
+    #[serde(default)]
+    pub default_output_dir: Option<PathBuf>,
+    /// Update channel: `"stable"` (default) or `"beta"`.
+    #[serde(default = "default_channel")]
+    pub update_channel: String,
+    /// Whether the first-run onboarding has been seen.
+    #[serde(default)]
+    pub onboarding_seen: bool,
+}
+
+fn default_channel() -> String {
+    "stable".to_string()
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            language: None,
+            default_output_dir: None,
+            update_channel: default_channel(),
+            onboarding_seen: false,
+        }
+    }
+}
+
+/// Path of the settings file: same directory as `usage.json`,
+/// named `settings.json`.
+pub fn settings_path() -> PathBuf {
+    usage_path().with_file_name("settings.json")
+}
+
+/// Load settings from `path`. A missing, unreadable, or corrupt file
+/// yields default settings — never an error, never a crash.
+pub fn load_settings_from(path: &Path) -> Settings {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Settings::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Load settings from the standard location.
+pub fn load_settings() -> Settings {
+    load_settings_from(&settings_path())
+}
+
+/// Save settings to `path`, atomically (temporary file + rename),
+/// creating parent directories as needed. Any failure is silent.
+pub fn save_settings_to(settings: &Settings, path: &Path) {
+    let Ok(text) = serde_json::to_string_pretty(settings) else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let tmp = parent.join(".settings.json.tmp");
+    if fs::write(&tmp, text).is_err() {
+        return;
+    }
+    let _ = fs::rename(&tmp, path);
+}
+
+/// Save settings to the standard location.
+pub fn save_settings(settings: &Settings) {
+    save_settings_to(settings, &settings_path());
+}
+
 impl Usage {
     /// Favourite tool ids, most-recent-first.
     pub fn favourite_ids(&self) -> &[String] {
@@ -362,5 +446,42 @@ mod tests {
         assert!(!usage.toggle_favourite("T-ORG-01"));
         assert!(!usage.is_favourite("T-ORG-01"));
         assert!(usage.favourites.is_empty());
+    }
+
+    #[test]
+    fn settings_save_load_round_trip() {
+        let dir = unique_temp_path("settings");
+        let path = dir.join("settings.json");
+        let mut settings = Settings::default();
+        settings.language = Some("de".to_string());
+        settings.default_output_dir = Some(PathBuf::from("/tmp/out"));
+        settings.update_channel = "beta".to_string();
+        settings.onboarding_seen = true;
+        save_settings_to(&settings, &path);
+
+        let loaded = load_settings_from(&path);
+        assert_eq!(loaded.language.as_deref(), Some("de"));
+        assert_eq!(
+            loaded.default_output_dir,
+            Some(PathBuf::from("/tmp/out"))
+        );
+        assert_eq!(loaded.update_channel, "beta");
+        assert!(loaded.onboarding_seen);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn settings_missing_or_corrupt_loads_default() {
+        let dir = unique_temp_path("settings-bad");
+        let path = dir.join("settings.json");
+        assert_eq!(load_settings_from(&path).update_channel, "stable");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "{ not json").unwrap();
+        let loaded = load_settings_from(&path);
+        assert_eq!(loaded.language, None);
+        assert_eq!(loaded.default_output_dir, None);
+        assert_eq!(loaded.update_channel, "stable");
+        assert!(!loaded.onboarding_seen);
+        fs::remove_dir_all(&dir).ok();
     }
 }

@@ -452,8 +452,13 @@ fn rotate_merged_table_fits_at_800x500() {
     // Every column's header and data cells must end left of the
     // central edge: at 640x400 the Method column ended at x=426..434
     // (central edge 320) and was hidden under the Options panel.
+    //
+    // M15: exact-label match, not contains — the all-pages thumbnail
+    // grid adds "Page 1".."Page 8" captions, a "Pages" heading and a
+    // "Page thumbnails: …" status line, all of which contain "Page"
+    // without being the rotation table's header.
     for label in ["Page", "File", "Final angle", "Confidence", "Method"] {
-        let nodes: Vec<_> = harness.get_all_by_label_contains(label).collect();
+        let nodes: Vec<_> = harness.query_all_by_label(label).collect();
         assert_eq!(nodes.len(), 1, "expected one header node for {label}");
         let r = nodes[0].rect();
         eprintln!(

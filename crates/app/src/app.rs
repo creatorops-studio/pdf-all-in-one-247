@@ -104,23 +104,37 @@ pub struct RunningJob {
     pub progress: f32,
 }
 
-/// Messages from the metadata worker threads (page counts, thumbnail).
+/// Messages from the metadata worker threads (page counts, thumbnails).
 enum MetaMsg {
     Pages {
         path: PathBuf,
         result: Result<usize, String>,
     },
-    Thumb {
+    /// One page thumbnail (M15): every page of every PDF input gets
+    /// its own thumbnail, rendered through pdf-core (PDFium) at
+    /// [`THUMB_DPI`]. `page` is 0-based.
+    PageThumb {
         path: PathBuf,
+        page: u32,
         result: Result<(u32, u32, Vec<u8>), String>,
     },
 }
+
+/// Thumbnail render resolution (M15): 48 dpi keeps a page preview
+/// small (~60–90 px wide) while text stays recognisable. Rendering
+/// happens on worker threads, so a many-page file never blocks the UI.
+pub const THUMB_DPI: f32 = 48.0;
 
 /// Which screen is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Home,
     Tool(&'static str),
+    /// M15: the real settings screen (boss point 5) — language,
+    /// default output folder, update channel, Tesseract status,
+    /// clear recent files, reset. Reached from the top-bar Settings
+    /// button; Back returns Home.
+    Settings,
 }
 
 /// Rects recorded during the last Home frame, for the above-the-fold
@@ -688,16 +702,30 @@ pub struct PdfApp {
     picker_rx: Option<Receiver<Option<Vec<PathBuf>>>>,
     /// Which tool the pending picker result belongs to.
     picker_tool: Option<&'static str>,
+    /// M15 (boss point 4): the pending picker was opened from the
+    /// Home drop zone, so its files must NOT silently land on a tool
+    /// page — they wait in `home_pending` until the user picks the
+    /// tool to use next.
+    picker_from_home: bool,
+    /// M15: files picked on Home, waiting for the user to choose the
+    /// tool to use next (the Home tool chooser). `None` = no pick
+    /// waiting.
+    home_pending: Option<Vec<PathBuf>>,
     /// Receiver for page-count / thumbnail worker threads.
     meta_rx: Option<Receiver<MetaMsg>>,
     /// Sender kept for the session so every metadata thread reports on
     /// the same channel.
     meta_tx: Option<std::sync::mpsc::Sender<MetaMsg>>,
-    /// Path the current thumbnail belongs to.
-    thumb_for: Option<PathBuf>,
-    /// Uploaded thumbnail texture for the first PDF on the current page.
-    thumb_texture: Option<egui::TextureHandle>,
-    /// Human-readable thumbnail state ("rendered from page 1", or why not).
+    /// M15: uploaded thumbnail textures, one per page of every PDF
+    /// input on the current tool page, keyed by (file path, 0-based
+    /// page index). Replaces the old single first-page texture: the
+    /// boss asked for thumbnails of ALL pages (iLovePDF-style grid).
+    page_thumbs: HashMap<(PathBuf, u32), egui::TextureHandle>,
+    /// M15: known page count per input file (filled from `MetaMsg::Pages`).
+    thumb_pages: HashMap<PathBuf, u32>,
+    /// M15: first thumbnail-render failure per input file, if any.
+    thumb_failed: HashMap<PathBuf, String>,
+    /// Human-readable thumbnail state ("N of M pages rendered", or why not).
     thumb_status: String,
     /// Command palette state.
     palette_open: bool,
@@ -759,6 +787,9 @@ pub struct PdfApp {
     output_dir: Option<PathBuf>,
     /// Receiver for the native folder picker (rfd, worker thread).
     folder_rx: Option<Receiver<Option<PathBuf>>>,
+    /// M15: the pending folder pick is for the Settings default
+    /// output folder (not the per-run folder of a tool page).
+    folder_pick_for_settings: bool,
     /// Receiver for the native save dialog (rfd, worker thread).
     save_as_rx: Option<Receiver<Option<PathBuf>>>,
     /// The result a pending Save-as dialog is saving a copy of.
@@ -772,6 +803,18 @@ pub struct PdfApp {
     /// Test hook (M7): when set, usage data is stored at this path
     /// instead of the real location, so tests stay hermetic.
     usage_path_override: Option<PathBuf>,
+    /// M15: persisted application settings (language, default output
+    /// folder, update channel — spec/architecture-spec.md §7). Loaded
+    /// from disk at startup, saved on every change.
+    settings: storage::Settings,
+    /// Test hook (M15): when set, settings are stored at this path
+    /// instead of the real location, so tests stay hermetic.
+    settings_path_override: Option<PathBuf>,
+    /// M15: cached Tesseract engine status for the Settings screen
+    /// (resolved path + whether `--version` exits 0). Refreshed in
+    /// `open_settings` only — the check spawns a child process, so
+    /// the screen must never run it once per frame.
+    settings_tesseract: Option<(PathBuf, bool)>,
     /// One-line notice shown on the current screen (stubs, refusals).
     notice: String,
     /// Interface language (spike C: English / Arabic / German).
@@ -798,6 +841,14 @@ impl Default for PdfApp {
         // missing or corrupt file loads as empty — never a crash.
         // Only registry-known ids enter the live favourites set.
         let usage = storage::load();
+        // M15: settings load the same way (§7). A stored language
+        // wins over the English default.
+        let settings = storage::load_settings();
+        let language = settings
+            .language
+            .as_deref()
+            .and_then(Language::from_flag)
+            .unwrap_or(Language::English);
         let favourites: HashSet<&'static str> = usage
             .favourites
             .iter()
@@ -811,10 +862,13 @@ impl Default for PdfApp {
             job: None,
             picker_rx: None,
             picker_tool: None,
+            picker_from_home: false,
+            home_pending: None,
             meta_rx: None,
             meta_tx: None,
-            thumb_for: None,
-            thumb_texture: None,
+            page_thumbs: HashMap::new(),
+            thumb_pages: HashMap::new(),
+            thumb_failed: HashMap::new(),
             thumb_status: String::new(),
             palette_open: false,
             palette_query: String::new(),
@@ -840,13 +894,17 @@ impl Default for PdfApp {
             output_name_edited: false,
             output_dir: None,
             folder_rx: None,
+            folder_pick_for_settings: false,
             save_as_rx: None,
             save_as_for: None,
             last_error: None,
             usage,
             usage_path_override: None,
+            settings,
+            settings_path_override: None,
+            settings_tesseract: None,
             notice: String::new(),
-            language: Language::English,
+            language,
             measure: LayoutMeasurements::default(),
             theme_applied: false,
             rotation_collapsed_files: HashSet::new(),
@@ -995,8 +1053,87 @@ impl PdfApp {
     /// current screen (ui-spec §8.1). Spike scaffolding: the real
     /// switcher (§8.1) lists all 12 languages by native name; here the
     /// top-bar button cycles EN → AR → DE.
+    ///
+    /// M15: the choice is persisted in Settings, so it survives a
+    /// restart (boss point 5 — Settings must work).
     pub fn set_language(&mut self, language: Language) {
         self.language = language;
+        self.settings.language = Some(language.code().to_string());
+        self.save_settings();
+    }
+
+    /// M15: open the settings screen.
+    pub fn open_settings(&mut self) {
+        self.screen = Screen::Settings;
+        self.palette_open = false;
+        self.notice.clear();
+        // Refresh the cached engine status once, here — never per
+        // frame (the check spawns a child process).
+        let bin = pdf_core::resolve_tesseract_binary();
+        let runs = pdf_core::tesseract_runs(&bin);
+        self.settings_tesseract = Some((bin, runs));
+    }
+
+    /// M15: persist settings now (to the test override path when one
+    /// is set).
+    fn save_settings(&self) {
+        match &self.settings_path_override {
+            Some(path) => storage::save_settings_to(&self.settings, path),
+            None => storage::save_settings(&self.settings),
+        }
+    }
+
+    /// Test hook (M15, tests only): store settings at `path` instead
+    /// of the real location, so tests stay hermetic and never touch
+    /// the user's real settings file.
+    pub fn use_test_settings(&mut self, path: PathBuf) {
+        self.settings_path_override = Some(path);
+        self.settings = storage::Settings::default();
+        self.language = Language::English;
+    }
+
+    /// M15: the persisted settings (language, default output folder,
+    /// update channel).
+    pub fn settings(&self) -> &storage::Settings {
+        &self.settings
+    }
+
+    /// M15: set the default output folder (Settings screen). Takes
+    /// effect on the next Run; a per-run folder picked on a tool page
+    /// still wins for that run. Persisted at once.
+    pub fn set_default_output_dir(&mut self, dir: Option<PathBuf>) {
+        self.settings.default_output_dir = dir;
+        self.save_settings();
+    }
+
+    /// M15: set the update channel (`"stable"` or `"beta"`).
+    /// Persisted at once. Anything else is ignored.
+    pub fn set_update_channel(&mut self, channel: &str) {
+        if channel == "stable" || channel == "beta" {
+            self.settings.update_channel = channel.to_string();
+            self.save_settings();
+        }
+    }
+
+    /// M15: clear the recent-files list (Settings screen). The
+    /// favourites and recently-used tools are untouched. Persisted at
+    /// once; the notice confirms it in the current language.
+    pub fn clear_recent_files(&mut self) {
+        self.usage.recent_files.clear();
+        self.save_usage();
+        self.notice = i18n::app_strings(self.language())
+            .settings_recents_cleared
+            .to_string();
+    }
+
+    /// M15: reset all settings to their defaults (Settings screen)
+    /// and apply them at once (language back to English, no default
+    /// output folder, stable channel). Persisted at once.
+    pub fn reset_settings(&mut self) {
+        self.settings = storage::Settings::default();
+        self.language = Language::English;
+        self.save_settings();
+        self.notice.clear();
     }
 
     /// Cycle EN → AR → DE → EN (top-bar button, spike scaffolding).
@@ -1041,14 +1178,29 @@ impl PdfApp {
         self.measure
     }
 
-    /// Whether a thumbnail texture has been uploaded for the current page.
+    /// Whether any page thumbnail texture has been uploaded for the
+    /// current tool page (M15: at least one page of one PDF rendered).
     pub fn thumbnail_ready(&self) -> bool {
-        self.thumb_texture.is_some()
+        !self.page_thumbs.is_empty()
     }
 
     /// Human-readable thumbnail state.
     pub fn thumbnail_status(&self) -> &str {
         &self.thumb_status
+    }
+
+    /// M15: how many page thumbnails are rendered for `path`.
+    pub fn page_thumb_count(&self, path: &Path) -> usize {
+        self.page_thumbs
+            .keys()
+            .filter(|(p, _)| p.as_path() == path)
+            .count()
+    }
+
+    /// M15: total pages known for `path` (`None` while the metadata
+    /// worker has not reported the page count yet).
+    pub fn thumb_page_total(&self, path: &Path) -> Option<u32> {
+        self.thumb_pages.get(path).copied()
     }
 
     /// Whether the command palette is open.
@@ -1150,16 +1302,27 @@ impl PdfApp {
     pub fn remove_file(&mut self, tool_id: &str, index: usize) {
         if let Some(list) = self.tool_files.get_mut(tool_id) {
             if index < list.len() {
-                list.remove(index);
+                let path = list.remove(index).path;
+                // M15: drop the removed file's thumbnails too, so a
+                // re-added file renders fresh and stale previews
+                // never show.
+                self.page_thumbs.retain(|(p, _), _| *p != path);
+                self.thumb_pages.remove(&path);
+                self.thumb_failed.remove(&path);
+                self.refresh_thumb_status();
             }
         }
         self.refresh_output_name(tool_id);
     }
 
-    /// The folder a run on `tool_id` writes to: the chosen folder, else
-    /// the first input's parent folder, else the home folder.
+    /// The folder a run on `tool_id` writes to: the folder picked on
+    /// the tool page, else the Settings default output folder (M15),
+    /// else the first input's parent folder, else the home folder.
     fn effective_output_dir(&self, tool_id: &str) -> PathBuf {
         if let Some(dir) = &self.output_dir {
+            return dir.clone();
+        }
+        if let Some(dir) = &self.settings.default_output_dir {
             return dir.clone();
         }
         if let Some(first) = self.files_for(tool_id).first() {
@@ -1259,10 +1422,9 @@ impl PdfApp {
         // must not leak onto this one.
         self.output_name.clear();
         self.output_name_edited = false;
-        // The thumbnail belongs to the previous page's first file.
-        self.thumb_texture = None;
-        self.thumb_status.clear();
-        self.thumb_for = None;
+        // The thumbnail cache is keyed by file path, so it survives
+        // a page change: the same file on another tool page reuses
+        // its rendered thumbnails instead of rendering again.
         // Passwords never leak across tool pages (M9g): clear the
         // Protect/Unlock fields whenever the page changes.
         self.protect_password.clear();
@@ -1719,17 +1881,25 @@ impl PdfApp {
         if let Some(rx) = &self.folder_rx {
             match rx.try_recv() {
                 Ok(Some(dir)) => {
-                    // Changing the folder only affects the next Run.
-                    self.output_dir = Some(dir);
+                    if self.folder_pick_for_settings {
+                        // M15: Settings default output folder.
+                        self.set_default_output_dir(Some(dir));
+                    } else {
+                        // Changing the folder only affects the next Run.
+                        self.output_dir = Some(dir);
+                    }
                     self.folder_rx = None;
+                    self.folder_pick_for_settings = false;
                 }
                 Ok(None) => {
                     // User cancelled the dialog — not an error.
                     self.folder_rx = None;
+                    self.folder_pick_for_settings = false;
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.folder_rx = None;
+                    self.folder_pick_for_settings = false;
                 }
             }
         }
@@ -1776,30 +1946,40 @@ impl PdfApp {
             match rx.try_recv() {
                 Ok(Some(paths)) => {
                     let tool_id = self.picker_tool.take().unwrap_or("T-ORG-01");
+                    let from_home = self.picker_from_home;
                     self.picker_rx = None;
-                    self.add_paths(tool_id, paths);
+                    self.picker_from_home = false;
+                    if from_home {
+                        // M15 (boss point 4): a Home pick does NOT
+                        // silently land on Merge — the files wait for
+                        // the user to choose the tool to use next.
+                        self.home_pick_completed(paths);
+                    } else {
+                        self.add_paths(tool_id, paths);
+                    }
                 }
                 Ok(None) => {
                     // User cancelled the dialog — not an error, nothing to do.
                     self.picker_rx = None;
                     self.picker_tool = None;
+                    self.picker_from_home = false;
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.picker_rx = None;
                     self.picker_tool = None;
+                    self.picker_from_home = false;
                 }
             }
         }
 
         // Page counts and thumbnails from worker threads.
         if let Some(rx) = &self.meta_rx {
-            let mut thumb_ready: Option<(u32, u32, Vec<u8>)> = None;
-            let mut thumb_failed: Option<String> = None;
             loop {
                 match rx.try_recv() {
                     Ok(MetaMsg::Pages { path, result }) => {
                         if let Ok(pages) = result {
+                            self.thumb_pages.insert(path.clone(), pages as u32);
                             for files in self.tool_files.values_mut() {
                                 for f in files.iter_mut() {
                                     if f.path == path {
@@ -1809,13 +1989,24 @@ impl PdfApp {
                             }
                         }
                     }
-                    Ok(MetaMsg::Thumb { path, result }) => {
-                        // Only the thumbnail for the current page's first
-                        // file is shown; a stale one is ignored.
-                        if self.thumb_for.as_deref() == Some(path.as_path()) {
-                            match result {
-                                Ok((w, h, rgba)) => thumb_ready = Some((w, h, rgba)),
-                                Err(e) => thumb_failed = Some(e),
+                    Ok(MetaMsg::PageThumb { path, page, result }) => {
+                        match result {
+                            Ok((w, h, rgba)) => {
+                                let image = egui::ColorImage::from_rgba_unmultiplied(
+                                    [w as usize, h as usize],
+                                    &rgba,
+                                );
+                                // The texture is uploaded before the
+                                // path moves into the map key.
+                                let texture = ctx.load_texture(
+                                    format!("thumb-{}-{page}", path.display()),
+                                    image,
+                                    egui::TextureOptions::default(),
+                                );
+                                self.page_thumbs.insert((path, page), texture);
+                            }
+                            Err(e) => {
+                                self.thumb_failed.entry(path).or_insert(e);
                             }
                         }
                     }
@@ -1826,15 +2017,45 @@ impl PdfApp {
                     }
                 }
             }
-            if let Some((w, h, rgba)) = thumb_ready {
-                let image =
-                    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                self.thumb_texture =
-                    Some(ctx.load_texture("thumb", image, egui::TextureOptions::default()));
-                self.thumb_status = i18n::thumb_rendered(self.language(), w, h);
-            } else if let Some(e) = thumb_failed {
-                self.thumb_status = i18n::thumb_unavailable(self.language(), &e);
+            self.refresh_thumb_status();
+        }
+    }
+
+    /// Rebuild the thumbnail status line for the current tool page
+    /// (M15): "N of M pages" across the page's PDF inputs, naming
+    /// the real render path (PDFium). Empty while nothing is known
+    /// yet; a render failure names the reason instead.
+    fn refresh_thumb_status(&mut self) {
+        let tool_id = match self.screen {
+            Screen::Tool(id) => id,
+            _ => {
+                self.thumb_status.clear();
+                return;
             }
+        };
+        let mut done = 0usize;
+        let mut total = 0usize;
+        for file in self.files_for(tool_id) {
+            if file.path.extension().is_some_and(|e| e == "pdf") {
+                done += self.page_thumb_count(&file.path);
+                total += self.thumb_pages.get(&file.path).copied().unwrap_or(0) as usize;
+            }
+        }
+        let lang = self.language();
+        if total == 0 {
+            if let Some(first) = self
+                .files_for(tool_id)
+                .iter()
+                .find(|f| f.path.extension().is_some_and(|e| e == "pdf"))
+            {
+                if let Some(err) = self.thumb_failed.get(&first.path) {
+                    self.thumb_status = i18n::thumbs_unavailable(lang, err);
+                    return;
+                }
+            }
+            self.thumb_status.clear();
+        } else {
+            self.thumb_status = i18n::thumbs_rendered(lang, done, total);
         }
     }
 
@@ -1880,14 +2101,16 @@ impl PdfApp {
                 }
             }
             let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            let is_first_pdf = files.is_empty() && ext == "pdf";
+            // M15: every PDF gets thumbnails for ALL its pages, not
+            // just the first file's first page.
+            let is_pdf = ext == "pdf";
             files.push(InputFile {
                 name,
                 path: path.clone(),
                 size_bytes,
                 pages: None,
             });
-            to_request.push((path, is_first_pdf));
+            to_request.push((path, is_pdf));
         }
         for (path, with_thumb) in to_request {
             self.request_metadata(path, with_thumb);
@@ -1906,8 +2129,13 @@ impl PdfApp {
     }
 
     /// Ask worker threads for a file's page count (through `pdf-core`),
-    /// and for the first PDF also a thumbnail bitmap (also through
+    /// and for a PDF also a thumbnail bitmap per page (also through
     /// `pdf-core` — the UI never decodes a PDF itself, §2.6).
+    ///
+    /// M15 (boss point 1): thumbnails cover EVERY page, not just the
+    /// first — the worker first counts the pages, then renders each
+    /// one at [`THUMB_DPI`] and reports it as a `PageThumb` message,
+    /// so previews appear progressively while the UI stays responsive.
     fn request_metadata(&mut self, path: PathBuf, with_thumb: bool) {
         if self.meta_tx.is_none() {
             let (tx, rx) = channel::<MetaMsg>();
@@ -1917,25 +2145,29 @@ impl PdfApp {
         let Some(tx) = self.meta_tx.clone() else {
             return;
         };
-        if with_thumb {
-            self.thumb_for = Some(path.clone());
-        }
-        let tx_pages = tx.clone();
+        let is_pdf = path.extension().is_some_and(|e| e == "pdf");
+        let render_thumbs = with_thumb && is_pdf;
         thread::spawn(move || {
             let pages = pdf_core::render::page_count(&path).map_err(|e| e.to_string());
-            let path_for_thumb = path.clone();
-            let _ = tx_pages.send(MetaMsg::Pages {
-                path,
+            let total = pages.as_ref().ok().copied().unwrap_or(0);
+            let _ = tx.send(MetaMsg::Pages {
+                path: path.clone(),
                 result: pages,
             });
-            if with_thumb {
-                let thumb = pdf_core::render::render_page_rgba(&path_for_thumb, 0, 72.0)
-                    .map(|bm| (bm.width, bm.height, bm.rgba))
-                    .map_err(|e| e.to_string());
-                let _ = tx.send(MetaMsg::Thumb {
-                    path: path_for_thumb,
-                    result: thumb,
-                });
+            if render_thumbs {
+                for page in 0..total {
+                    let result = pdf_core::render::render_page_rgba(&path, page as u32, THUMB_DPI)
+                        .map(|bm| (bm.width, bm.height, bm.rgba))
+                        .map_err(|e| e.to_string());
+                    let done = tx.send(MetaMsg::PageThumb {
+                        path: path.clone(),
+                        page: page as u32,
+                        result,
+                    });
+                    if done.is_err() {
+                        break;
+                    }
+                }
             }
         });
     }
@@ -1952,6 +2184,117 @@ impl PdfApp {
             accepted_extensions(tool_id),
         ));
         self.picker_tool = Some(tool_id);
+        self.picker_from_home = false;
+    }
+
+    /// M15 (boss point 4): open the picker from the Home drop zone.
+    /// The filter accepts PDFs and images (the chooser afterwards
+    /// offers only the tools that can use the picked file type), and
+    /// the result waits in `home_pending` until the user picks the
+    /// tool to use next — it never silently lands on Merge.
+    fn open_picker_from_home(&mut self) {
+        if self.picker_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.picker_rx = Some(dialogs::pick_files_async_in(
+            self.language(),
+            vec![
+                "pdf", "jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic", "gif",
+            ],
+        ));
+        self.picker_tool = None;
+        self.picker_from_home = true;
+    }
+
+    /// M15: a Home pick completed — hold the files for the tool
+    /// chooser instead of adding them anywhere. Files no tool can
+    /// use are refused with the usual notice and never held.
+    pub fn home_pick_completed(&mut self, paths: Vec<PathBuf>) {
+        let usable: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|p| {
+                let ext = p
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                registry::TOOLS
+                    .iter()
+                    .any(|t| t.input_types.contains(&ext.as_str()))
+            })
+            .collect();
+        if usable.is_empty() {
+            self.notice = i18n::cannot_use_here(
+                self.language(),
+                "file",
+                &"pdf, jpg, png",
+            );
+            self.home_pending = None;
+        } else {
+            self.home_pending = Some(usable);
+            self.notice.clear();
+        }
+    }
+
+    /// M15: files picked on Home, waiting for the tool choice (`None`
+    /// = no pick waiting).
+    pub fn home_pending_files(&self) -> Option<&[PathBuf]> {
+        self.home_pending.as_deref()
+    }
+
+    /// M15: tools the Home chooser offers for the pending pick —
+    /// every tool that accepts at least one pending file's type, in
+    /// registry order. Empty when no pick is waiting.
+    pub fn home_chooser_tools(&self) -> Vec<&'static registry::Tool> {
+        let Some(pending) = &self.home_pending else {
+            return Vec::new();
+        };
+        let exts: Vec<String> = pending
+            .iter()
+            .map(|p| {
+                p.extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                    .unwrap_or_default()
+            })
+            .collect();
+        registry::TOOLS
+            .iter()
+            .filter(|t| {
+                exts.iter()
+                    .any(|e| t.input_types.contains(&e.as_str()))
+            })
+            .collect()
+    }
+
+    /// M15: carry the pending Home pick into `tool_id` and open that
+    /// tool page with the files already added. Returns `false` when
+    /// there is no pending pick or the tool cannot use the files.
+    pub fn choose_tool_for_home_pick(&mut self, tool_id: &'static str) -> bool {
+        let Some(pending) = self.home_pending.take() else {
+            return false;
+        };
+        let accepted = accepted_extensions(tool_id);
+        let usable: Vec<PathBuf> = pending
+            .into_iter()
+            .filter(|p| {
+                let ext = p
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                accepted.iter().any(|a| *a == ext)
+            })
+            .collect();
+        if usable.is_empty() {
+            return false;
+        }
+        self.open_tool(tool_id);
+        self.add_paths(tool_id, usable);
+        true
+    }
+
+    /// M15: dismiss a pending Home pick without choosing a tool.
+    pub fn cancel_home_pick(&mut self) {
+        self.home_pending = None;
+        self.notice.clear();
     }
 
     /// Open the native folder picker (rfd async, worker thread) for the
@@ -1961,6 +2304,17 @@ impl PdfApp {
             return; // A picker is already open.
         }
         self.folder_rx = Some(dialogs::pick_folder_async());
+        self.folder_pick_for_settings = false;
+    }
+
+    /// M15: open the folder picker for the Settings default output
+    /// folder (the result lands in Settings, not in a tool page).
+    fn open_settings_folder_picker(&mut self) {
+        if self.folder_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.folder_rx = Some(dialogs::pick_folder_async());
+        self.folder_pick_for_settings = true;
     }
 
     /// Start a Save-as flow for a result: open the native save dialog
@@ -2013,6 +2367,9 @@ impl PdfApp {
             Screen::Tool(tool_id) => {
                 self.add_paths(tool_id, dropped);
             }
+            // A drop on Settings does nothing: files belong on a
+            // tool page, and the Settings screen has no file list.
+            Screen::Settings => {}
         }
     }
 
@@ -2094,12 +2451,11 @@ impl PdfApp {
                     }
                     self.measure.search_rect = Some(resp.rect);
                     // Right (left in RTL): settings + language (§4.1).
-                    // Settings is a stub in the prototype; the language
-                    // button cycles EN → AR → DE (spike scaffolding).
+                    // M15: Settings is a real screen now (boss point
+                    // 5) — the button opens it; the language button
+                    // cycles EN → AR → DE (spike scaffolding).
                     if ui.button(t.settings).clicked() {
-                        self.notice = i18n::app_strings(self.language())
-                            .settings_not_built
-                            .to_string();
+                        self.open_settings();
                     }
                     let lang_label = self.language().button_label();
                     if ui.button(lang_label).clicked() {
@@ -2318,6 +2674,10 @@ impl PdfApp {
         let lang_label = self.language().button_label();
         let (middle, _tool) = match self.screen {
             Screen::Home => (i18n::status_home(lang, registry::TOOLS.len()), None),
+            Screen::Settings => (
+                i18n::app_strings(lang).settings_heading.to_string(),
+                None,
+            ),
             Screen::Tool(tool_id) => {
                 // The tool name is localised (M11f).
                 let tool_name = i18n::tool_display(lang, tool_id)
@@ -2374,6 +2734,144 @@ impl PdfApp {
         self.measure.status_bar_rect = Some(resp.response.rect);
     }
 
+    /// Settings screen (M15, boss point 5 — spec/architecture-spec.md
+    /// §7). Every control here works and applies at once: the
+    /// language switches immediately and is remembered, the default
+    /// output folder is used by the next Run, the update channel is
+    /// stored, recent files can be cleared, and Reset restores the
+    /// defaults. All of it is persisted in `settings.json`.
+    fn show_settings(&mut self, ui: &mut egui::Ui) {
+        let t = self.t();
+        let rtl = self.is_rtl();
+        let lang = self.language();
+        let at = i18n::app_strings(lang);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
+                    left: 14,
+                    right: 14,
+                    top: 12,
+                    bottom: 8,
+                }),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut go_home = false;
+                    self.rtl_row(ui, |ui| {
+                        if ui.button(t.back_home).clicked() {
+                            go_home = true;
+                        }
+                    });
+                    if go_home {
+                        self.go_home();
+                    }
+                    section_heading_size(ui, rtl, at.settings_heading, 19.0);
+                    ui.separator();
+
+                    // Language: the current language's button is
+                    // disabled; picking another applies at once and
+                    // is remembered across restarts.
+                    aligned_label(ui, rtl, at.settings_language);
+                    let mut new_lang: Option<Language> = None;
+                    ui.horizontal(|ui| {
+                        for l in [Language::English, Language::Arabic, Language::German] {
+                            if ui
+                                .add_enabled(l != lang, egui::Button::new(l.native_name()))
+                                .clicked()
+                            {
+                                new_lang = Some(l);
+                            }
+                        }
+                    });
+                    if let Some(l) = new_lang {
+                        self.set_language(l);
+                    }
+                    ui.add_space(8.0);
+
+                    // Default output folder: the next Run writes
+                    // there unless a tool page picks another folder
+                    // for that run.
+                    aligned_label(ui, rtl, at.settings_output_folder);
+                    let folder_label = self
+                        .settings
+                        .default_output_dir
+                        .as_ref()
+                        .map(|d| d.display().to_string())
+                        .unwrap_or_else(|| at.settings_output_folder_default.to_string());
+                    ui.label(folder_label);
+                    ui.horizontal(|ui| {
+                        if ui.button(at.choose_folder).clicked() {
+                            self.open_settings_folder_picker();
+                        }
+                        if self.settings.default_output_dir.is_some()
+                            && ui.button(at.settings_use_input_folder).clicked()
+                        {
+                            // Clearing the default restores the §5.3
+                            // behaviour (the input file's folder).
+                            self.set_default_output_dir(None);
+                        }
+                    });
+                    ui.add_space(8.0);
+
+                    // Update channel.
+                    aligned_label(ui, rtl, at.settings_update_channel);
+                    let channel = self.settings.update_channel.clone();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                channel != "stable",
+                                egui::Button::new(at.settings_channel_stable),
+                            )
+                            .clicked()
+                        {
+                            self.set_update_channel("stable");
+                        }
+                        if ui
+                            .add_enabled(
+                                channel != "beta",
+                                egui::Button::new(at.settings_channel_beta),
+                            )
+                            .clicked()
+                        {
+                            self.set_update_channel("beta");
+                        }
+                    });
+                    ui.add_space(8.0);
+
+                    // Tesseract engine status (read-only, cached on
+                    // open): where the bundled engine was found, or
+                    // that it is missing.
+                    aligned_label(ui, rtl, at.settings_tesseract);
+                    match &self.settings_tesseract {
+                        Some((bin, true)) => {
+                            ui.label(i18n::settings_tesseract_found(
+                                lang,
+                                &bin.display().to_string(),
+                            ));
+                        }
+                        _ => {
+                            ui.label(at.settings_tesseract_missing);
+                        }
+                    }
+                    ui.add_space(8.0);
+
+                    // Recent files + reset.
+                    ui.horizontal(|ui| {
+                        if ui.button(at.settings_clear_recents).clicked() {
+                            self.clear_recent_files();
+                        }
+                        if ui.button(at.settings_reset).clicked() {
+                            self.reset_settings();
+                        }
+                    });
+                    if !self.notice.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(&self.notice);
+                    }
+                });
+            });
+    }
+
     fn show_home(&mut self, ui: &mut egui::Ui) {
         // Spike C: Home renders from the language table; in RTL the
         // Most Popular grid is mirrored by reversing the card order
@@ -2426,6 +2924,7 @@ impl PdfApp {
         let t = self.t();
         let rtl = self.is_rtl();
         let lang = self.language();
+        let at = i18n::app_strings(lang);
         ui.set_width(ui.available_width());
 
         // Hero drop zone (§4.2): mockup `.drop` — 120 px tall,
@@ -2479,9 +2978,58 @@ impl PdfApp {
         }
         self.measure.drop_zone_rect = Some(zone_rect);
         if zone_resp.clicked() || browse_clicked {
-            self.open_picker("T-ORG-01");
+            // M15 (boss point 4): the Home pick opens the tool
+            // chooser afterwards — the files are never silently
+            // dropped onto Merge.
+            self.open_picker_from_home();
         }
         ui.add_space(10.0);
+
+        // M15: the Home tool chooser — after a Home pick, the user
+        // picks the tool to use next, and the file is carried over
+        // into it. The panel sits above the task chips so it is
+        // visible without scrolling.
+        if let Some(pending) = self.home_pending.clone() {
+            let first_name = pending
+                .first()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let more = pending.len().saturating_sub(1);
+            let heading = if more == 0 {
+                i18n::choose_tool_heading(lang, &first_name)
+            } else {
+                format!(
+                    "{} (+{} more)",
+                    i18n::choose_tool_heading(lang, &first_name),
+                    more
+                )
+            };
+            section_heading(ui, rtl, &heading);
+            aligned_label(ui, rtl, at.choose_tool_sub);
+            let tools = self.home_chooser_tools();
+            let mut chosen: Option<&'static str> = None;
+            let mut cancel_pick = false;
+            ui.horizontal_wrapped(|ui| {
+                for tool in tools {
+                    let (name, _) = i18n::tool_display(lang, tool.id)
+                        .map(|(n, o)| (n.to_string(), o.to_string()))
+                        .unwrap_or_else(|| (tool.name.to_string(), tool.one_line.to_string()));
+                    if ui.button(name).clicked() {
+                        chosen = Some(tool.id);
+                    }
+                }
+                if ui.button(t.cancel).clicked() {
+                    cancel_pick = true;
+                }
+            });
+            if let Some(tool_id) = chosen {
+                self.choose_tool_for_home_pick(tool_id);
+            } else if cancel_pick {
+                self.cancel_home_pick();
+            }
+            ui.add_space(10.0);
+        }
 
         // "I want to…" task chips (§4.3): task language, fixed six.
         // In RTL the row flips (§8.3) so the first chip sits
@@ -2959,6 +3507,13 @@ impl PdfApp {
                     // M9g: Auto-Rotate, or a manual quarter-turn.
                     ui.radio_value(&mut self.rotate_auto, true, at.rotate_auto);
                     ui.radio_value(&mut self.rotate_auto, false, at.rotate_manual);
+                    if self.rotate_auto {
+                        // M15 (boss point 3): the flow is scan-first
+                        // (every page's angle is detected up front),
+                        // then one save applies all rotations — say so
+                        // on the page, so the batch flow is visible.
+                        aligned_label(ui, rtl, at.rotate_auto_expl);
+                    }
                     if !self.rotate_auto {
                         ui.add_space(4.0);
                         ui.radio_value(
@@ -3447,13 +4002,40 @@ impl PdfApp {
             });
         }
 
-        // Thumbnail of the first PDF, rendered through pdf-core.
-        if let Some(tex) = &self.thumb_texture {
+        // Page thumbnails (M15, boss point 1): EVERY page of every
+        // PDF on this page, iLovePDF-style — a grid of small previews
+        // with the page number under each, grouped under the file
+        // name. Previews arrive progressively from the worker threads
+        // (see `request_metadata`); a page whose render is still in
+        // flight simply has no cell yet. The old single "first page"
+        // preview is gone: the boss asked for all pages.
+        let pdf_files: Vec<&InputFile> = files
+            .iter()
+            .filter(|f| f.path.extension().is_some_and(|e| e == "pdf"))
+            .collect();
+        if !pdf_files.is_empty() {
             ui.add_space(8.0);
-            ui.label(at.first_page_label);
-            let size = tex.size_vec2();
-            let scale = (220.0 / size.x).min(300.0 / size.y).min(1.0);
-            ui.image((tex.id(), size * scale));
+            section_heading(ui, rtl, at.pages_heading);
+            for file in &pdf_files {
+                aligned_label(ui, rtl, &file.name);
+                let total = self.thumb_pages.get(&file.path).copied().unwrap_or(0);
+                ui.horizontal_wrapped(|ui| {
+                    for page in 0..total {
+                        if let Some(tex) = self.page_thumbs.get(&(file.path.clone(), page)) {
+                            let size = tex.size_vec2();
+                            let width = 72.0;
+                            let height = size.y * (width / size.x);
+                            ui.vertical(|ui| {
+                                ui.image((tex.id(), egui::vec2(width, height)));
+                                ui.label(i18n::page_thumb_label(lang, page + 1));
+                            });
+                        }
+                    }
+                });
+            }
+            if !self.thumb_status.is_empty() {
+                ui.label(&self.thumb_status);
+            }
         }
 
         if !self.notice.is_empty() {
@@ -3767,6 +4349,7 @@ impl eframe::App for PdfApp {
         match self.screen {
             Screen::Home => self.show_home(ui),
             Screen::Tool(tool_id) => self.show_tool_page(ui, tool_id),
+            Screen::Settings => self.show_settings(ui),
         }
         self.show_palette(&ctx);
     }

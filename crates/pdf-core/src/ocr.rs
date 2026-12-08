@@ -83,6 +83,7 @@ use crate::document::load_validated_document;
 use crate::error::{Error, PdfCoreError};
 use crate::export::map_render_error;
 use crate::pages::PageSelection;
+use crate::process::no_window;
 use crate::render::{page_text, render_page_rgba};
 
 /// Default recognition resolution: 300 dpi, the standard OCR
@@ -162,7 +163,10 @@ struct OcrWord {
 /// not a document language). An empty list means tesseract is not
 /// installed or reported no languages.
 pub fn available_languages(binary: &Path) -> Vec<String> {
-    let Ok(output) = Command::new(binary).arg("--list-langs").output() else {
+    // M15: no console window for the child (see `process::no_window`).
+    let mut cmd = Command::new(binary);
+    no_window(&mut cmd);
+    let Ok(output) = cmd.arg("--list-langs").output() else {
         return Vec::new();
     };
     if !output.status.success() {
@@ -196,7 +200,10 @@ fn preflight(options: &OcrOptions) -> std::result::Result<Vec<String>, Error> {
             detail: "no OCR language was picked".to_string(),
         });
     }
-    let version = Command::new(&options.tesseract_binary)
+    // M15: no console window for the child (see `process::no_window`).
+    let mut version_cmd = Command::new(&options.tesseract_binary);
+    no_window(&mut version_cmd);
+    let version = version_cmd
         .arg("--version")
         .output()
         .map_err(|e| Error::EngineUnavailable {
@@ -609,7 +616,10 @@ fn recognize_page(
     languages: &[String],
     png_path: &Path,
 ) -> std::result::Result<RecognizeOutcome, Error> {
-    let output = Command::new(&options.tesseract_binary)
+    // M15: no console window for the child (see `process::no_window`).
+    let mut cmd = Command::new(&options.tesseract_binary);
+    no_window(&mut cmd);
+    let output = cmd
         .arg(png_path)
         .arg("stdout")
         .arg("--psm")

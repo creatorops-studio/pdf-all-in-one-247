@@ -45,6 +45,7 @@ pub mod export;
 pub mod ocr;
 pub mod organize;
 pub mod pages;
+pub mod process;
 pub mod render;
 pub mod security;
 pub mod text;
@@ -59,9 +60,9 @@ pub use pages::{
 
 /// M8 public API: Auto-Rotate (T-ORG-09 rules 5–13).
 pub use auto_rotate::{
-    DetectionMethod, OcrAdapter, PageRotationResult, TesseractCli,
-    TESSERACT_MISSING_MESSAGE, auto_rotate, auto_rotate_preflight,
-    auto_rotate_with_ocr, resolve_tesseract_binary, tesseract_runs,
+    DetectionMethod, OcrAdapter, PageRotationResult, TesseractCli, TESSERACT_MISSING_MESSAGE,
+    apply_rotations, auto_rotate, auto_rotate_preflight, auto_rotate_with_ocr,
+    detect_rotations, detect_rotations_with_ocr, resolve_tesseract_binary, tesseract_runs,
 };
 
 /// M9 public API: Organize Pages (T-ORG-03/04/05/06/07/08).
