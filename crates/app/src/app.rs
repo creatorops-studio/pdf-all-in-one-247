@@ -147,6 +147,82 @@ pub enum Screen {
     Settings,
 }
 
+/// Split mode picked in the M17 Split panel (T-ORG-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitModeUi {
+    /// Custom page ranges, one output file per range — or one file
+    /// for all ranges when the merge toggle is on.
+    #[default]
+    Ranges,
+    /// Consecutive chunks of N pages.
+    Fixed,
+    /// One output file per page.
+    EveryPage,
+    /// Greedy chunks by maximum output file size.
+    MaxSize,
+}
+
+/// Unit of the M17 Split maximum-size field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitSizeUnit {
+    /// Kilobytes (1024 bytes).
+    #[default]
+    Kb,
+    /// Megabytes (1024 * 1024 bytes).
+    Mb,
+}
+
+impl SplitSizeUnit {
+    /// Short label shown in the unit picker (language-neutral, like
+    /// the "dpi" suffix).
+    pub fn label(self) -> &'static str {
+        match self {
+            SplitSizeUnit::Kb => "KB",
+            SplitSizeUnit::Mb => "MB",
+        }
+    }
+
+    /// The byte limit for a (possibly fractional) value in this unit.
+    /// A non-positive or non-finite value maps to 0, which the panel
+    /// validation rejects before any run.
+    pub fn bytes(self, value: f64) -> u64 {
+        if !value.is_finite() || value <= 0.0 {
+            return 0;
+        }
+        let per_unit: f64 = match self {
+            SplitSizeUnit::Kb => 1024.0,
+            SplitSizeUnit::Mb => 1024.0 * 1024.0,
+        };
+        (value * per_unit).round().clamp(0.0, u64::MAX as f64) as u64
+    }
+}
+
+/// One entry of the M17 page editor working list (T-ORG-03/04).
+#[derive(Debug, Clone, PartialEq)]
+pub enum OrganizeEditorEntry {
+    /// A page of an input file, with extra quarter-turns clockwise
+    /// to apply at run time (0 = unchanged; 1 = 90°; accumulated
+    /// per Rotate click, mod 4).
+    Page {
+        path: PathBuf,
+        page: u32,
+        turns: i16,
+    },
+    /// A blank page of an explicit size in points.
+    Blank { width_pt: f32, height_pt: f32 },
+}
+
+/// One editor action collected while drawing the M17 page editor
+/// grid, applied after the grid (the grid borrows the entry list).
+enum OrgAction {
+    Select(usize),
+    Rotate(usize),
+    Duplicate(usize),
+    Delete(usize),
+    MoveUp(usize),
+    MoveDown(usize),
+}
+
 /// Rects recorded during the last Home frame, for the above-the-fold
 /// check (ui-spec §4.9) and the kittest test.
 #[derive(Debug, Clone, Copy, Default)]
@@ -928,6 +1004,48 @@ pub struct PdfApp {
     /// process. `start_run` re-checks live as the second line of
     /// defence.
     rotate_tesseract_available: Option<bool>,
+    /// Split (T-ORG-02) option state (M17). `split_ranges` is the
+    /// user-defined list of ranges (one output file per range, or
+    /// one file for all of them when `split_merge_ranges` is on);
+    /// `split_range_input` is the typing buffer for the next range.
+    /// `split_ranges_touched` records that the user defined ranges
+    /// themselves — until then the spec default (one range covering
+    /// all pages) is applied once the page count is known.
+    split_mode_ui: SplitModeUi,
+    split_ranges: Vec<(u32, u32)>,
+    split_range_input: String,
+    split_range_error: Option<String>,
+    split_ranges_touched: bool,
+    split_merge_ranges: bool,
+    split_fixed_text: String,
+    split_max_size_text: String,
+    split_max_size_unit: SplitSizeUnit,
+    split_compress_each: bool,
+    /// Cached Split validation for the current panel state
+    /// (`split_error` blocks the run; `split_unselected` is the
+    /// warning list). Recomputed by `refresh_split_state` only when
+    /// the mode, ranges, numbers, unit or first file's page count
+    /// changes — the check reads the file, so never per frame.
+    split_error: Option<String>,
+    split_unselected: Vec<u32>,
+    split_state_key: (
+        SplitModeUi,
+        Vec<(u32, u32)>,
+        String,
+        String,
+        SplitSizeUnit,
+        Option<u32>,
+    ),
+    /// Organize editor (T-ORG-03/04, M17): the working page list
+    /// the editor grid shows and the run builds from. `organize_tool`
+    /// + `organize_files_key` record which tool page and file list
+    /// the entries were synced from; `organize_undo` is the undo
+    /// stack (snapshots before each mutation, spec T-ORG-03 rule 8).
+    organize_entries: Vec<OrganizeEditorEntry>,
+    organize_selected: Option<usize>,
+    organize_undo: Vec<Vec<OrganizeEditorEntry>>,
+    organize_files_key: Vec<PathBuf>,
+    organize_tool: Option<&'static str>,
     /// Output file name field, pre-filled with a sensible default (§5.3).
     output_name: String,
     /// Whether the user has typed a custom output name. A user-edited
@@ -1043,6 +1161,31 @@ impl Default for PdfApp {
             rotate_auto: false,
             rotate_amount: pdf_core::Rotation::Cw90,
             rotate_tesseract_available: None,
+            split_mode_ui: SplitModeUi::default(),
+            split_ranges: Vec::new(),
+            split_range_input: String::new(),
+            split_range_error: None,
+            split_ranges_touched: false,
+            split_merge_ranges: false,
+            split_fixed_text: "1".to_string(),
+            split_max_size_text: "1".to_string(),
+            split_max_size_unit: SplitSizeUnit::Mb,
+            split_compress_each: false,
+            split_error: None,
+            split_unselected: Vec::new(),
+            split_state_key: (
+                SplitModeUi::default(),
+                Vec::new(),
+                String::new(),
+                String::new(),
+                SplitSizeUnit::default(),
+                None,
+            ),
+            organize_entries: Vec::new(),
+            organize_selected: None,
+            organize_undo: Vec::new(),
+            organize_files_key: Vec::new(),
+            organize_tool: None,
             output_name: String::new(),
             output_name_edited: false,
             output_dir: None,
@@ -1134,6 +1277,41 @@ fn aligned_label(ui: &mut egui::Ui, rtl: bool, text: &str) {
     ui.with_layout(egui::Layout::top_down(align), |ui| {
         ui.label(text);
     });
+}
+
+/// Format a page list compactly for a warning label (M17): runs of
+/// consecutive pages collapse to `a-b`, singles stay bare —
+/// `[4, 5, 6, 9]` becomes `"4-6, 9"`. Long lists are cut after 12
+/// groups with `, ...` so the label never grows without bound.
+fn format_page_list(pages: &[u32]) -> String {
+    let mut groups: Vec<String> = Vec::new();
+    let mut run: Option<(u32, u32)> = None;
+    for page in pages {
+        match run {
+            Some((start, end)) if *page == end + 1 => run = Some((start, *page)),
+            Some((start, end)) => {
+                groups.push(if start == end {
+                    format!("{start}")
+                } else {
+                    format!("{start}-{end}")
+                });
+                run = Some((*page, *page));
+            }
+            None => run = Some((*page, *page)),
+        }
+    }
+    if let Some((start, end)) = run {
+        groups.push(if start == end {
+            format!("{start}")
+        } else {
+            format!("{start}-{end}")
+        });
+    }
+    if groups.len() > 12 {
+        groups.truncate(12);
+        groups.push("...".to_string());
+    }
+    groups.join(", ")
 }
 
 impl PdfApp {
@@ -1465,6 +1643,473 @@ impl PdfApp {
         self.compress_smaller = smaller;
     }
 
+    /// Split (M17): the first input's known page count, from the
+    /// metadata worker (`thumb_pages`), if it has arrived.
+    fn split_page_count(&self, tool_id: &str) -> Option<u32> {
+        self.files_for(tool_id)
+            .first()
+            .and_then(|f| self.thumb_pages.get(&f.path).copied())
+    }
+
+    /// Split (M17): resolve the panel state to the engine mode.
+    /// Callers must have checked `split_error` first (via
+    /// `refresh_split_state` / `options_ready` / `start_run`) — an
+    /// invalid fixed count falls back to 1 and an invalid size to 0
+    /// here rather than panicking.
+    fn resolve_split_mode(&self) -> pdf_core::SplitMode {
+        match self.split_mode_ui {
+            SplitModeUi::Ranges => {
+                if self.split_merge_ranges {
+                    pdf_core::SplitMode::RangesMerged(self.split_ranges.clone())
+                } else {
+                    pdf_core::SplitMode::Ranges(self.split_ranges.clone())
+                }
+            }
+            SplitModeUi::Fixed => {
+                pdf_core::SplitMode::FixedCount(self.split_fixed_text.trim().parse().unwrap_or(1))
+            }
+            SplitModeUi::EveryPage => pdf_core::SplitMode::EveryPage,
+            SplitModeUi::MaxSize => {
+                let value: f64 = self.split_max_size_text.trim().parse().unwrap_or(0.0);
+                pdf_core::SplitMode::MaxSizeBytes(self.split_max_size_unit.bytes(value))
+            }
+        }
+    }
+
+    /// Split (M17): refresh the cached validation (`split_error`)
+    /// and unselected-pages warning (`split_unselected`) for the
+    /// current panel state. Only recomputes when the mode, ranges,
+    /// numbers, unit or first file's page count changed — the check
+    /// reads the file, so it must never run once per frame. Called
+    /// from `show_tool_page` (before the Run button is drawn) and
+    /// from `start_run` (second line of defence for direct callers).
+    fn refresh_split_state(&mut self, tool_id: &str) {
+        let lang = self.language();
+        let at = i18n::app_strings(lang);
+        let page_count = self.split_page_count(tool_id);
+        // Spec default (§T-ORG-02): one range covering all pages,
+        // applied once the page count is known and the user has not
+        // defined ranges of their own.
+        if self.split_mode_ui == SplitModeUi::Ranges
+            && self.split_ranges.is_empty()
+            && !self.split_ranges_touched
+        {
+            if let Some(n) = page_count {
+                self.split_ranges = vec![(1, n)];
+                self.split_ranges_touched = true;
+            }
+        }
+        let key = (
+            self.split_mode_ui,
+            self.split_ranges.clone(),
+            self.split_fixed_text.clone(),
+            self.split_max_size_text.clone(),
+            self.split_max_size_unit,
+            page_count,
+        );
+        if key == self.split_state_key {
+            return;
+        }
+        self.split_state_key = key;
+        match self.split_mode_ui {
+            SplitModeUi::Ranges => {
+                if self.split_ranges.is_empty() {
+                    self.split_error = Some(at.split_no_ranges.to_string());
+                    self.split_unselected.clear();
+                } else if let Some(path) = self.files_for(tool_id).first().map(|f| f.path.clone()) {
+                    let mode = pdf_core::SplitMode::Ranges(self.split_ranges.clone());
+                    match pdf_core::split_plan(&path, &mode) {
+                        Ok(_) => {
+                            self.split_error = None;
+                            self.split_unselected =
+                                pdf_core::split_unselected_pages(&path, &mode).unwrap_or_default();
+                        }
+                        Err(e) => {
+                            self.split_error = Some(format!("{e}"));
+                            self.split_unselected.clear();
+                        }
+                    }
+                } else {
+                    self.split_error = None;
+                    self.split_unselected.clear();
+                }
+            }
+            SplitModeUi::Fixed => {
+                let n: Option<usize> = self.split_fixed_text.trim().parse().ok();
+                if n.is_none_or(|n| n == 0) {
+                    self.split_error = Some(at.split_invalid_fixed.to_string());
+                } else {
+                    self.split_error = None;
+                }
+                self.split_unselected.clear();
+            }
+            SplitModeUi::EveryPage => {
+                self.split_error = None;
+                self.split_unselected.clear();
+            }
+            SplitModeUi::MaxSize => {
+                let value: Option<f64> = self.split_max_size_text.trim().parse().ok();
+                let bytes = value
+                    .map(|v| self.split_max_size_unit.bytes(v))
+                    .unwrap_or(0);
+                if value.is_none_or(|v| v <= 0.0 || !v.is_finite()) || bytes == 0 {
+                    self.split_error = Some(at.split_invalid_max_size.to_string());
+                } else {
+                    self.split_error = None;
+                }
+                self.split_unselected.clear();
+            }
+        }
+    }
+
+    /// Split (M17): parse the range input field and append its
+    /// ranges to the list. Bounds and overlap are checked against
+    /// the whole candidate list through the engine planner when a
+    /// file is present (so the message names the offending ranges);
+    /// with no file yet only the overlap check is possible. A
+    /// failure leaves the list unchanged and reports the reason in
+    /// `split_range_error`, shown under the input field.
+    pub fn split_add_range(&mut self, tool_id: &str) {
+        let input = self.split_range_input.trim().to_string();
+        match pdf_core::PageSelection::parse(&input) {
+            Err(message) => {
+                self.split_range_error = Some(message);
+            }
+            Ok(pdf_core::PageSelection::All) => {
+                self.split_range_error = Some(
+                    i18n::app_strings(self.language())
+                        .split_no_ranges
+                        .to_string(),
+                );
+            }
+            Ok(pdf_core::PageSelection::Ranges(new_ranges)) => {
+                let mut candidate = self.split_ranges.clone();
+                candidate.extend(new_ranges);
+                let mut accepted = true;
+                if let Some(path) = self.files_for(tool_id).first().map(|f| f.path.clone()) {
+                    if let Err(e) =
+                        pdf_core::split_plan(&path, &pdf_core::SplitMode::Ranges(candidate.clone()))
+                    {
+                        self.split_range_error = Some(format!("{e}"));
+                        accepted = false;
+                    }
+                } else {
+                    for (i, (start, end)) in candidate.iter().enumerate() {
+                        for (other_start, other_end) in candidate.iter().take(i) {
+                            if start <= other_end && other_start <= end {
+                                self.split_range_error = Some(format!(
+                                    "ranges {other_start}-{other_end} and {start}-{end} overlap"
+                                ));
+                                accepted = false;
+                            }
+                        }
+                    }
+                }
+                if accepted {
+                    self.split_ranges = candidate;
+                    self.split_ranges_touched = true;
+                    self.split_range_input.clear();
+                    self.split_range_error = None;
+                }
+            }
+        }
+    }
+
+    /// Split (M17): remove one range from the list (the per-range
+    /// "x" control). Removing the last range leaves the list empty,
+    /// which disables the run until a range is added again.
+    pub fn split_remove_range(&mut self, index: usize) {
+        if index < self.split_ranges.len() {
+            self.split_ranges.remove(index);
+            self.split_ranges_touched = true;
+        }
+    }
+
+    /// Test hook (M17): set the Split panel state the way typing in
+    /// the panel would, so kittest can drive a run end to end.
+    pub fn set_split_options_for_test(
+        &mut self,
+        mode: SplitModeUi,
+        ranges: Vec<(u32, u32)>,
+        merge_ranges: bool,
+        fixed_text: &str,
+        max_size_text: &str,
+        max_size_unit: SplitSizeUnit,
+        compress_each: bool,
+    ) {
+        self.split_mode_ui = mode;
+        self.split_ranges = ranges;
+        self.split_ranges_touched = true;
+        self.split_merge_ranges = merge_ranges;
+        self.split_fixed_text = fixed_text.to_string();
+        self.split_max_size_text = max_size_text.to_string();
+        self.split_max_size_unit = max_size_unit;
+        self.split_compress_each = compress_each;
+        self.split_range_input.clear();
+        self.split_range_error = None;
+    }
+
+    /// Test hook (M17): the current Split range list.
+    pub fn split_ranges_for_test(&self) -> &[(u32, u32)] {
+        &self.split_ranges
+    }
+
+    /// Test hook (M17): the current unselected-pages warning.
+    pub fn split_unselected_for_test(&self) -> &[u32] {
+        &self.split_unselected
+    }
+
+    /// Organize editor (M17): the identity working list for `files`
+    /// — every page of every file, in order, unchanged. A file that
+    /// cannot be opened contributes no pages here; the runner still
+    /// fails the run naming it.
+    fn organize_identity_entries(files: &[PathBuf]) -> Vec<OrganizeEditorEntry> {
+        let mut entries = Vec::new();
+        for path in files {
+            if let Ok(info) = pdf_core::open_and_validate(path) {
+                for page in 1..=info.page_count {
+                    entries.push(OrganizeEditorEntry::Page {
+                        path: path.clone(),
+                        page: page as u32,
+                        turns: 0,
+                    });
+                }
+            }
+        }
+        entries
+    }
+
+    /// Organize editor (M17): reconcile the working list with the
+    /// current files of `tool_id`. A different tool page (or the
+    /// first open) rebuilds the identity list; otherwise new files
+    /// append their pages at the end (spec T-ORG-03 rule 7) and
+    /// removed files drop their entries, while blanks and edits to
+    /// surviving pages are kept. Cheap when nothing changed.
+    pub fn sync_organize_editor(&mut self, tool_id: &'static str) {
+        let files: Vec<PathBuf> = self
+            .files_for(tool_id)
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        if self.organize_tool != Some(tool_id) {
+            self.organize_tool = Some(tool_id);
+            self.organize_files_key = files.clone();
+            self.organize_entries = Self::organize_identity_entries(&files);
+            self.organize_selected = None;
+            self.organize_undo.clear();
+            return;
+        }
+        if self.organize_files_key == files {
+            return;
+        }
+        self.organize_entries.retain(|entry| match entry {
+            OrganizeEditorEntry::Page { path, .. } => files.contains(path),
+            OrganizeEditorEntry::Blank { .. } => true,
+        });
+        for path in &files {
+            if !self.organize_files_key.contains(path) {
+                self.organize_entries
+                    .extend(Self::organize_identity_entries(std::slice::from_ref(path)));
+            }
+        }
+        self.clamp_organize_selection();
+        self.organize_files_key = files;
+    }
+
+    /// Push a snapshot for undo (spec T-ORG-03 rule 8: every
+    /// operation can be undone, step by step, until the run starts).
+    /// The stack is capped so a long session cannot grow it without
+    /// bound.
+    fn push_organize_undo(&mut self) {
+        self.organize_undo.push(self.organize_entries.clone());
+        if self.organize_undo.len() > 50 {
+            self.organize_undo.remove(0);
+        }
+    }
+
+    /// Keep the selection pointing at a live entry (after a delete
+    /// or an undo that shortened the list).
+    fn clamp_organize_selection(&mut self) {
+        if let Some(selected) = self.organize_selected {
+            if self.organize_entries.is_empty() || selected >= self.organize_entries.len() {
+                self.organize_selected = None;
+            }
+        }
+    }
+
+    /// Rotate one entry 90° clockwise per click (M17). Rotations
+    /// accumulate in quarter-turn steps (spec T-ORG-03 rule 5).
+    /// Blank entries have no source page to rotate and ignore it.
+    pub fn organize_rotate_entry(&mut self, index: usize) {
+        if !matches!(
+            self.organize_entries.get(index),
+            Some(OrganizeEditorEntry::Page { .. })
+        ) {
+            return;
+        }
+        self.push_organize_undo();
+        if let Some(OrganizeEditorEntry::Page { turns, .. }) = self.organize_entries.get_mut(index)
+        {
+            *turns = (*turns + 1).rem_euclid(4);
+        }
+    }
+
+    /// Duplicate one entry: the copy lands immediately after the
+    /// original (spec T-ORG-03 rule 4, T-ORG-04 rule 3).
+    pub fn organize_duplicate_entry(&mut self, index: usize) {
+        let Some(entry) = self.organize_entries.get(index).cloned() else {
+            return;
+        };
+        self.push_organize_undo();
+        self.organize_entries.insert(index + 1, entry);
+    }
+
+    /// Delete one entry from the working list. Deleting the last
+    /// entry disables the run (spec T-ORG-03 rule 10) — see
+    /// `options_ready`.
+    pub fn organize_delete_entry(&mut self, index: usize) {
+        if index >= self.organize_entries.len() {
+            return;
+        }
+        self.push_organize_undo();
+        self.organize_entries.remove(index);
+        self.clamp_organize_selection();
+    }
+
+    /// Move one entry to final index `to` (its position in the
+    /// list after the move). The ^/v buttons call this with
+    /// `to = index - 1` / `index + 1`; a drag-and-drop onto a cell
+    /// calls it with that cell's index. The selection follows the
+    /// moved entry, and entries between the two positions shift by
+    /// one to fill the gap.
+    pub fn organize_move_entry(&mut self, from: usize, to: usize) {
+        if from >= self.organize_entries.len() || to >= self.organize_entries.len() || from == to {
+            return;
+        }
+        self.push_organize_undo();
+        let entry = self.organize_entries.remove(from);
+        self.organize_entries.insert(to, entry);
+        if let Some(selected) = self.organize_selected {
+            self.organize_selected = Some(if selected == from {
+                to
+            } else if from < selected && selected <= to {
+                selected - 1
+            } else if to <= selected && selected < from {
+                selected + 1
+            } else {
+                selected
+            });
+        }
+    }
+
+    /// Insert a blank page after `index` (or at the end when
+    /// `None`), the size of the page it follows (spec T-ORG-07
+    /// vector 1) — or A4 when there is no page to copy. The new
+    /// blank page becomes the selection.
+    pub fn organize_insert_blank_after(&mut self, index: Option<usize>) {
+        let size: (f32, f32) = match index.and_then(|i| self.organize_entries.get(i)) {
+            Some(OrganizeEditorEntry::Page { path, page, .. }) => {
+                pdf_core::page_size_pt(path, *page).unwrap_or((595.0, 842.0))
+            }
+            Some(OrganizeEditorEntry::Blank {
+                width_pt,
+                height_pt,
+            }) => (*width_pt, *height_pt),
+            None => self
+                .organize_entries
+                .iter()
+                .find_map(|entry| match entry {
+                    OrganizeEditorEntry::Page { path, page, .. } => Some((path.clone(), *page)),
+                    OrganizeEditorEntry::Blank { .. } => None,
+                })
+                .and_then(|(path, page)| pdf_core::page_size_pt(&path, page).ok())
+                .unwrap_or((595.0, 842.0)),
+        };
+        let at = index
+            .map(|i| i + 1)
+            .unwrap_or(self.organize_entries.len())
+            .min(self.organize_entries.len());
+        self.push_organize_undo();
+        self.organize_entries.insert(
+            at,
+            OrganizeEditorEntry::Blank {
+                width_pt: size.0,
+                height_pt: size.1,
+            },
+        );
+        self.organize_selected = Some(at);
+    }
+
+    /// Undo the last editor operation (spec T-ORG-03 rule 8).
+    /// Returns `false` when there is nothing to undo.
+    pub fn organize_undo(&mut self) -> bool {
+        let Some(previous) = self.organize_undo.pop() else {
+            return false;
+        };
+        self.organize_entries = previous;
+        self.clamp_organize_selection();
+        true
+    }
+
+    /// Restore the identity working list for the current files.
+    pub fn organize_reset(&mut self, tool_id: &str) {
+        self.push_organize_undo();
+        let files: Vec<PathBuf> = self
+            .files_for(tool_id)
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        self.organize_entries = Self::organize_identity_entries(&files);
+        self.organize_selected = None;
+    }
+
+    /// Build the engine plan for the current working list, or
+    /// `None` when the list is empty (the run stays disabled then —
+    /// spec T-ORG-03 rule 10). File indices follow the current file
+    /// list, so a file removed mid-session never leaks into a plan.
+    pub fn organize_plan(&self, tool_id: &str) -> Option<pdf_core::OrganizePlan> {
+        if self.organize_entries.is_empty() {
+            return None;
+        }
+        let files: Vec<PathBuf> = self
+            .files_for(tool_id)
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
+        let mut main = Vec::with_capacity(self.organize_entries.len());
+        for entry in &self.organize_entries {
+            match entry {
+                OrganizeEditorEntry::Page { path, page, turns } => {
+                    let file = files.iter().position(|p| p == path)?;
+                    main.push(pdf_core::OrganizeEntry::rotated_page(file, *page, *turns));
+                }
+                OrganizeEditorEntry::Blank {
+                    width_pt,
+                    height_pt,
+                } => {
+                    main.push(pdf_core::OrganizeEntry::Blank {
+                        width_pt: *width_pt,
+                        height_pt: *height_pt,
+                    });
+                }
+            }
+        }
+        Some(pdf_core::OrganizePlan {
+            main,
+            extracts: Vec::new(),
+        })
+    }
+
+    /// Test hook (M17): the current editor working list.
+    pub fn organize_entries_for_test(&self) -> &[OrganizeEditorEntry] {
+        &self.organize_entries
+    }
+
+    /// Test hook (M17): the selected editor entry, if any.
+    pub fn organize_selected_for_test(&self) -> Option<usize> {
+        self.organize_selected
+    }
+
     /// Test hook (M7, tests only): store usage data at `path` instead
     /// of the real location, and reset in-memory usage to empty, so
     /// tests are hermetic and never touch the user's real usage file.
@@ -1738,6 +2383,26 @@ impl PdfApp {
                 return false;
             }
         }
+        // M17 (second line of defence — the button is already
+        // disabled by `options_ready`, but direct callers bypass
+        // it): Split must have a valid panel state, and Organize
+        // must have a non-empty working list.
+        if tool_id == "T-ORG-02" {
+            self.refresh_split_state(tool_id);
+            if let Some(reason) = &self.split_error {
+                self.notice = reason.clone();
+                return false;
+            }
+        }
+        if matches!(tool_id, "T-ORG-03" | "T-ORG-04") {
+            self.sync_organize_editor(tool_id);
+            if self.organize_entries.is_empty() {
+                self.notice = i18n::app_strings(self.language())
+                    .organize_all_deleted
+                    .to_string();
+                return false;
+            }
+        }
         let protect = if tool_id == "T-SEC-01" {
             Some(job::ProtectRequest {
                 password: std::mem::take(&mut self.protect_password),
@@ -1783,14 +2448,17 @@ impl PdfApp {
             output_dir,
             output_name,
             blank_separator: self.merge_blank_separator,
-            // M8: the runner owns the per-tool options until the M9
-            // options panels exist. An empty range list means "all
-            // pages" for every merge input; `None` split means the
-            // spec default (one range, all pages). Split ranges and
-            // the Organize plan editor are still panel-less in M9g
-            // (see CHANGELOG) — the tools run on their defaults.
+            // M17: the Split panel feeds the runner now (ranges /
+            // fixed / every page / max size, plus the per-part
+            // compress toggle); the Organize editor feeds the plan.
+            // Before M17 both ran on their defaults (a full copy).
             merge_ranges: Vec::new(),
-            split_mode: None,
+            split_mode: if tool_id == "T-ORG-02" {
+                Some(self.resolve_split_mode())
+            } else {
+                None
+            },
+            split_compress: tool_id == "T-ORG-02" && self.split_compress_each,
             rotate: if tool_id == "T-ORG-09" {
                 Some(if self.rotate_auto {
                     job::RotateRequest::Auto
@@ -1803,7 +2471,11 @@ impl PdfApp {
             } else {
                 None
             },
-            organize: None,
+            organize: if matches!(tool_id, "T-ORG-03" | "T-ORG-04") {
+                self.organize_plan(tool_id)
+            } else {
+                None
+            },
             // M9g: the PDF-to-Images panel supplies resolution (and
             // JPEG quality for JPG); PDF to Text has no panel and
             // runs on all pages.
@@ -1858,6 +2530,12 @@ impl PdfApp {
     /// M11c A3 adds one more blocker: Auto-Rotate without Tesseract.
     /// The check reads the value cached in `open_tool`, never a
     /// live process spawn — this runs every frame.
+    ///
+    /// M17 adds two more blockers: Split with an invalid panel
+    /// state (no ranges, a bad fixed count, a bad max size — the
+    /// cached `split_error`, refreshed in `show_tool_page` before
+    /// this is read) and Organize with an empty working list (spec
+    /// T-ORG-03 rule 10).
     fn options_ready(&self, tool_id: &str) -> Option<String> {
         // The reason is shown beside the Run button, so it is in the
         // interface language (M11f). The Tesseract message repeats
@@ -1883,6 +2561,14 @@ impl PdfApp {
             "T-ORG-09" => {
                 if self.rotate_auto && self.rotate_tesseract_available == Some(false) {
                     Some(i18n::app_strings(lang).tesseract_missing.to_string())
+                } else {
+                    None
+                }
+            }
+            "T-ORG-02" => self.split_error.clone(),
+            "T-ORG-03" | "T-ORG-04" => {
+                if self.organize_entries.is_empty() {
+                    Some(i18n::app_strings(lang).organize_all_deleted.to_string())
                 } else {
                     None
                 }
@@ -3685,6 +4371,15 @@ impl PdfApp {
             .map(|(n, o)| (n.to_string(), o.to_string()))
             .unwrap_or_else(|| (tool.name.to_string(), tool.one_line.to_string()));
         let run_label = i18n::run_label(lang, tool_id).unwrap_or(tool.run_label);
+        // M17: refresh the Split validation and sync the Organize
+        // editor BEFORE the panel draws and the action bar reads
+        // `options_ready` — both are cached, so this is cheap when
+        // nothing changed.
+        if tool_id == "T-ORG-02" {
+            self.refresh_split_state(tool_id);
+        } else if matches!(tool_id, "T-ORG-03" | "T-ORG-04") {
+            self.sync_organize_editor(tool_id);
+        }
 
         // Options panel, ~300 px (§5.3). In RTL it sits on the LEFT
         // (ui-spec §8.3: "the position of the primary action button"
@@ -3792,9 +4487,13 @@ impl PdfApp {
                     // `options_ready`). Password fields never show
                     // their contents.
                     aligned_label(ui, rtl, at.new_password);
-                    ui.add(egui::TextEdit::singleline(&mut self.protect_password).password(true));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.protect_password).password(true),
+                        );
                     aligned_label(ui, rtl, at.confirm_password);
-                    ui.add(egui::TextEdit::singleline(&mut self.protect_confirm).password(true));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.protect_confirm).password(true),
+                        );
                     if !self.protect_confirm.is_empty()
                         && self.protect_password != self.protect_confirm
                     {
@@ -3802,7 +4501,8 @@ impl PdfApp {
                     }
                     aligned_label(ui, rtl, at.permissions_password);
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.protect_owner_password).password(true),
+                            egui::TextEdit::singleline(&mut self.protect_owner_password)
+                                .password(true),
                     );
                     aligned_label(ui, rtl, at.current_password_if_protected);
                     ui.add(
@@ -3825,7 +4525,9 @@ impl PdfApp {
                     // M9g: the password gates the run (see
                     // `options_ready`).
                     aligned_label(ui, rtl, at.current_password);
-                    ui.add(egui::TextEdit::singleline(&mut self.unlock_password).password(true));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.unlock_password).password(true),
+                        );
                 }
                 "T-OCR-01" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
@@ -3859,6 +4561,109 @@ impl PdfApp {
                         }
                     }
                 }
+                    "T-ORG-02" => {
+                        option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                        // M17: the Split panel — range / fixed / every
+                        // page / max size, plus the per-part compress
+                        // toggle. The ranges list is the definition of
+                        // the result: pages in no range appear in no
+                        // output, and the panel warns about them (a
+                        // deliberate change from spec §T-ORG-02 behavior
+                        // 6, which says the tool does not warn).
+                        ui.radio_value(
+                            &mut self.split_mode_ui,
+                            SplitModeUi::Ranges,
+                            at.split_mode_ranges,
+                        );
+                        if self.split_mode_ui == SplitModeUi::Ranges {
+                            aligned_label(ui, rtl, at.split_range_label);
+                            let mut add_range = false;
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .text_edit_singleline(&mut self.split_range_input)
+                                    .changed()
+                                {
+                                    // Typing a new range clears the last
+                                    // add error.
+                                    self.split_range_error = None;
+                                }
+                                if ui.button(at.split_range_add).clicked() {
+                                    add_range = true;
+                                }
+                            });
+                            if add_range {
+                                self.split_add_range(tool_id);
+                            }
+                            let mut remove_range: Option<usize> = None;
+                            for (i, (start, end)) in self.split_ranges.clone().iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    let label = if start == end {
+                                        format!("{start}")
+                                    } else {
+                                        format!("{start}-{end}")
+                                    };
+                                    ui.label(label);
+                                    if ui.button("x").clicked() {
+                                        remove_range = Some(i);
+                                    }
+                                });
+                            }
+                            if let Some(i) = remove_range {
+                                self.split_remove_range(i);
+                            }
+                            if let Some(err) = self.split_range_error.clone() {
+                                aligned_label(ui, rtl, &err);
+                            }
+                            if !self.split_unselected.is_empty() {
+                                let list = format_page_list(&self.split_unselected);
+                                aligned_label(ui, rtl, &i18n::split_unselected(lang, &list));
+                            }
+                            ui.checkbox(&mut self.split_merge_ranges, at.split_merge_ranges);
+                        }
+                        ui.radio_value(
+                            &mut self.split_mode_ui,
+                            SplitModeUi::Fixed,
+                            at.split_mode_fixed,
+                        );
+                        if self.split_mode_ui == SplitModeUi::Fixed {
+                            aligned_label(ui, rtl, at.split_fixed_label);
+                            ui.text_edit_singleline(&mut self.split_fixed_text);
+                        }
+                        ui.radio_value(
+                            &mut self.split_mode_ui,
+                            SplitModeUi::EveryPage,
+                            at.split_mode_every,
+                        );
+                        ui.radio_value(
+                            &mut self.split_mode_ui,
+                            SplitModeUi::MaxSize,
+                            at.split_mode_max_size,
+                        );
+                        if self.split_mode_ui == SplitModeUi::MaxSize {
+                            aligned_label(ui, rtl, at.split_max_size_label);
+                            ui.horizontal(|ui| {
+                                ui.text_edit_singleline(&mut self.split_max_size_text);
+                                egui::ComboBox::from_id_salt("split_max_size_unit")
+                                    .selected_text(self.split_max_size_unit.label())
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut self.split_max_size_unit,
+                                            SplitSizeUnit::Kb,
+                                            "KB",
+                                        );
+                                        ui.selectable_value(
+                                            &mut self.split_max_size_unit,
+                                            SplitSizeUnit::Mb,
+                                            "MB",
+                                        );
+                                    });
+                            });
+                        }
+                        ui.checkbox(&mut self.split_compress_each, at.split_compress);
+                        if let Some(err) = self.split_error.clone() {
+                            aligned_label(ui, rtl, &err);
+                        }
+                    }
                 _ => {
                     aligned_label(ui, rtl, t.no_options);
                 }
@@ -4020,7 +4825,12 @@ impl PdfApp {
                 });
             }
         });
-        paint_band_divider(ui.painter(), action_resp.response.rect, BandEdge::Top, self.palette().band_border);
+        paint_band_divider(
+            ui.painter(),
+            action_resp.response.rect,
+            BandEdge::Top,
+            self.palette().band_border,
+        );
 
         // M12 (mockup `.toolmain` padding 12 px 14 px): same side/top
         // margins as the Home central panel.
@@ -4038,6 +4848,210 @@ impl PdfApp {
                     self.tool_central(ui, tool_id);
                 });
             });
+    }
+
+    /// M17 page editor for T-ORG-03/04: the working page list as a
+    /// thumbnail grid with per-page Rotate / Duplicate / Delete and
+    /// ^/v move buttons, drag-and-drop reorder, and an Insert-blank /
+    /// Undo / Reset toolbar. The plain view-only grid below is used
+    /// by every other tool.
+    ///
+    /// The drag source is the thumbnail image only: the page-number
+    /// button and the action buttons sit outside it, so they stay
+    /// clickable (a drag sense never reports clicks, and its
+    /// interact rect would cover anything inside it). A drag also
+    /// selects the dragged page, so Insert-blank lands after it.
+    fn show_organize_editor(&mut self, ui: &mut egui::Ui, tool_id: &'static str) {
+        let lang = self.language();
+        let at = i18n::app_strings(lang);
+        let rtl = self.is_rtl();
+        self.sync_organize_editor(tool_id);
+        ui.add_space(8.0);
+        section_heading(ui, rtl, at.organize_editor_heading);
+        aligned_label(ui, rtl, at.organize_editor_expl);
+        let mut insert_blank = false;
+        let mut undo = false;
+        let mut reset = false;
+        ui.horizontal(|ui| {
+            if ui.button(at.organize_insert_blank).clicked() {
+                insert_blank = true;
+            }
+            if ui
+                .add_enabled(
+                    !self.organize_undo.is_empty(),
+                    egui::Button::new(at.organize_undo),
+                )
+                .clicked()
+            {
+                undo = true;
+            }
+            if ui.button(at.organize_reset).clicked() {
+                reset = true;
+            }
+        });
+        if insert_blank {
+            self.organize_insert_blank_after(self.organize_selected);
+        }
+        if undo {
+            self.organize_undo();
+        }
+        if reset {
+            self.organize_reset(tool_id);
+        }
+        if self.organize_entries.is_empty() {
+            aligned_label(ui, rtl, at.organize_all_deleted);
+            return;
+        }
+        let total = self.organize_entries.len();
+        let gap = 6.0;
+        let cols = ((ui.available_width() + gap) / (THUMB_DISPLAY_WIDTH + gap))
+            .floor()
+            .max(1.0) as usize;
+        // Borrow the thumbnail cache + entries immutably for the grid
+        // body; actions are collected and applied after the grid.
+        let thumbs = &self.page_thumbs;
+        let entries = &self.organize_entries;
+        let selected = self.organize_selected;
+        let palette = *self.palette();
+        let mut actions: Vec<OrgAction> = Vec::new();
+        let mut drops: Vec<(usize, usize)> = Vec::new();
+        egui::Grid::new(format!("org_editor_{tool_id}"))
+            .num_columns(cols)
+            .spacing([gap, 8.0])
+            .show(ui, |ui| {
+                for (i, entry) in entries.iter().enumerate() {
+                    let frame = if selected == Some(i) {
+                        egui::Frame::new()
+                            .fill(palette.panel)
+                            .stroke(egui::Stroke::new(2.0, ACCENT))
+                            .corner_radius(8.0)
+                            .inner_margin(egui::Margin::same(4))
+                    } else {
+                        egui::Frame::new()
+                            .fill(palette.panel)
+                            .stroke(egui::Stroke::new(1.0, palette.border))
+                            .corner_radius(8.0)
+                            .inner_margin(egui::Margin::same(4))
+                    };
+                    let (_, dropped) = ui.dnd_drop_zone(frame, |ui| {
+                        ui.vertical(|ui| {
+                            let drag = ui.dnd_drag_source(
+                                egui::Id::unique(("org-drag", tool_id, i)),
+                                i,
+                                |ui| {
+                                    ui.vertical(|ui| match entry {
+                                        OrganizeEditorEntry::Page { path, page, .. } => {
+                                            if let Some(tex) = thumbs.get(&(path.clone(), page - 1))
+                                            {
+                                                let size = tex.size_vec2();
+                                                let width = THUMB_DISPLAY_WIDTH;
+                                                let height = size.y * (width / size.x);
+                                                ui.image((tex.id(), egui::vec2(width, height)));
+                                            } else {
+                                                // Still rendering:
+                                                // hold the cell's
+                                                // place so the grid
+                                                // does not shift.
+                                                let _ = ui.allocate_exact_size(
+                                                    egui::vec2(THUMB_DISPLAY_WIDTH, 170.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                            }
+                                        }
+                                        OrganizeEditorEntry::Blank { .. } => {
+                                            let (rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(THUMB_DISPLAY_WIDTH, 170.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().rect_stroke(
+                                                rect,
+                                                3.0,
+                                                egui::Stroke::new(1.0, palette.border),
+                                                egui::StrokeKind::Middle,
+                                            );
+                                        }
+                                    })
+                                },
+                            );
+                            if drag.response.drag_started() {
+                                actions.push(OrgAction::Select(i));
+                            }
+                            // The page-number button selects the
+                            // entry (for Insert-blank); rotations
+                            // accumulate in the label.
+                            let label = match entry {
+                                OrganizeEditorEntry::Page { page, turns, .. } => {
+                                    let mut label = i18n::page_thumb_label(lang, *page);
+                                    if *turns != 0 {
+                                        label.push_str(&format!(" ({}°)", turns * 90));
+                                    }
+                                    label
+                                }
+                                OrganizeEditorEntry::Blank { .. } => {
+                                    at.organize_blank_label.to_string()
+                                }
+                            };
+                            if ui.button(label).clicked() {
+                                actions.push(OrgAction::Select(i));
+                            }
+                            ui.horizontal(|ui| {
+                                if matches!(entry, OrganizeEditorEntry::Page { .. }) {
+                                    if ui.button(at.organize_rotate).clicked() {
+                                        actions.push(OrgAction::Rotate(i));
+                                    }
+                                    if ui.button(at.organize_duplicate).clicked() {
+                                        actions.push(OrgAction::Duplicate(i));
+                                    }
+                                }
+                                if ui.button(at.organize_delete).clicked() {
+                                    actions.push(OrgAction::Delete(i));
+                                }
+                                if ui.add_enabled(i > 0, egui::Button::new("^")).clicked() {
+                                    actions.push(OrgAction::MoveUp(i));
+                                }
+                                if ui
+                                    .add_enabled(i + 1 < total, egui::Button::new("v"))
+                                    .clicked()
+                                {
+                                    actions.push(OrgAction::MoveDown(i));
+                                }
+                            });
+                        })
+                    });
+                    if let Some(src) = dropped {
+                        drops.push((*src, i));
+                    }
+                    if (i + 1) % cols == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+        for (from, to) in drops {
+            self.organize_move_entry(from, to);
+        }
+        for action in actions {
+            match action {
+                OrgAction::Select(i) => {
+                    self.organize_selected = Some(i);
+                }
+                OrgAction::Rotate(i) => self.organize_rotate_entry(i),
+                OrgAction::Duplicate(i) => self.organize_duplicate_entry(i),
+                OrgAction::Delete(i) => self.organize_delete_entry(i),
+                OrgAction::MoveUp(i) => {
+                    if i > 0 {
+                        self.organize_move_entry(i, i - 1);
+                    }
+                }
+                OrgAction::MoveDown(i) => {
+                    if i + 1 < self.organize_entries.len() {
+                        self.organize_move_entry(i, i + 1);
+                    }
+                }
+            }
+        }
+        if !self.thumb_status.is_empty() {
+            ui.label(&self.thumb_status);
+        }
     }
 
     /// Tool page central content (extracted so the RTL context wrapper
@@ -4247,6 +5261,10 @@ impl PdfApp {
         // flight simply has no cell yet. The old single "first page"
         // preview is gone: the boss asked for all pages.
         //
+        // M17: Multi Tool / Duplicate & Organize show the editable
+        // grid instead (reorder / delete / duplicate / rotate /
+        // insert blank); every other tool keeps this view-only grid.
+        //
         // M16 (boss decision 8/12 20:09 — thumbnails were 72 px in
         // ONE row): the cells are 132 px now
         // ([`THUMB_DISPLAY_WIDTH`]) and the grid wraps to as many
@@ -4262,7 +5280,9 @@ impl PdfApp {
             .iter()
             .filter(|f| f.path.extension().is_some_and(|e| e == "pdf"))
             .collect();
-        if !pdf_files.is_empty() {
+        if matches!(tool_id, "T-ORG-03" | "T-ORG-04") {
+            self.show_organize_editor(ui, tool_id);
+        } else if !pdf_files.is_empty() {
             ui.add_space(8.0);
             section_heading(ui, rtl, at.pages_heading);
             for (file_idx, file) in pdf_files.iter().enumerate() {
@@ -4632,6 +5652,77 @@ fn accepted_extensions(tool_id: &str) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// M17: the unselected-pages warning collapses runs and caps
+    /// the list, and the max-size unit converts like the panel.
+    #[test]
+    fn m17_format_page_list_and_size_unit() {
+        assert_eq!(format_page_list(&[]), "");
+        assert_eq!(format_page_list(&[4, 5, 6, 9]), "4-6, 9");
+        assert_eq!(format_page_list(&[1, 3, 5]), "1, 3, 5");
+        assert_eq!(format_page_list(&[2]), "2");
+        let many: Vec<u32> = (1..=40).step_by(3).collect();
+        let listed = format_page_list(&many);
+        assert!(listed.ends_with(", ..."), "long lists truncate: {listed}");
+        assert_eq!(SplitSizeUnit::Kb.bytes(1.0), 1024);
+        assert_eq!(SplitSizeUnit::Kb.bytes(1.5), 1536);
+        assert_eq!(SplitSizeUnit::Mb.bytes(1.0), 1024 * 1024);
+        assert_eq!(SplitSizeUnit::Mb.bytes(2.5), 2_621_440);
+        assert_eq!(SplitSizeUnit::Kb.bytes(0.0), 0);
+        assert_eq!(SplitSizeUnit::Kb.bytes(-3.0), 0);
+        assert_eq!(SplitSizeUnit::Mb.bytes(f64::NAN), 0);
+        assert_eq!(SplitSizeUnit::Mb.bytes(f64::INFINITY), 0);
+        assert_eq!(SplitSizeUnit::Kb.label(), "KB");
+        assert_eq!(SplitSizeUnit::Mb.label(), "MB");
+    }
+
+    /// M17: moving an editor entry uses final-index semantics and
+    /// the selection follows the moved entry (or shifts with it).
+    #[test]
+    fn m17_organize_move_entry_follows_selection() {
+        let mut app = PdfApp::default();
+        let path = PathBuf::from("a.pdf");
+        app.organize_entries = (1..=4)
+            .map(|page| OrganizeEditorEntry::Page {
+                path: path.clone(),
+                page,
+                turns: 0,
+            })
+            .collect();
+        // Move the last page to the front; it ends at index 0 and
+        // stays selected.
+        app.organize_selected = Some(3);
+        app.organize_move_entry(3, 0);
+        let pages: Vec<u32> = app
+            .organize_entries
+            .iter()
+            .map(|e| match e {
+                OrganizeEditorEntry::Page { page, .. } => *page,
+                OrganizeEditorEntry::Blank { .. } => 0,
+            })
+            .collect();
+        assert_eq!(pages, vec![4, 1, 2, 3]);
+        assert_eq!(app.organize_selected, Some(0));
+        // Move the front page to the end; the entry after it shifts
+        // left and keeps its selection.
+        app.organize_selected = Some(1);
+        app.organize_move_entry(0, 3);
+        let pages: Vec<u32> = app
+            .organize_entries
+            .iter()
+            .map(|e| match e {
+                OrganizeEditorEntry::Page { page, .. } => *page,
+                OrganizeEditorEntry::Blank { .. } => 0,
+            })
+            .collect();
+        assert_eq!(pages, vec![1, 2, 3, 4]);
+        assert_eq!(app.organize_selected, Some(0));
+        // Out-of-range and no-op moves change nothing.
+        app.organize_move_entry(9, 0);
+        app.organize_move_entry(1, 1);
+        assert_eq!(app.organize_entries.len(), 4);
+        assert_eq!(app.organize_selected, Some(0));
+    }
 
     /// M12 fix (C6 FAIL): the accepted extensions come from the
     /// registry, so "Images to PDF" (T-C2P-11) accepts images

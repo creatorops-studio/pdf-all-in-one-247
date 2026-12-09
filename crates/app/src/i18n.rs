@@ -1858,6 +1858,59 @@ pub struct AppStrings {
     /// `Scans every page first to find its angle, then rotates all
     /// pages in one save.` (M15: Auto-Rotate flow note)
     pub rotate_auto_expl: &'static str,
+    /// M17 — Split panel: `By page ranges`
+    pub split_mode_ranges: &'static str,
+    /// M17 — Split panel: `Every N pages`
+    pub split_mode_fixed: &'static str,
+    /// M17 — Split panel: `Every page separately`
+    pub split_mode_every: &'static str,
+    /// M17 — Split panel: `By maximum file size`
+    pub split_mode_max_size: &'static str,
+    /// M17 — Split panel: `Page range (e.g. 1-3, 5):`
+    pub split_range_label: &'static str,
+    /// M17 — Split panel: `Add range`
+    pub split_range_add: &'static str,
+    /// M17 — Split panel: `Merge all ranges into one file`
+    pub split_merge_ranges: &'static str,
+    /// M17 — Split panel: `Pages per file:`
+    pub split_fixed_label: &'static str,
+    /// M17 — Split panel: `Maximum file size:`
+    pub split_max_size_label: &'static str,
+    /// M17 — Split panel: `Compress each output file`
+    pub split_compress: &'static str,
+    /// M17 — Split run blocker: `Enter at least one page range.`
+    pub split_no_ranges: &'static str,
+    /// M17 — Split warning: `Pages not in any output: {}`
+    /// (`{}` = page list)
+    pub split_unselected: &'static str,
+    /// M17 — Split run blocker: `Pages per file must be a whole
+    /// number of at least 1.`
+    pub split_invalid_fixed: &'static str,
+    /// M17 — Split run blocker: `Maximum file size must be a number
+    /// above 0.`
+    pub split_invalid_max_size: &'static str,
+    /// M17 — Organize editor heading: `Page editor`
+    pub organize_editor_heading: &'static str,
+    /// M17 — Organize editor explainer: drag to move, click to
+    /// select, insert a blank page after the selected page.
+    pub organize_editor_expl: &'static str,
+    /// M17 — Organize editor: `Insert blank page`
+    pub organize_insert_blank: &'static str,
+    /// M17 — Organize editor: `Undo`
+    pub organize_undo: &'static str,
+    /// M17 — Organize editor: `Reset`
+    pub organize_reset: &'static str,
+    /// M17 — Organize editor cell: `Rotate`
+    pub organize_rotate: &'static str,
+    /// M17 — Organize editor cell: `Duplicate`
+    pub organize_duplicate: &'static str,
+    /// M17 — Organize editor cell: `Delete`
+    pub organize_delete: &'static str,
+    /// M17 — Organize editor cell label for a blank entry: `Blank`
+    pub organize_blank_label: &'static str,
+    /// M17 — Organize run blocker: `All pages were deleted — add
+    /// pages back or reset to run.`
+    pub organize_all_deleted: &'static str,
 }
 
 const APP_EN: AppStrings = AppStrings {
@@ -1937,6 +1990,30 @@ const APP_EN: AppStrings = AppStrings {
     thumbs_rendered: "Page thumbnails: {} of {} pages, rendered through pdf-core (PDFium).",
     thumbs_unavailable: "Page thumbnails unavailable: {}.",
     rotate_auto_expl: "Scans every page first to find its angle, then rotates all pages in one save.",
+    split_mode_ranges: "By page ranges",
+    split_mode_fixed: "Every N pages",
+    split_mode_every: "Every page separately",
+    split_mode_max_size: "By maximum file size",
+    split_range_label: "Page range (e.g. 1-3, 5):",
+    split_range_add: "Add range",
+    split_merge_ranges: "Merge all ranges into one file",
+    split_fixed_label: "Pages per file:",
+    split_max_size_label: "Maximum file size:",
+    split_compress: "Compress each output file",
+    split_no_ranges: "Enter at least one page range.",
+    split_unselected: "Pages not in any output: {}",
+    split_invalid_fixed: "Pages per file must be a whole number of at least 1.",
+    split_invalid_max_size: "Maximum file size must be a number above 0.",
+    organize_editor_heading: "Page editor",
+    organize_editor_expl: "Drag a page to move it. Click a page's number to select it, then insert a blank page after it.",
+    organize_insert_blank: "Insert blank page",
+    organize_undo: "Undo",
+    organize_reset: "Reset",
+    organize_rotate: "Rotate",
+    organize_duplicate: "Duplicate",
+    organize_delete: "Delete",
+    organize_blank_label: "Blank",
+    organize_all_deleted: "All pages were deleted — add pages back or reset to run.",
 };
 
 const APP_AR: AppStrings = AppStrings {
@@ -2016,6 +2093,30 @@ const APP_AR: AppStrings = AppStrings {
     thumbs_rendered: "صور مصغرة للصفحات: {} من {} صفحات، عُرضت عبر pdf-core ‏(PDFium)‏.",
     thumbs_unavailable: "الصور المصغرة للصفحات غير متاحة: {}.",
     rotate_auto_expl: "يفحص كل صفحة أولاً لمعرفة زاويتها، ثم يدوّر كل الصفحات دفعة واحدة عند الحفظ.",
+    split_mode_ranges: "حسب نطاقات الصفحات",
+    split_mode_fixed: "كل N صفحات",
+    split_mode_every: "كل صفحة على حدة",
+    split_mode_max_size: "حسب الحد الأقصى لحجم الملف",
+    split_range_label: "نطاق الصفحات (مثال: 1-3، 5):",
+    split_range_add: "أضف نطاقاً",
+    split_merge_ranges: "ادمج كل النطاقات في ملف واحد",
+    split_fixed_label: "الصفحات لكل ملف:",
+    split_max_size_label: "الحد الأقصى لحجم الملف:",
+    split_compress: "اضغط كل ملف ناتج",
+    split_no_ranges: "أدخل نطاق صفحات واحداً على الأقل.",
+    split_unselected: "صفحات ليست في أي ناتج: {}",
+    split_invalid_fixed: "يجب أن يكون عدد الصفحات لكل ملف عدداً صحيحاً لا يقل عن 1.",
+    split_invalid_max_size: "يجب أن يكون الحد الأقصى لحجم الملف رقماً أكبر من 0.",
+    organize_editor_heading: "محرر الصفحات",
+    organize_editor_expl: "اسحب صفحة لنقلها. انقر رقم صفحة لتحديدها، ثم أدرج صفحة فارغة بعدها.",
+    organize_insert_blank: "أدرج صفحة فارغة",
+    organize_undo: "تراجع",
+    organize_reset: "إعادة تعيين",
+    organize_rotate: "تدوير",
+    organize_duplicate: "تكرار",
+    organize_delete: "حذف",
+    organize_blank_label: "فارغة",
+    organize_all_deleted: "تم حذف كل الصفحات — أعد إضافة صفحات أو أعد التعيين للتشغيل.",
 };
 
 const APP_DE: AppStrings = AppStrings {
@@ -2095,6 +2196,30 @@ const APP_DE: AppStrings = AppStrings {
     thumbs_rendered: "Seitenminiaturen: {} von {} Seiten, gerendert über pdf-core (PDFium).",
     thumbs_unavailable: "Seitenminiaturen nicht verfügbar: {}.",
     rotate_auto_expl: "Scannt zuerst jede Seite, um ihren Winkel zu finden, und dreht dann alle Seiten in einem Speichervorgang.",
+    split_mode_ranges: "Nach Seitenbereichen",
+    split_mode_fixed: "Alle N Seiten",
+    split_mode_every: "Jede Seite einzeln",
+    split_mode_max_size: "Nach maximaler Dateigröße",
+    split_range_label: "Seitenbereich (z. B. 1-3, 5):",
+    split_range_add: "Bereich hinzufügen",
+    split_merge_ranges: "Alle Bereiche in eine Datei zusammenführen",
+    split_fixed_label: "Seiten pro Datei:",
+    split_max_size_label: "Maximale Dateigröße:",
+    split_compress: "Jede Ausgabedatei komprimieren",
+    split_no_ranges: "Geben Sie mindestens einen Seitenbereich ein.",
+    split_unselected: "Seiten in keiner Ausgabe: {}",
+    split_invalid_fixed: "Seiten pro Datei müssen eine ganze Zahl ab 1 sein.",
+    split_invalid_max_size: "Die maximale Dateigröße muss eine Zahl über 0 sein.",
+    organize_editor_heading: "Seiteneditor",
+    organize_editor_expl: "Ziehen Sie eine Seite, um sie zu verschieben. Klicken Sie die Nummer einer Seite an, um sie auszuwählen, und fügen Sie danach eine leere Seite ein.",
+    organize_insert_blank: "Leere Seite einfügen",
+    organize_undo: "Rückgängig",
+    organize_reset: "Zurücksetzen",
+    organize_rotate: "Drehen",
+    organize_duplicate: "Duplizieren",
+    organize_delete: "Löschen",
+    organize_blank_label: "Leer",
+    organize_all_deleted: "Alle Seiten wurden gelöscht — fügen Sie Seiten wieder hinzu oder setzen Sie zurück, um auszuführen.",
 };
 
 /// The app string table for a language.
@@ -2144,6 +2269,12 @@ pub fn thumbs_unavailable(lang: Language, detail: &str) -> String {
 pub fn page_thumb_label(lang: Language, page: u32) -> String {
     let page = page.to_string();
     fill(app_strings(lang).page_thumb_label, &[&page])
+}
+
+/// M17: the Split "pages not in any output" warning, with the page
+/// list filled in (e.g. "4, 6").
+pub fn split_unselected(lang: Language, pages: &str) -> String {
+    fill(app_strings(lang).split_unselected, &[pages])
 }
 
 /// M15: Home tool-chooser heading for the picked file.
@@ -2869,7 +3000,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 76] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 100] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -2952,13 +3083,34 @@ mod tests {
                 ("settings_reset", t.settings_reset),
                 ("settings_tesseract", t.settings_tesseract),
                 ("settings_tesseract_found", t.settings_tesseract_found),
-                (
-                    "settings_tesseract_missing",
-                    t.settings_tesseract_missing,
-                ),
+                ("settings_tesseract_missing", t.settings_tesseract_missing),
                 ("thumbs_rendered", t.thumbs_rendered),
                 ("thumbs_unavailable", t.thumbs_unavailable),
                 ("rotate_auto_expl", t.rotate_auto_expl),
+                ("split_mode_ranges", t.split_mode_ranges),
+                ("split_mode_fixed", t.split_mode_fixed),
+                ("split_mode_every", t.split_mode_every),
+                ("split_mode_max_size", t.split_mode_max_size),
+                ("split_range_label", t.split_range_label),
+                ("split_range_add", t.split_range_add),
+                ("split_merge_ranges", t.split_merge_ranges),
+                ("split_fixed_label", t.split_fixed_label),
+                ("split_max_size_label", t.split_max_size_label),
+                ("split_compress", t.split_compress),
+                ("split_no_ranges", t.split_no_ranges),
+                ("split_unselected", t.split_unselected),
+                ("split_invalid_fixed", t.split_invalid_fixed),
+                ("split_invalid_max_size", t.split_invalid_max_size),
+                ("organize_editor_heading", t.organize_editor_heading),
+                ("organize_editor_expl", t.organize_editor_expl),
+                ("organize_insert_blank", t.organize_insert_blank),
+                ("organize_undo", t.organize_undo),
+                ("organize_reset", t.organize_reset),
+                ("organize_rotate", t.organize_rotate),
+                ("organize_duplicate", t.organize_duplicate),
+                ("organize_delete", t.organize_delete),
+                ("organize_blank_label", t.organize_blank_label),
+                ("organize_all_deleted", t.organize_all_deleted),
             ]
         }
         for lang in ALL_LANGS {
@@ -3004,6 +3156,22 @@ mod tests {
             en.rotate_auto_expl,
             "Scans every page first to find its angle, then rotates all pages in one save."
         );
+        // M17 spot-checks: the Split panel + Organize editor strings.
+        assert_eq!(en.split_mode_ranges, "By page ranges");
+        assert_eq!(en.split_mode_fixed, "Every N pages");
+        assert_eq!(en.split_mode_every, "Every page separately");
+        assert_eq!(en.split_mode_max_size, "By maximum file size");
+        assert_eq!(en.split_range_add, "Add range");
+        assert_eq!(en.split_merge_ranges, "Merge all ranges into one file");
+        assert_eq!(en.split_compress, "Compress each output file");
+        assert_eq!(en.split_unselected, "Pages not in any output: {}");
+        assert_eq!(en.organize_editor_heading, "Page editor");
+        assert_eq!(en.organize_insert_blank, "Insert blank page");
+        assert_eq!(en.organize_undo, "Undo");
+        assert_eq!(en.organize_reset, "Reset");
+        assert_eq!(en.organize_rotate, "Rotate");
+        assert_eq!(en.organize_duplicate, "Duplicate");
+        assert_eq!(en.organize_delete, "Delete");
         assert_eq!(
             en.cannot_use_here,
             "\"{}\" cannot be used here — this tool accepts {}."

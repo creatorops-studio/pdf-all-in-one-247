@@ -56,25 +56,24 @@ pub use error::Error;
 pub use pages::{
     MergeInput, MergeOptions, MergeOutcome, PageSelection, RotateOutcome, Rotation, SplitMode,
     extract_pages, merge_pdfs, merge_pdfs_with_options, rotate_pdf, split_plan,
+    split_unselected_pages,
 };
 
 /// M8 public API: Auto-Rotate (T-ORG-09 rules 5–13).
 pub use auto_rotate::{
-    DetectionMethod, OcrAdapter, PageRotationResult, TesseractCli, TESSERACT_MISSING_MESSAGE,
-    apply_rotations, auto_rotate, auto_rotate_preflight, auto_rotate_with_ocr,
-    detect_rotations, detect_rotations_with_ocr, resolve_tesseract_binary, tesseract_runs,
+    DetectionMethod, OcrAdapter, PageRotationResult, TESSERACT_MISSING_MESSAGE, TesseractCli,
+    apply_rotations, auto_rotate, auto_rotate_preflight, auto_rotate_with_ocr, detect_rotations,
+    detect_rotations_with_ocr, resolve_tesseract_binary, tesseract_runs,
 };
 
 /// M9 public API: Organize Pages (T-ORG-03/04/05/06/07/08).
-pub use organize::{
-    OrganizeEntry, OrganizeExtract, OrganizeOutcome, OrganizePlan, organize_pages,
-};
+pub use organize::{OrganizeEntry, OrganizeExtract, OrganizeOutcome, OrganizePlan, organize_pages};
 
 /// M9 public API: Images to PDF (T-C2P-04..11).
 pub use create::{ImageFailure, ImagesToPdfOutcome, images_to_pdf};
 
 /// M9 public API: PDF to Images (T-CFP-01..05) and PDF to Text (T-CFP-12).
-pub use export::{ExportImageFormat, PdfToImagesOptions, MAX_DPI, MIN_DPI, pdf_to_images};
+pub use export::{ExportImageFormat, MAX_DPI, MIN_DPI, PdfToImagesOptions, pdf_to_images};
 pub use text::{PdfToTextOutcome, pdf_to_text};
 
 /// M9 public API: Compress PDF (T-CMP-01..06).

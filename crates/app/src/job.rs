@@ -159,6 +159,11 @@ pub struct JobRequest {
     /// (organize-manage.md §T-ORG-02): range mode, a single range
     /// covering all pages.
     pub split_mode: Option<pdf_core::SplitMode>,
+    /// Split (T-ORG-02, M17): compress each part after cutting it
+    /// (Medium quality, the Compress panel default) before moving it
+    /// into place. The engine never grows a file, so a max-size
+    /// plan's limit still holds for the compressed part.
+    pub split_compress: bool,
     /// Rotate (T-ORG-09): manual amount + selection, or Auto-Rotate.
     /// `None` for other tools, and `None` for Rotate too — the runner
     /// then uses the spec default (organize-manage.md §T-ORG-09):
@@ -1094,7 +1099,39 @@ fn run_split(
         let tmp_path = req.output_dir.join(tmp_name);
         match pdf_core::extract_pages(input, pages, &tmp_path, cancel) {
             Ok(count) => {
-                let size = match finish_output_in(&tmp_path, &final_path, lang) {
+                // M17: compress-while-splitting — the part is
+                // compressed (Medium, the Compress panel default)
+                // before it is moved into place. The engine never
+                // grows a file, so a max-size plan's limit still
+                // holds for the compressed part.
+                let deliver_path = if req.split_compress {
+                    let compressed_tmp = req
+                        .output_dir
+                        .join(format!(".pdf-all-in-one-247-{}.tmp", temp_suffix()));
+                    let mut noop = |_, _| {};
+                    match pdf_core::compress_pdf(
+                        &tmp_path,
+                        &pdf_core::CompressOptions::default(),
+                        &compressed_tmp,
+                        &mut noop,
+                        cancel,
+                    ) {
+                        Ok(_) => {
+                            let _ = fs::remove_file(&tmp_path);
+                            compressed_tmp
+                        }
+                        Err(e) => {
+                            let _ = fs::remove_file(&tmp_path);
+                            for path in &created {
+                                let _ = fs::remove_file(path);
+                            }
+                            return Err(run_error(e, input, &compressed_tmp, cancel, lang));
+                        }
+                    }
+                } else {
+                    tmp_path.clone()
+                };
+                let size = match finish_output_in(&deliver_path, &final_path, lang) {
                     Ok(size) => size,
                     Err(message) => {
                         for path in &created {
@@ -1690,6 +1727,7 @@ mod tests {
             blank_separator: false,
             merge_ranges: Vec::new(),
             split_mode: None,
+            split_compress: false,
             rotate: None,
             organize: None,
             pdf_to_images: None,

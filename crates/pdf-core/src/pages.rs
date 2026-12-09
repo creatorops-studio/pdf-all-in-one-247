@@ -41,7 +41,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
@@ -402,11 +402,21 @@ pub enum SplitMode {
     /// One output file per range, in listed order. Ranges must not
     /// overlap (organize-manage.md §T-ORG-02 behavior 4).
     Ranges(Vec<(u32, u32)>),
+    /// One output file holding every range's pages, concatenated in
+    /// listed order (M17: the Split panel's "merge all ranges into
+    /// one file" toggle). Same validation as [`SplitMode::Ranges`].
+    RangesMerged(Vec<(u32, u32)>),
     /// Consecutive chunks of N pages; the last chunk holds the
     /// remainder. N must be >= 1.
     FixedCount(usize),
     /// One output file per page.
     EveryPage,
+    /// Greedy chunks by output file size: pages are packed in input
+    /// order, and a chunk is closed before adding a page that would
+    /// push it over `max_bytes`. A single page larger than the limit
+    /// still forms its own chunk — a page cannot be split further
+    /// (M17). The limit must be >= 1.
+    MaxSizeBytes(u64),
 }
 
 /// Plan a split (T-ORG-02, M8): the list of pages (1-based, in output
@@ -418,9 +428,20 @@ pub enum SplitMode {
 ///   overlap names both ranges in the error detail;
 /// - fixed-count mode: N = 0 is an error.
 /// - every-page mode always succeeds for a valid (non-empty) document.
+/// - max-size mode (M17): the limit must be >= 1. Each page's size
+///   is measured by writing it alone to a temporary file, then pages
+///   are packed greedily in order. A chunk's measured size is the
+///   sum of its pages' single-page sizes: a merged chunk shares one
+///   catalog and page tree instead of one per page, so its real file
+///   is no larger than that sum (each single-page probe carries its
+///   own catalog, page tree and trailer overhead, which the merge
+///   pays only once). A single page over the limit still forms its
+///   own chunk. The temporary probe files are deleted before this
+///   returns, whether planning succeeds or fails.
 ///
 /// A page the plan never names appears in no output file (behavior 6:
-/// the tool does not warn about unselected pages).
+/// the tool does not warn about unselected pages — the M17 panel
+/// adds that warning in the UI instead).
 pub fn split_plan(input: &Path, mode: &SplitMode) -> std::result::Result<Vec<Vec<u32>>, Error> {
     let info = open_and_validate(input)?;
     let page_count = info.page_count as u32;
@@ -429,7 +450,7 @@ pub fn split_plan(input: &Path, mode: &SplitMode) -> std::result::Result<Vec<Vec
         detail,
     };
     match mode {
-        SplitMode::Ranges(ranges) => {
+        SplitMode::Ranges(ranges) | SplitMode::RangesMerged(ranges) => {
             if ranges.is_empty() {
                 return Err(unparseable(
                     "no ranges defined: a split needs at least one range".to_string(),
@@ -467,13 +488,15 @@ pub fn split_plan(input: &Path, mode: &SplitMode) -> std::result::Result<Vec<Vec
                 }
                 plan.push(pages);
             }
+            if matches!(mode, SplitMode::RangesMerged(_)) {
+                Ok(vec![plan.into_iter().flatten().collect()])
+            } else {
             Ok(plan)
+        }
         }
         SplitMode::FixedCount(n) => {
             if *n == 0 {
-                return Err(unparseable(
-                    "pages per file must be at least 1".to_string(),
-                ));
+                return Err(unparseable("pages per file must be at least 1".to_string()));
             }
             let n = (*n).min(page_count as usize);
             let mut plan = Vec::new();
@@ -486,7 +509,88 @@ pub fn split_plan(input: &Path, mode: &SplitMode) -> std::result::Result<Vec<Vec
             Ok(plan)
         }
         SplitMode::EveryPage => Ok((1..=page_count).map(|p| vec![p]).collect()),
+        SplitMode::MaxSizeBytes(max_bytes) => {
+            if *max_bytes == 0 {
+                return Err(unparseable(
+                    "maximum file size must be at least 1 byte".to_string(),
+                ));
+            }
+            split_plan_by_size(input, page_count, *max_bytes)
+        }
     }
+}
+
+/// Counter for unique max-size planning directories (M17): two
+/// concurrent plans must never share a probe directory.
+static SIZE_PLAN_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Plan a max-size split (M17, `SplitMode::MaxSizeBytes`): measure
+/// each page alone, then pack greedily in input order. The probe
+/// directory is removed before returning, on success and on failure.
+fn split_plan_by_size(
+    input: &Path,
+    page_count: u32,
+    max_bytes: u64,
+) -> std::result::Result<Vec<Vec<u32>>, Error> {
+    let dir = std::env::temp_dir().join(format!(
+        "pdf-all-in-one-247-size-plan-{}-{}",
+        std::process::id(),
+        SIZE_PLAN_COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    let planned = (|| {
+        std::fs::create_dir_all(&dir).map_err(Error::Io)?;
+        let cancel = AtomicBool::new(false);
+        let mut sizes: Vec<u64> = Vec::with_capacity(page_count as usize);
+        for page in 1..=page_count {
+            let probe = dir.join(format!("page-{page}.pdf"));
+            extract_pages(input, &[page], &probe, &cancel)?;
+            sizes.push(std::fs::metadata(&probe).map_err(Error::Io)?.len());
+        }
+        let mut plan: Vec<Vec<u32>> = Vec::new();
+        let mut chunk: Vec<u32> = Vec::new();
+        let mut chunk_size: u64 = 0;
+        for (index, size) in sizes.iter().enumerate() {
+            let page = index as u32 + 1;
+            // Close the chunk before a page that would push it over
+            // the limit — unless the chunk is empty, so a single
+            // oversized page still gets its own chunk.
+            if !chunk.is_empty() && chunk_size + *size > max_bytes {
+                plan.push(std::mem::take(&mut chunk));
+                chunk_size = 0;
+            }
+            chunk.push(page);
+            chunk_size += *size;
+        }
+        if !chunk.is_empty() {
+            plan.push(chunk);
+        }
+        Ok(plan)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    planned
+}
+
+/// Pages of `input` that a split plan never names (M17): the pages
+/// that will appear in no output file, in input order. Empty for
+/// modes that cover every page (fixed-count, every-page, max-size).
+/// The caller uses this for the "unselected pages" warning the M17
+/// Split panel shows before the run.
+pub fn split_unselected_pages(
+    input: &Path,
+    mode: &SplitMode,
+) -> std::result::Result<Vec<u32>, Error> {
+    let info = open_and_validate(input)?;
+    let page_count = info.page_count as u32;
+    let plan = split_plan(input, mode)?;
+    let mut selected: HashSet<u32> = HashSet::new();
+    for pages in &plan {
+        for page in pages {
+            selected.insert(*page);
+        }
+    }
+    Ok((1..=page_count)
+        .filter(|page| !selected.contains(page))
+        .collect())
 }
 
 /// Write exactly the listed pages of one PDF to a new file, in the

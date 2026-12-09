@@ -83,6 +83,7 @@ fn base_request(tool_id: &'static str, inputs: Vec<PathBuf>, dir: &Path) -> JobR
         blank_separator: false,
         merge_ranges: Vec::new(),
         split_mode: None,
+        split_compress: false,
         rotate: None,
         organize: None,
         pdf_to_images: None,
