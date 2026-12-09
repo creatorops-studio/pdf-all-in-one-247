@@ -101,6 +101,10 @@ fn base_request(tool_id: &'static str, inputs: Vec<PathBuf>, dir: &Path) -> JobR
         extract: None,
         crop: None,
         header_footer: None,
+        pdf_ocr_for_office: false,
+        excel_layout: None,
+        pdfa: None,
+        html_options: None,
     }
 }
 

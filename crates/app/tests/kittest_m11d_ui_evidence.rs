@@ -391,7 +391,7 @@ fn browse_grid_at_least_18_cards_1920x1080() {
         rendered >= 18,
         "expected at least 18 Browse cards at 1920x1080, got {rendered}"
     );
-    assert_eq!(rendered, 28, "all six categories hold 28 tools, got {rendered}");
+    assert_eq!(rendered, 34, "all six categories hold 34 tools, got {rendered}");
 }
 
 // ---------------------------------------------------------------------------

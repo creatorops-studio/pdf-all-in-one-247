@@ -95,6 +95,10 @@ cp "$TESSERACT_DIR/tesseract.exe" "$TESSERACT_DIR"/*.dll "$STAGE_DIR/"
 mkdir -p "$STAGE_DIR/tessdata"
 cp "$TESSERACT_DIR/tessdata/eng.traineddata" "$TESSERACT_DIR/tessdata/osd.traineddata" "$STAGE_DIR/tessdata/"
 cp "$TESSERACT_DIR/licenses/tesseract.txt" "$TESSERACT_DIR/licenses/leptonica.txt" "$TESSERACT_DIR/licenses/NOTICE-tesseract.txt" "$STAGE_DIR/THIRD-PARTY-LICENSES/"
+# M20: LibreOffice licences + attribution (the engine is downloaded
+# on first use, not bundled — but the licences ship with the app so
+# the LGPL/MPL attribution is present even before the download).
+cp third-party/libreoffice/MPL-2.0.txt third-party/libreoffice/LGPL-3.0.txt third-party/libreoffice/LIBREOFFICE-NOTICE.txt "$STAGE_DIR/THIRD-PARTY-LICENSES/"
 
 command -v vpk >/dev/null || fail "vpk not on PATH (dotnet tool install -g vpk --version 1.2.161; needs .NET SDK 8)"
 # vpk has no --version flag (it exits 1): read the version from
@@ -136,6 +140,7 @@ echo "== checksums + build info =="
     echo "tessdata eng sha256: $(sha256sum "$TESSERACT_DIR/tessdata/eng.traineddata" | cut -d' ' -f1)"
     echo "tessdata osd sha256: $(sha256sum "$TESSERACT_DIR/tessdata/osd.traineddata" | cut -d' ' -f1)"
     echo "tesseract dll count: $(ls "$TESSERACT_DIR"/*.dll | wc -l)"
+    echo "libreoffice pinned: 25.8.7 (first-use download, see third-party/libreoffice/LIBREOFFICE-NOTICE.txt)"
     echo "exe bytes: $(stat -c%s "$EXE")"
     echo "exe sha256: $(sha256sum "$EXE" | cut -d' ' -f1)"
     echo "artifacts:"

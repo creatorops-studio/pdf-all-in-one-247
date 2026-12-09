@@ -254,6 +254,21 @@ pub struct JobRequest {
     /// `None` means "no text yet" — the runner refuses the run
     /// until the options panel supplies at least one text.
     pub header_footer: Option<pdf_core::HeaderFooterOptions>,
+    /// PDF to Word/Excel/PowerPoint (T-CFP-07/08/16, M20): run
+    /// the OCR engine first so a scanned PDF converts with text.
+    /// `false` converts the PDF as it is.
+    pub pdf_ocr_for_office: bool,
+    /// PDF to Excel (T-CFP-08, M20): one sheet or one sheet per
+    /// page. `None` means the default (one sheet).
+    pub excel_layout: Option<pdf_core::ExcelLayout>,
+    /// PDF to PDF/A (T-CMP-08, M20): the level and whether a lower
+    /// level may be used when the chosen one cannot be met. `None`
+    /// means the default (PDF/A-2b, no downgrade).
+    pub pdfa: Option<pdf_core::PdfAOptions>,
+    /// HTML to PDF (T-C2P-34, M20): paper size, orientation,
+    /// margins and single-long-page. `None` means the defaults
+    /// (A4, portrait, no margins, single long page on).
+    pub html_options: Option<pdf_core::HtmlToPdfOptions>,
 }
 
 /// Extract Pages (T-ORG-05, M19): which pages to pull out, and
@@ -873,12 +888,20 @@ fn run_unlock(
 /// encrypted files — the engine opens them with the password and
 /// validates afterwards instead.
 fn inputs_are_pdfs(tool_id: &str) -> bool {
-    !matches!(tool_id, "T-C2P-04" | "T-C2P-11" | "T-SEC-01" | "T-SEC-02")
+    !matches!(
+        tool_id,
+        "T-C2P-04" | "T-C2P-11" | "T-SEC-01" | "T-SEC-02"
+            | "T-C2P-01" | "T-C2P-02" | "T-C2P-03" | "T-C2P-34"
+    )
 }
 /// Whether the tool has a real job runner in this milestone.
 /// M19 adds Watermark (T-EDT-04), Page Numbers (T-ORG-25), Delete
 /// Pages (T-ORG-06), Extract Pages (T-ORG-05), Crop (T-EDT-03) and
-/// Header & Footer (T-EDT-06).
+/// Header & Footer (T-EDT-06). M20 adds the Office tools — PDF to
+/// Word (T-CFP-07), PDF to Excel (T-CFP-08), PDF to PowerPoint
+/// (T-CFP-16), Word to PDF (T-C2P-01), Excel to PDF (T-C2P-02),
+/// PowerPoint to PDF (T-C2P-03) — plus PDF to PDF/A (T-CMP-08) and
+/// HTML to PDF (T-C2P-34).
 /// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
 /// (T-ORG-09). M9a added Organize (T-ORG-03/04). M9b adds Images to
 /// PDF (T-C2P-04/11). M9c adds PDF to Images (T-CFP-01..05) and PDF
@@ -916,6 +939,27 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-ORG-05"
             | "T-EDT-03"
             | "T-EDT-06"
+            | "T-CFP-07"
+            | "T-CFP-08"
+            | "T-CFP-16"
+            | "T-C2P-01"
+            | "T-C2P-02"
+            | "T-C2P-03"
+            | "T-CMP-08"
+            | "T-C2P-34"
+    )
+}
+
+/// M20 — whether the tool needs the LibreOffice engine to run.
+/// PDF to Excel is pure Rust (PDFium text extraction plus a
+/// hand-written `.xlsx`), and PDF/A is pure Rust too, so both run
+/// without the engine; every other M20 tool converts through
+/// LibreOffice headless and refuses to run until it is installed
+/// (the UI blocks those tools while the engine is missing).
+pub fn tool_needs_office_engine(tool_id: &str) -> bool {
+    matches!(
+        tool_id,
+        "T-CFP-07" | "T-CFP-16" | "T-C2P-01" | "T-C2P-02" | "T-C2P-03" | "T-C2P-34"
     )
 }
 
@@ -963,6 +1007,12 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-ORG-05" => ("-extracted", "pdf"),  // Extract Pages
         "T-EDT-03" => ("-cropped", "pdf"),    // Crop
         "T-EDT-06" => ("-header-footer", "pdf"), // Header & Footer
+        "T-CFP-07" => ("-word", "docx"),      // PDF to Word
+        "T-CFP-08" => ("-excel", "xlsx"),     // PDF to Excel
+        "T-CFP-16" => ("-powerpoint", "pptx"), // PDF to PowerPoint
+        "T-C2P-01" | "T-C2P-02" | "T-C2P-03" => ("-pdf", "pdf"), // Office to PDF
+        "T-CMP-08" => ("-pdfa", "pdf"),       // PDF to PDF/A
+        "T-C2P-34" => ("-html", "pdf"),       // HTML to PDF
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
         "T-C2P-04" | "T-C2P-11" => ("-images", "pdf"), // Images to PDF
         "T-CFP-01" => ("-1", "jpg"),         // PDF to JPG (first page)
@@ -1048,6 +1098,7 @@ pub fn map_error_in(e: &pdf_core::Error, lang: Language) -> String {
             i18n::job_not_protected(lang, &display_name(path))
         }
         pdf_core::Error::EngineUnavailable { detail } => i18n::job_engine_unavailable(lang, detail),
+        pdf_core::Error::DownloadFailed { detail } => i18n::job_download_failed(lang, detail),
         pdf_core::Error::WrongPassword { path, .. } => {
             i18n::job_wrong_password(lang, &display_name(path))
         }
@@ -1889,6 +1940,276 @@ fn run_extract(
     Ok(outputs)
 }
 
+/// M20 — the single-input guards shared by the new runners: no
+/// input, or more than one input, fails with the tool's localised
+/// message. Returns the input on success.
+fn single_input<'a>(
+    req: &'a JobRequest,
+    one: &'static str,
+    exactly_one: &'static str,
+) -> Result<&'a Path, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(exactly_one.to_string()));
+    }
+    Ok(input)
+}
+
+/// M20 — resolve the LibreOffice binary for a run, or refuse with
+/// the plain-language reason the UI shows while the engine is
+/// missing. `None` from `resolve_office_binary` means "not
+/// installed yet" (or the env override points nowhere).
+fn office_binary_or_fail(lang: Language) -> Result<PathBuf, RunEnd> {
+    match pdf_core::resolve_office_binary() {
+        Some(binary) => Ok(binary),
+        None => Err(RunEnd::Failed(
+            i18n::app_strings(lang).office_not_ready.to_string(),
+        )),
+    }
+}
+
+/// M20 — PDF to Word / Excel / PowerPoint (T-CFP-07/08/16).
+/// Word and PowerPoint go through LibreOffice headless (real
+/// OOXML out, verified by the engine); Excel is pure Rust (text
+/// extraction into a hand-written `.xlsx`) and needs no engine.
+/// The result note names the LibreOffice version when one was
+/// used, plus any engine note (OCR pre-pass, sheet layout).
+fn run_pdf_to_office(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let s = i18n::job_strings(lang);
+    let (one, exactly_one) = match req.tool_id {
+        "T-CFP-08" => (
+            s.pdf_to_excel_needs_one,
+            s.pdf_to_excel_needs_exactly_one,
+        ),
+        "T-CFP-16" => (
+            s.pdf_to_powerpoint_needs_one,
+            s.pdf_to_powerpoint_needs_exactly_one,
+        ),
+        _ => (s.pdf_to_word_needs_one, s.pdf_to_word_needs_exactly_one),
+    };
+    let input = single_input(req, one, exactly_one)?;
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    // Resolve the engine up front for the LibreOffice tools so a
+    // missing engine fails before any work starts.
+    let engine: Option<(PathBuf, String)> = match req.tool_id {
+        "T-CFP-08" => None,
+        _ => {
+            let binary = office_binary_or_fail(lang)?;
+            let version = pdf_core::office_version(&binary).unwrap_or_default();
+            Some((binary, version))
+        }
+    };
+    let result = match req.tool_id {
+        "T-CFP-08" => pdf_core::pdf_to_excel(
+            input,
+            &tmp_path,
+            req.excel_layout.unwrap_or_default(),
+            req.pdf_ocr_for_office,
+            &mut on_progress,
+            cancel,
+        ),
+        "T-CFP-16" => {
+            let (binary, _) = engine.as_ref().unwrap();
+            pdf_core::pdf_to_powerpoint(
+                binary,
+                input,
+                &tmp_path,
+                req.pdf_ocr_for_office,
+                &mut on_progress,
+                cancel,
+            )
+        }
+        _ => {
+            let (binary, _) = engine.as_ref().unwrap();
+            pdf_core::pdf_to_word(
+                binary,
+                input,
+                &tmp_path,
+                req.pdf_ocr_for_office,
+                &mut on_progress,
+                cancel,
+            )
+        }
+    };
+    match result {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                outcome.page_count,
+            );
+            let mut notes: Vec<String> = Vec::new();
+            if let Some(note) = outcome.note {
+                notes.push(note);
+            }
+            if let Some((_, version)) = &engine {
+                if !version.is_empty() {
+                    notes.push(i18n::job_office_note(lang, version));
+                }
+            }
+            if !notes.is_empty() {
+                output.note = Some(notes.join(" "));
+            }
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// M20 — Word / Excel / PowerPoint to PDF (T-C2P-01/02/03) via
+/// LibreOffice headless. The result note names the engine version.
+fn run_office_to_pdf(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let s = i18n::job_strings(lang);
+    let (one, exactly_one) = match req.tool_id {
+        "T-C2P-02" => (
+            s.excel_to_pdf_needs_one,
+            s.excel_to_pdf_needs_exactly_one,
+        ),
+        "T-C2P-03" => (
+            s.powerpoint_to_pdf_needs_one,
+            s.powerpoint_to_pdf_needs_exactly_one,
+        ),
+        _ => (s.word_to_pdf_needs_one, s.word_to_pdf_needs_exactly_one),
+    };
+    let input = single_input(req, one, exactly_one)?;
+    let binary = office_binary_or_fail(lang)?;
+    let version = pdf_core::office_version(&binary).unwrap_or_default();
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let _ = tx;
+    match pdf_core::office_to_pdf(&binary, input, &tmp_path, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                outcome.page_count,
+            );
+            let mut notes: Vec<String> = Vec::new();
+            if let Some(note) = outcome.note {
+                notes.push(note);
+            }
+            if !version.is_empty() {
+                notes.push(i18n::job_office_note(lang, &version));
+            }
+            if !notes.is_empty() {
+                output.note = Some(notes.join(" "));
+            }
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// M20 — PDF to PDF/A (T-CMP-08), pure Rust. The result note
+/// names the level actually produced; when the requested level
+/// had to be downgraded the engine's note says why.
+fn run_pdfa(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let s = i18n::job_strings(lang);
+    let input = single_input(req, s.pdfa_needs_one, s.pdfa_needs_exactly_one)?;
+    let options = req.pdfa.clone().unwrap_or_default();
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::convert_to_pdfa(input, &tmp_path, &options, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.page_count),
+            );
+            let mut parts = vec![i18n::job_pdfa_note(lang, outcome.level.label())];
+            if let Some(note) = outcome.note {
+                parts.push(note);
+            }
+            output.note = Some(parts.join(" "));
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// M20 — HTML to PDF (T-C2P-34) via LibreOffice's Writer/Web
+/// import. The input is the HTML file the UI prepared (a chosen
+/// file, a downloaded URL, or pasted HTML written to a temp file).
+/// The result note names the engine version.
+fn run_html_to_pdf(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let s = i18n::job_strings(lang);
+    let input = single_input(req, s.html_to_pdf_needs_one, s.html_to_pdf_needs_exactly_one)?;
+    let binary = office_binary_or_fail(lang)?;
+    let version = pdf_core::office_version(&binary).unwrap_or_default();
+    let options = req.html_options.clone().unwrap_or_default();
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let _ = tx;
+    match pdf_core::html_to_pdf(&binary, input, &tmp_path, options, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                outcome.page_count,
+            );
+            let mut notes: Vec<String> = Vec::new();
+            if let Some(note) = outcome.note {
+                notes.push(note);
+            }
+            if !version.is_empty() {
+                notes.push(i18n::job_office_note(lang, &version));
+            }
+            if !notes.is_empty() {
+                output.note = Some(notes.join(" "));
+            }
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
 /// Start a real job on a worker thread.
 ///
 /// The worker:
@@ -1993,6 +2314,14 @@ pub fn start_job_in(req: JobRequest, lang: Language) -> JobHandle {
             "T-ORG-05" => run_extract(&req, &tx, &cancel_worker, lang),
             "T-EDT-03" => run_crop(&req, &tx, &cancel_worker, lang),
             "T-EDT-06" => run_header_footer(&req, &tx, &cancel_worker, lang),
+            "T-CFP-07" | "T-CFP-08" | "T-CFP-16" => {
+                run_pdf_to_office(&req, &tx, &cancel_worker, lang)
+            }
+            "T-C2P-01" | "T-C2P-02" | "T-C2P-03" => {
+                run_office_to_pdf(&req, &tx, &cancel_worker, lang)
+            }
+            "T-CMP-08" => run_pdfa(&req, &tx, &cancel_worker, lang),
+            "T-C2P-34" => run_html_to_pdf(&req, &tx, &cancel_worker, lang),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -2169,12 +2498,19 @@ mod tests {
         ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
-        for other in ["T-CFP-06", "T-CFP-07", "T-EDT-01"] {
+        for other in ["T-CFP-06", "T-EDT-01"] {
             assert!(
                 !is_implemented(other),
                 "{} must not be implemented in M9f",
                 other
             );
+        }
+        // M20: the Office tools arrive (T-CFP-07 included).
+        for m20 in [
+            "T-CFP-07", "T-CFP-08", "T-CFP-16", "T-C2P-01", "T-C2P-02", "T-C2P-03", "T-CMP-08",
+            "T-C2P-34",
+        ] {
+            assert!(is_implemented(m20), "{} must be implemented in M20", m20);
         }
     }
 
@@ -2255,6 +2591,10 @@ mod tests {
             extract: None,
             crop: None,
             header_footer: None,
+            pdf_ocr_for_office: false,
+            excel_layout: None,
+            pdfa: None,
+            html_options: None,
         }
     }
 
@@ -3132,5 +3472,231 @@ mod tests {
             other => panic!("ocr with an unknown language must fail, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // M20 — the new runners, end to end through `start_job`.
+
+    /// The Office engine tests share one lock: one of them points
+    /// the env override at a bogus binary to prove the missing
+    /// engine gate, and the others must not resolve the binary
+    /// while it points nowhere. A poisoned lock still grants
+    /// access — a failed test must not fail the rest.
+    static OFFICE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn office_env_guard() -> std::sync::MutexGuard<'static, ()> {
+        OFFICE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn start_job_pdf_to_word_via_libreoffice() {
+        let _guard = office_env_guard();
+        let dir = unique_temp_dir("m20-word-job");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &input).unwrap();
+        let req = base_request("T-CFP-07", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-word.docx");
+                assert!(outputs[0].path.exists());
+                let note = outputs[0].note.as_ref().expect("office note");
+                assert!(note.contains("LibreOffice"), "note: {note}");
+            }
+            other => panic!("pdf to word should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_pdf_to_excel_pure_rust() {
+        let _guard = office_env_guard();
+        let dir = unique_temp_dir("m20-excel-job");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &input).unwrap();
+        let mut req = base_request("T-CFP-08", vec![input], &dir);
+        req.excel_layout = Some(pdf_core::ExcelLayout::MultipleSheets);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-excel.xlsx");
+                assert!(outputs[0].path.exists());
+                let raw = std::fs::read(&outputs[0].path).unwrap();
+                let text = String::from_utf8_lossy(&raw);
+                assert!(
+                    text.contains("Spike B page four delta"),
+                    "workbook must hold the extracted text"
+                );
+            }
+            other => panic!("pdf to excel should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_office_to_pdf_from_docx() {
+        let _guard = office_env_guard();
+        let dir = unique_temp_dir("m20-office2pdf-job");
+        // Build a real .docx first with the engine itself.
+        let txt = dir.join("note.txt");
+        std::fs::write(&txt, "Hello from the M20 job test").unwrap();
+        let binary = pdf_core::resolve_office_binary().expect("libreoffice on the test VM");
+        let mut cmd = std::process::Command::new(&binary);
+        cmd.args([
+            &format!(
+                "-env:UserInstallation=file://{}/profile",
+                dir.display()
+            ),
+            "--headless",
+            "--convert-to",
+            "docx",
+            "--outdir",
+        ]);
+        cmd.arg(&dir);
+        cmd.arg(&txt);
+        assert!(cmd.output().unwrap().status.success());
+        let docx = dir.join("note.docx");
+        assert!(docx.exists());
+        let req = base_request("T-C2P-01", vec![docx], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                // `base_request` names the output from "/tmp/in.pdf".
+                assert_eq!(outputs[0].name, "in-pdf.pdf");
+                assert_eq!(outputs[0].pages, Some(1));
+                let note = outputs[0].note.as_ref().expect("office note");
+                assert!(note.contains("LibreOffice"), "note: {note}");
+            }
+            other => panic!("word to pdf should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_pdfa_2b() {
+        let dir = unique_temp_dir("m20-pdfa-job");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &input).unwrap();
+        let req = base_request("T-CMP-08", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-pdfa.pdf");
+                assert!(outputs[0].path.exists());
+                let note = outputs[0].note.as_ref().expect("pdfa note");
+                assert!(note.contains("PDF/A-2b"), "note: {note}");
+            }
+            other => panic!("pdf to pdfa should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_html_to_pdf_from_file() {
+        let _guard = office_env_guard();
+        let dir = unique_temp_dir("m20-html-job");
+        let input = dir.join("page.html");
+        std::fs::write(
+            &input,
+            "<html><body><h1>M20 HTML test</h1><p>Hello, PDF.</p></body></html>",
+        )
+        .unwrap();
+        let req = base_request("T-C2P-34", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                // `base_request` names the output from "/tmp/in.pdf".
+                assert_eq!(outputs[0].name, "in-html.pdf");
+                assert!(outputs[0].path.exists());
+                let txt = dir.join("out.txt");
+                let mut sink = |_: usize, _: usize| {};
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                pdf_core::pdf_to_text(
+                    &outputs[0].path,
+                    &pdf_core::PageSelection::All,
+                    &txt,
+                    &mut sink,
+                    &cancel,
+                )
+                .unwrap();
+                let text = std::fs::read_to_string(&txt).unwrap();
+                assert!(
+                    text.contains("M20 HTML test"),
+                    "output must hold the page text"
+                );
+            }
+            other => panic!("html to pdf should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_pdf_to_word_guard_two_inputs() {
+        let dir = unique_temp_dir("m20-word-guard");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &input).unwrap();
+        let second = dir.join("in2.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &second).unwrap();
+        let req = base_request("T-CFP-07", vec![input, second], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Failed { message } => {
+                assert_eq!(message, "PDF to Word needs exactly one input file.");
+                assert!(!dir.join("in-word.docx").exists());
+            }
+            other => panic!("two inputs must fail, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_office_tool_without_engine_refuses() {
+        let _guard = office_env_guard();
+        // Point the env override at a binary that does not exist:
+        // `resolve_office_binary` then reports no engine at all.
+        unsafe {
+            std::env::set_var(
+                pdf_core::OFFICE_ENV_OVERRIDE,
+                "/nonexistent/soffice-for-m20-test",
+            );
+        }
+        let dir = unique_temp_dir("m20-no-engine");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &input).unwrap();
+        let req = base_request("T-CFP-07", vec![input], &dir);
+        let outcome = run_to_end(start_job(req));
+        unsafe {
+            std::env::remove_var(pdf_core::OFFICE_ENV_OVERRIDE);
+        }
+        match outcome {
+            JobMsg::Failed { message } => {
+                assert!(
+                    message.contains("Install LibreOffice first"),
+                    "message: {message}"
+                );
+                assert!(!dir.join("in-word.docx").exists());
+            }
+            other => panic!("missing engine must fail, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn default_output_name_m20_suffixes() {
+        let cases = [
+            ("T-CFP-07", "word", "docx"),
+            ("T-CFP-08", "excel", "xlsx"),
+            ("T-CFP-16", "powerpoint", "pptx"),
+            ("T-C2P-01", "pdf", "pdf"),
+            ("T-C2P-02", "pdf", "pdf"),
+            ("T-C2P-03", "pdf", "pdf"),
+            ("T-CMP-08", "pdfa", "pdf"),
+            ("T-C2P-34", "html", "pdf"),
+        ];
+        for (tool_id, suffix, ext) in cases {
+            assert_eq!(
+                default_output_name(tool_id, Path::new("/tmp/report.pdf")),
+                format!("report-{}.{}", suffix, ext),
+                "tool {}",
+                tool_id
+            );
+        }
     }
 }

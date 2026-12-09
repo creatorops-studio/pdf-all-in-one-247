@@ -1,0 +1,38 @@
+LibreOffice — licence notice (M20)
+====================================
+
+PDF All in One 247 converts Office files with LibreOffice, used
+headless on the user's own machine. LibreOffice is free software,
+licensed under the Mozilla Public License 2.0 (MPL-2.0) and the
+GNU Lesser General Public License version 3 or later (LGPLv3+).
+
+What this app does with LibreOffice
+------------------------------------
+- It does NOT bundle LibreOffice binaries in the installer.
+  On first use of an Office tool, the app offers to download the
+  official Windows installer for one pinned release:
+
+    LibreOffice 25.8.7 — Windows x86-64 MSI
+    https://download.documentfoundation.org/libreoffice/stable/25.8.7/win/x86_64/LibreOffice_25.8.7_Win_x86-64.msi
+    Size: 366,170,112 bytes (~349.2 MiB)
+    SHA-256: ecdb65e76f5e91dc198b8c8dce5b5d6e1eb12fea6023553e52b591afd10b619d
+
+  The download is verified (size + SHA-256) before anything is
+  installed, and the installer only runs when the user presses
+  Download. After that install, every conversion runs 100% offline
+  on the user's machine — no file is ever sent to a cloud service.
+- On Linux and macOS the app uses a system-installed LibreOffice
+  found on PATH instead of downloading anything.
+
+Your rights
+------------
+- The full licence texts ship with this app:
+  `MPL-2.0.txt` and `LGPL-3.0.txt` in this folder.
+- LibreOffice source code is available from
+  https://www.libreoffice.org/download/ (see
+  https://git.libreoffice.org/core). Under the MPL-2.0 and LGPL,
+  you may obtain the source, modify it, and redistribute it under
+  those licences' terms.
+- LibreOffice is copyright The Document Foundation and its
+  contributors. This notice does not change the licence of
+  PDF All in One 247 itself (MIT for the free core).

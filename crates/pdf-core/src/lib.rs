@@ -43,8 +43,10 @@ pub mod document;
 pub mod error;
 pub mod export;
 pub mod ocr;
+pub mod office;
 pub mod organize;
 pub mod pages;
+pub mod pdfa;
 pub mod process;
 pub mod render;
 pub mod security;
@@ -107,6 +109,31 @@ pub use stamp::{
     StampFontSize, StampHAlign, StampVAlign, WatermarkKind, WatermarkLayer, WatermarkOptions,
     WatermarkOutcome, WatermarkPosition, WatermarkScope, base_font_from_name, crop_check,
     crop_pdf, header_footer_pdf, page_numbers_pdf, parse_hex_color, watermark_pdf,
+};
+
+/// M20 public API: Office conversion via LibreOffice headless
+/// (T-CFP-07/08/16, T-C2P-01/02/03, T-C2P-34) and PDF/A (T-CMP-08).
+pub use office::{
+    ExcelLayout, HtmlMargin, HtmlOrientation, HtmlPageSize, HtmlToPdfOptions, OfficeOutcome,
+    OfficeStatus, OFFICE_DOWNLOAD_LICENSES, OFFICE_ENV_OVERRIDE, OFFICE_UPDATE_CHECK_URL,
+    PINNED_LIBREOFFICE_VERSION, PINNED_LIBREOFFICE_WINDOWS_FILE_NAME,
+    PINNED_LIBREOFFICE_WINDOWS_SHA256,
+    PINNED_LIBREOFFICE_WINDOWS_SIZE_BYTES, PINNED_LIBREOFFICE_WINDOWS_URL,
+    build_xlsx, download_file, html_to_pdf, inject_page_css, latest_stable_version,
+    office_data_dir, office_status, office_to_pdf, office_version, parse_office_version,
+    parse_stable_versions, pdf_to_excel, pdf_to_powerpoint, pdf_to_word, resolve_office_binary,
+    sha256_hex, write_pasted_html, write_zip_stored, zip_entries, zip_has_entry,
+    MAX_LONG_PAGE_HEIGHT_MM,
+};
+/// M20: the MSI installer only exists on Windows (same gate as the
+/// definition in `office.rs` and the call site in `app.rs`); without
+/// this re-export the Windows cross-compile fails with E0425 even
+/// though the Linux check passes, because the call site is cfg'd out
+/// on Linux.
+#[cfg(target_os = "windows")]
+pub use office::install_office_msi;
+pub use pdfa::{
+    PdfALevel, PdfAOptions, PdfAOutcome, convert_to_pdfa, unembedded_fonts, winansi_to_unicode,
 };
 
 /// Crate version (matches the workspace version).

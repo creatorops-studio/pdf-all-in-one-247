@@ -36,7 +36,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::Arc;
 use std::thread;
 
 use egui::text::{LayoutJob, TextFormat};
@@ -1068,6 +1070,41 @@ enum ContinueAction {
     SaveAs,
 }
 
+/// M20 — the first-use LibreOffice download's state on a tool page
+/// or in Settings. `Downloading` carries the bytes received so far
+/// and the expected total, when the server reported one.
+#[derive(Debug, Clone, PartialEq)]
+enum OfficeDownloadState {
+    Idle,
+    Downloading { received: u64, total: Option<u64> },
+    Installing,
+    Done,
+    Failed(String),
+}
+
+/// M20 — messages from the LibreOffice download, update-check and
+/// HTML-fetch worker threads, polled once per frame while active.
+/// (`DownloadInstalling` is only constructed on Windows — the
+/// `msiexec` step does not exist on other systems.)
+#[allow(dead_code)]
+enum OfficeWorkerMsg {
+    DownloadProgress(u64, Option<u64>),
+    DownloadInstalling,
+    DownloadDone(PathBuf),
+    DownloadFailed(String),
+    UpdateResult(String),
+    HtmlFetched(PathBuf),
+}
+
+/// M20 — which HTML source the HTML-to-PDF panel uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum HtmlSourceUi {
+    #[default]
+    File,
+    Url,
+    Paste,
+}
+
 /// One row in the palette: a small group heading, or a tool.
 /// (The group labels come from the registry: "Favourites",
 /// "Recently used", "Most Popular" — ui-spec §3.6.)
@@ -1281,6 +1318,49 @@ pub struct PdfApp {
     header_footer_margin_text: String,
     header_footer_pages_text: String,
     header_footer_different_first: bool,
+    /// M20 — cached LibreOffice engine state, refreshed in
+    /// `open_tool` for Office tools and in `open_settings`
+    /// (never per frame: the check spawns `soffice --version`).
+    office_status: Option<pdf_core::OfficeStatus>,
+    /// M20 — the first-use LibreOffice download's state, plus the
+    /// worker channel polled once per frame while downloading and
+    /// the cancel flag for the worker thread.
+    office_download: OfficeDownloadState,
+    office_download_rx: Option<Receiver<OfficeWorkerMsg>>,
+    office_download_cancel: Option<Arc<AtomicBool>>,
+    /// M20 — result of the last "Check for updates" (the newest
+    /// stable version, or the failure reason), plus its worker
+    /// channel.
+    office_update_result: Option<String>,
+    office_update_rx: Option<Receiver<OfficeWorkerMsg>>,
+    /// M20 — PDF-to-Office OCR toggles (one per tool page).
+    pdf_to_word_ocr: bool,
+    pdf_to_excel_ocr: bool,
+    pdf_to_ppt_ocr: bool,
+    /// M20 — PDF to Excel layout (false = one sheet, true = one
+    /// sheet per page).
+    excel_layout_multiple: bool,
+    /// M20 — PDF/A level + allow-downgrade toggle.
+    pdfa_level: pdf_core::PdfALevel,
+    pdfa_allow_downgrade: bool,
+    /// M20 — HTML to PDF source + options. `html_temp_input` is
+    /// the temp file written for a pasted or downloaded page;
+    /// `html_paste_written` is the paste text it was written from,
+    /// so the file is only rewritten when the text changes.
+    html_source: HtmlSourceUi,
+    html_url_text: String,
+    html_paste_text: String,
+    html_paste_written: String,
+    html_temp_input: Option<PathBuf>,
+    html_fetching: bool,
+    html_fetch_error: Option<String>,
+    html_fetch_rx: Option<Receiver<OfficeWorkerMsg>>,
+    /// M20 — HTML to PDF page options. Defaults are the spec
+    /// defaults (A4, portrait, no margins, single long page on).
+    html_page_size: pdf_core::HtmlPageSize,
+    html_orientation: pdf_core::HtmlOrientation,
+    html_margin: pdf_core::HtmlMargin,
+    html_single_long: bool,
     /// Cached Tesseract availability for the Rotate page (M11c A3):
     /// `Some(true)` when `tesseract --version` runs, `Some(false)`
     /// when it does not, `None` before the page was ever opened.
@@ -1520,6 +1600,30 @@ impl Default for PdfApp {
             header_footer_margin_text: "10".to_string(),
             header_footer_pages_text: String::new(),
             header_footer_different_first: false,
+            office_status: None,
+            office_download: OfficeDownloadState::Idle,
+            office_download_rx: None,
+            office_download_cancel: None,
+            office_update_result: None,
+            office_update_rx: None,
+            pdf_to_word_ocr: false,
+            pdf_to_excel_ocr: false,
+            pdf_to_ppt_ocr: false,
+            excel_layout_multiple: false,
+            pdfa_level: pdf_core::PdfALevel::A2b,
+            pdfa_allow_downgrade: false,
+            html_source: HtmlSourceUi::default(),
+            html_url_text: String::new(),
+            html_paste_text: String::new(),
+            html_paste_written: String::new(),
+            html_temp_input: None,
+            html_fetching: false,
+            html_fetch_error: None,
+            html_fetch_rx: None,
+            html_page_size: pdf_core::HtmlPageSize::default(),
+            html_orientation: pdf_core::HtmlOrientation::default(),
+            html_margin: pdf_core::HtmlMargin::default(),
+            html_single_long: true,
             rotate_tesseract_available: None,
             split_mode_ui: SplitModeUi::default(),
             split_ranges: Vec::new(),
@@ -1785,6 +1889,9 @@ impl PdfApp {
         let bin = pdf_core::resolve_tesseract_binary();
         let runs = pdf_core::tesseract_runs(&bin);
         self.settings_tesseract = Some((bin, runs));
+        // M20: same rule for the LibreOffice engine status shown
+        // in the Settings Office section.
+        self.refresh_office_status();
     }
 
     /// M15: persist settings now (to the test override path when one
@@ -2243,6 +2350,59 @@ impl PdfApp {
         self.header_footer_margin_text = trim_margin_text(options.margin_mm);
         self.header_footer_pages_text = format_page_selection(&options.selection);
         self.header_footer_different_first = options.different_first;
+    }
+
+    /// Test hook (M20): set the PDF/A panel state.
+    pub fn set_pdfa_options_for_test(&mut self, level: pdf_core::PdfALevel, allow_downgrade: bool) {
+        self.pdfa_level = level;
+        self.pdfa_allow_downgrade = allow_downgrade;
+    }
+
+    /// Test hook (M20): set the PDF-to-Office OCR toggle for one tool.
+    pub fn set_office_ocr_for_test(&mut self, tool_id: &str, ocr: bool) {
+        match tool_id {
+            "T-CFP-07" => self.pdf_to_word_ocr = ocr,
+            "T-CFP-08" => self.pdf_to_excel_ocr = ocr,
+            "T-CFP-16" => self.pdf_to_ppt_ocr = ocr,
+            _ => {}
+        }
+    }
+
+    /// Test hook (M20): set the PDF-to-Excel layout (false = one sheet).
+    pub fn set_excel_layout_for_test(&mut self, multiple: bool) {
+        self.excel_layout_multiple = multiple;
+    }
+
+    /// Test hook (M20): set the HTML-to-PDF page options.
+    pub fn set_html_options_for_test(&mut self, options: pdf_core::HtmlToPdfOptions) {
+        self.html_page_size = options.page_size;
+        self.html_orientation = options.orientation;
+        self.html_margin = options.margin;
+        self.html_single_long = options.single_long_page;
+    }
+
+    /// Test hook (M20): set the HTML source tab ("url" / "paste" /
+    /// anything else = file) and its text.
+    pub fn set_html_source_for_test(&mut self, source: &str, text: &str) {
+        match source {
+            "url" => {
+                self.html_source = HtmlSourceUi::Url;
+                self.html_url_text = text.to_string();
+            }
+            "paste" => {
+                self.html_source = HtmlSourceUi::Paste;
+                self.html_paste_text = text.to_string();
+            }
+            _ => {
+                self.html_source = HtmlSourceUi::File;
+            }
+        }
+    }
+
+    /// Test hook (M20): set the cached LibreOffice status directly
+    /// (the real `open_tool` refresh runs `soffice --version`).
+    pub fn set_office_status_for_test(&mut self, status: pdf_core::OfficeStatus) {
+        self.office_status = Some(status);
     }
 
     /// Watermark (M19): resolve the panel state to engine options.
@@ -3207,12 +3367,11 @@ impl PdfApp {
                 push_tool(&mut out, "T-SEC-01");
                 push_tool(&mut out, "T-ORG-02");
             }
-            // After a PDF-to-Word conversion: the Editor (§5.5 default).
-            // (Not implemented yet, so `push_tool` filters it out
-            // and this arm offers nothing until it is built.)
-            "T-CFP-07" => {
-                push_tool(&mut out, "T-EDT-01");
-            }
+            // M20: no explicit arms for the Office / PDF/A / HTML
+            // tools — the default arm below suggests the round trip
+            // by output extension (a .docx suggests Word to PDF, a
+            // .pdf suggests Compress / Protect / Split), which is
+            // exactly the finishing step each of them wants.
             _ => {
                 if let Some(ext) = result
                     .path
@@ -3286,6 +3445,425 @@ impl PdfApp {
             self.rotate_tesseract_available = Some(pdf_core::tesseract_runs(
                 &pdf_core::resolve_tesseract_binary(),
             ));
+        }
+        // M20: refresh the cached LibreOffice status when an Office
+        // tool opens (`soffice --version`, ~1 s on first launch —
+        // never per frame). Leaving the HTML page drops its temp
+        // input file (pasted / downloaded page).
+        if matches!(
+            tool_id,
+            "T-CFP-07" | "T-CFP-08" | "T-CFP-16" | "T-C2P-01" | "T-C2P-02" | "T-C2P-03"
+                | "T-CMP-08" | "T-C2P-34"
+        ) {
+            self.refresh_office_status();
+        }
+        if tool_id != "T-C2P-34" {
+            self.clear_html_temp_input();
+        }
+    }
+
+    /// M20 — refresh the cached LibreOffice status (spawns
+    /// `soffice --version` when a binary is found; callers are
+    /// `open_tool` / `open_settings`, never per-frame code).
+    fn refresh_office_status(&mut self) {
+        self.office_status = Some(pdf_core::office_status());
+    }
+
+    /// M20 — whether the cached engine status says the engine is
+    /// ready. `None` (never checked) counts as not ready.
+    fn office_ready(&self) -> bool {
+        matches!(
+            self.office_status,
+            Some(pdf_core::OfficeStatus::Ready { .. })
+        )
+    }
+
+    /// M20 — delete the HTML temp input file (pasted / downloaded
+    /// page) and drop it from the HTML tool's file list.
+    fn clear_html_temp_input(&mut self) {
+        if let Some(path) = self.html_temp_input.take() {
+            let _ = std::fs::remove_file(&path);
+            if let Some(list) = self.tool_files.get_mut("T-C2P-34") {
+                list.retain(|f| f.path != path);
+            }
+        }
+        self.html_paste_written.clear();
+    }
+
+    /// M20 — keep the HTML tool's input file in sync with the
+    /// Paste tab: when the pasted text is non-empty and differs
+    /// from what was last written, write it to a temp file and
+    /// list it as the tool's input. Called from `show_tool_page`
+    /// before the panel draws, so the action bar's file count
+    /// already sees it.
+    fn sync_html_input(&mut self, tool_id: &str) {
+        if tool_id != "T-C2P-34" || self.html_source != HtmlSourceUi::Paste {
+            return;
+        }
+        let text = self.html_paste_text.trim().to_string();
+        if text.is_empty() {
+            self.clear_html_temp_input();
+            return;
+        }
+        if self.html_paste_written == text && self.html_temp_input.is_some() {
+            return;
+        }
+        match pdf_core::write_pasted_html(&text) {
+            Ok(path) => {
+                self.clear_html_temp_input();
+                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                self.tool_files
+                    .entry("T-C2P-34")
+                    .or_default()
+                    .push(InputFile {
+                        name: "pasted.html".to_string(),
+                        path: path.clone(),
+                        size_bytes: size,
+                        pages: None,
+                    });
+                self.html_temp_input = Some(path);
+                self.html_paste_written = text;
+            }
+            Err(e) => {
+                self.notice = job::map_error(&e);
+            }
+        }
+    }
+
+    /// M20 — start the first-use LibreOffice download on a worker
+    /// thread: the pinned MSI, verified by size + SHA-256.
+    /// Progress arrives on `office_download_rx`, polled once per
+    /// frame in `poll_channels`; on success the installer runs on
+    /// Windows (quiet `msiexec`, may need administrator rights)
+    /// and the cached engine status refreshes. On other systems
+    /// the file is only downloaded — the user runs the installer
+    /// by hand (the VM test machine already has LibreOffice from
+    /// apt, so the engine is Ready there without a download).
+    fn start_office_download(&mut self) {
+        if matches!(
+            self.office_download,
+            OfficeDownloadState::Downloading { .. } | OfficeDownloadState::Installing
+        ) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<OfficeWorkerMsg>();
+        self.office_download_rx = Some(rx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.office_download_cancel = Some(Arc::clone(&cancel));
+        self.office_download = OfficeDownloadState::Downloading {
+            received: 0,
+            total: Some(pdf_core::PINNED_LIBREOFFICE_WINDOWS_SIZE_BYTES),
+        };
+        std::thread::spawn(move || {
+            let dest = std::env::temp_dir()
+                .join("pdf-all-in-one-247-libreoffice")
+                .join(pdf_core::PINNED_LIBREOFFICE_WINDOWS_FILE_NAME);
+            let mut progress = |received: u64, total: Option<u64>| {
+                let _ = tx.send(OfficeWorkerMsg::DownloadProgress(received, total));
+            };
+            let result = pdf_core::download_file(
+                pdf_core::PINNED_LIBREOFFICE_WINDOWS_URL,
+                &dest,
+                Some(pdf_core::PINNED_LIBREOFFICE_WINDOWS_SHA256),
+                Some(pdf_core::PINNED_LIBREOFFICE_WINDOWS_SIZE_BYTES),
+                &mut progress,
+                &cancel,
+            );
+            match result {
+                Ok(_) => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = tx.send(OfficeWorkerMsg::DownloadInstalling);
+                        match pdf_core::install_office_msi(&dest, &cancel) {
+                            Ok(()) => {
+                                let _ = tx.send(OfficeWorkerMsg::DownloadDone(dest));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(OfficeWorkerMsg::DownloadFailed(
+                                    job::map_error(&e),
+                                ));
+                            }
+                        }
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let _ = tx.send(OfficeWorkerMsg::DownloadDone(dest));
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(OfficeWorkerMsg::DownloadFailed(job::map_error(&e)));
+                }
+            }
+        });
+    }
+
+    /// M20 — start the "Check for updates" worker: fetch the
+    /// stable release list and report the newest stable version
+    /// (no silent update — the panel only reports it).
+    fn start_office_update_check(&mut self) {
+        if self.office_update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<OfficeWorkerMsg>();
+        self.office_update_rx = Some(rx);
+        self.office_update_result = None;
+        std::thread::spawn(move || {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let message = match pdf_core::latest_stable_version(&cancel) {
+                Ok(version) => version,
+                Err(pdf_core::Error::DownloadFailed { detail }) => detail,
+                Err(e) => job::map_error(&e),
+            };
+            let _ = tx.send(OfficeWorkerMsg::UpdateResult(message));
+        });
+    }
+
+    /// M20 — start downloading the HTML page the user typed, on a
+    /// worker thread. On success the downloaded file becomes the
+    /// HTML tool's input (polled in `poll_channels`); on failure
+    /// the panel shows the reason and the user can retry.
+    fn start_html_fetch(&mut self) {
+        let url = self.html_url_text.trim().to_string();
+        if url.is_empty() || self.html_fetching {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<OfficeWorkerMsg>();
+        self.html_fetch_rx = Some(rx);
+        self.html_fetching = true;
+        self.html_fetch_error = None;
+        std::thread::spawn(move || {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir()
+                .join(format!("pdf-all-in-one-247-html-{}-{nanos}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let dest = dir.join("page.html");
+            let cancel = Arc::new(AtomicBool::new(false));
+            let mut sink = |_: u64, _: Option<u64>| {};
+            match pdf_core::download_file(&url, &dest, None, None, &mut sink, &cancel) {
+                Ok(_) => {
+                    let _ = tx.send(OfficeWorkerMsg::HtmlFetched(dest));
+                }
+                Err(e) => {
+                    let _ = tx.send(OfficeWorkerMsg::DownloadFailed(job::map_error(&e)));
+                }
+            }
+        });
+    }
+
+    /// M20 — the shared LibreOffice engine panel shown at the top
+    /// of every Office tool page and in Settings: Ready shows the
+    /// installed version; Missing shows the download (pinned
+    /// version + size + licences), progress while downloading, and
+    /// Retry after a failure. The panel never downloads on its
+    /// own — only the Download button starts it. The update check
+    /// only reports the newest stable version; it never upgrades
+    /// silently.
+    fn show_office_engine_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        rtl: bool,
+        t: &'static i18n::Strings,
+    ) {
+        let lang = self.language();
+        let at = i18n::app_strings(lang);
+        option_group_heading(
+            ui,
+            rtl,
+            at.office_engine_heading,
+            category_color("Convert to PDF"),
+        );
+        match &self.office_status {
+            Some(pdf_core::OfficeStatus::Ready { version, .. }) => {
+                aligned_label(
+                    ui,
+                    rtl,
+                    &at.office_engine_ready.replace("{}", version),
+                );
+            }
+            _ => {
+                aligned_label(ui, rtl, at.office_engine_missing);
+            }
+        }
+        match &self.office_download {
+            OfficeDownloadState::Idle => {
+                let size = format_size(pdf_core::PINNED_LIBREOFFICE_WINDOWS_SIZE_BYTES);
+                aligned_label(ui, rtl, &at.office_download_size.replace("{}", &size));
+                aligned_label(ui, rtl, at.office_licence_note);
+                if ui.button(at.office_download_button).clicked() {
+                    self.start_office_download();
+                }
+                if cfg!(target_os = "windows") {
+                    aligned_label(ui, rtl, at.office_install_note);
+                }
+            }
+            OfficeDownloadState::Downloading { received, total } => {
+                let progress = match total {
+                    Some(t) if *t > 0 => (*received as f32 / *t as f32).clamp(0.0, 1.0),
+                    _ => 0.0,
+                };
+                let text = match total {
+                    Some(t) => format!("{} / {}", format_size(*received), format_size(*t)),
+                    None => format_size(*received),
+                };
+                aligned_label(ui, rtl, &at.office_downloading.replace("{}", &text));
+                ui.add(
+                    egui::ProgressBar::new(progress)
+                        .show_percentage()
+                        .animate(true),
+                );
+                if ui.button(t.cancel).clicked() {
+                    if let Some(cancel) = &self.office_download_cancel {
+                        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            }
+            OfficeDownloadState::Installing => {
+                aligned_label(ui, rtl, at.office_download_done);
+            }
+            OfficeDownloadState::Done => {
+                aligned_label(ui, rtl, at.office_licence_note);
+            }
+            OfficeDownloadState::Failed(message) => {
+                aligned_label(
+                    ui,
+                    rtl,
+                    &at.office_download_failed.replace("{}", message),
+                );
+                if ui.button(at.office_download_retry).clicked() {
+                    self.start_office_download();
+                }
+            }
+        }
+        ui.add_space(4.0);
+        let checking = self.office_update_rx.is_some();
+        if ui
+            .add_enabled(!checking, egui::Button::new(at.office_update_check))
+            .clicked()
+        {
+            self.start_office_update_check();
+        }
+        if let Some(result) = &self.office_update_result {
+            if result == pdf_core::PINNED_LIBREOFFICE_VERSION {
+                aligned_label(
+                    ui,
+                    rtl,
+                    &at.office_update_latest
+                        .replace("{}", pdf_core::PINNED_LIBREOFFICE_VERSION),
+                );
+            } else if result
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+            {
+                aligned_label(ui, rtl, &at.office_update_available.replace("{}", result));
+            } else {
+                aligned_label(ui, rtl, result);
+            }
+        }
+    }
+
+    /// M20 — poll the LibreOffice download / update-check / HTML
+    /// fetch channels (non-blocking). Called once per frame from
+    /// `poll_channels`.
+    fn poll_office_channels(&mut self) {
+        if let Some(rx) = &self.office_download_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(OfficeWorkerMsg::DownloadProgress(received, total)) => {
+                        self.office_download =
+                            OfficeDownloadState::Downloading { received, total };
+                    }
+                    Ok(OfficeWorkerMsg::DownloadInstalling) => {
+                        self.office_download = OfficeDownloadState::Installing;
+                    }
+                    Ok(OfficeWorkerMsg::DownloadDone(_path)) => {
+                        self.office_download = OfficeDownloadState::Done;
+                        self.office_download_rx = None;
+                        self.office_download_cancel = None;
+                        self.refresh_office_status();
+                        break;
+                    }
+                    Ok(OfficeWorkerMsg::DownloadFailed(message)) => {
+                        self.office_download = OfficeDownloadState::Failed(message);
+                        self.office_download_rx = None;
+                        self.office_download_cancel = None;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        if matches!(
+                            self.office_download,
+                            OfficeDownloadState::Downloading { .. }
+                                | OfficeDownloadState::Installing
+                        ) {
+                            self.office_download = OfficeDownloadState::Failed(
+                                "The download stopped unexpectedly. Try again.".to_string(),
+                            );
+                        }
+                        self.office_download_rx = None;
+                        self.office_download_cancel = None;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.office_update_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(OfficeWorkerMsg::UpdateResult(message)) => {
+                        self.office_update_result = Some(message);
+                        self.office_update_rx = None;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.office_update_rx = None;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.html_fetch_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(OfficeWorkerMsg::HtmlFetched(path)) => {
+                        self.html_fetching = false;
+                        self.html_fetch_error = None;
+                        self.html_fetch_rx = None;
+                        self.clear_html_temp_input();
+                        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                        self.tool_files
+                            .entry("T-C2P-34")
+                            .or_default()
+                            .push(InputFile {
+                                name: "page.html".to_string(),
+                                path: path.clone(),
+                                size_bytes: size,
+                                pages: None,
+                            });
+                        self.html_temp_input = Some(path);
+                        break;
+                    }
+                    Ok(OfficeWorkerMsg::DownloadFailed(message)) => {
+                        self.html_fetching = false;
+                        self.html_fetch_error = Some(message);
+                        self.html_fetch_rx = None;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.html_fetching = false;
+                        self.html_fetch_rx = None;
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -3713,6 +4291,40 @@ impl PdfApp {
             } else {
                 None
             },
+            // M20: the Office panels feed the runner.
+            pdf_ocr_for_office: match tool_id {
+                "T-CFP-07" => self.pdf_to_word_ocr,
+                "T-CFP-08" => self.pdf_to_excel_ocr,
+                "T-CFP-16" => self.pdf_to_ppt_ocr,
+                _ => false,
+            },
+            excel_layout: if tool_id == "T-CFP-08" {
+                Some(if self.excel_layout_multiple {
+                    pdf_core::ExcelLayout::MultipleSheets
+                } else {
+                    pdf_core::ExcelLayout::OneSheet
+                })
+            } else {
+                None
+            },
+            pdfa: if tool_id == "T-CMP-08" {
+                Some(pdf_core::PdfAOptions {
+                    level: self.pdfa_level,
+                    allow_downgrade: self.pdfa_allow_downgrade,
+                })
+            } else {
+                None
+            },
+            html_options: if tool_id == "T-C2P-34" {
+                Some(pdf_core::HtmlToPdfOptions {
+                    page_size: self.html_page_size,
+                    orientation: self.html_orientation,
+                    margin: self.html_margin,
+                    single_long_page: self.html_single_long,
+                })
+            } else {
+                None
+            },
         };
         self.job = Some(RunningJob {
             tool_id,
@@ -3822,6 +4434,50 @@ impl PdfApp {
             "T-ORG-05" => self.resolve_extract_selection().err(),
             "T-EDT-03" => self.resolve_crop().err(),
             "T-EDT-06" => self.resolve_header_footer().err(),
+            // M20: Office tools that need LibreOffice stay blocked
+            // until the cached engine status says Ready (the panel
+            // shows the download). PDF to Excel and PDF/A run
+            // without the engine, so they never block here.
+            "T-CFP-07" | "T-CFP-16" | "T-C2P-01" | "T-C2P-02" | "T-C2P-03" => {
+                if self.office_ready() {
+                    None
+                } else {
+                    Some(i18n::app_strings(lang).office_not_ready.to_string())
+                }
+            }
+            "T-C2P-34" => {
+                if !self.office_ready() {
+                    Some(i18n::app_strings(lang).office_not_ready.to_string())
+                } else {
+                    match self.html_source {
+                        HtmlSourceUi::File => None,
+                        HtmlSourceUi::Url => {
+                            if self.files_for(tool_id).is_empty() {
+                                Some(
+                                    i18n::app_strings(lang)
+                                        .html_need_input
+                                        .to_string(),
+                                )
+                            } else {
+                                None
+                            }
+                        }
+                        HtmlSourceUi::Paste => {
+                            if self.html_paste_text.trim().is_empty()
+                                && self.files_for(tool_id).is_empty()
+                            {
+                                Some(
+                                    i18n::app_strings(lang)
+                                        .html_need_input
+                                        .to_string(),
+                                )
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                }
+            }
             _ => None,
         }
     }
@@ -3840,6 +4496,8 @@ impl PdfApp {
     /// Poll the job channel (non-blocking) and the picker/metadata
     /// channels. Called once per frame.
     fn poll_channels(&mut self, ctx: &egui::Context) {
+        // M20: LibreOffice download / update-check / HTML fetch.
+        self.poll_office_channels();
         // Job progress.
         if let Some(running) = &mut self.job {
             let mut finished: Option<JobMsg> = None;
@@ -5034,6 +5692,14 @@ impl PdfApp {
                     }
                     ui.add_space(8.0);
 
+                    // M20: Office engine (LibreOffice) — the same
+                    // panel as on the Office tool pages: installed
+                    // version, or the first-use download + update
+                    // check. The pinned version is recorded in the
+                    // CHANGELOG (§M20) and in the About licences.
+                    self.show_office_engine_panel(ui, rtl, t);
+                    ui.add_space(8.0);
+
                     // Recent files + reset.
                     ui.horizontal(|ui| {
                         if ui.button(at.settings_clear_recents).clicked() {
@@ -5658,6 +6324,11 @@ impl PdfApp {
             self.sync_rotate_per_page(tool_id);
         } else if matches!(tool_id, "T-ORG-03" | "T-ORG-04") {
             self.sync_organize_editor(tool_id);
+        }
+        // M20: keep the HTML Paste tab's temp input in sync before
+        // the panel draws and the action bar reads the file count.
+        if tool_id == "T-C2P-34" {
+            self.sync_html_input(tool_id);
         }
 
         // Options panel, ~300 px (§5.3). In RTL it sits on the LEFT
@@ -6818,6 +7489,153 @@ impl PdfApp {
                         ui.add_space(4.0);
                         aligned_label(ui, rtl, &err);
                     }
+                }
+                // M20: the Office tools share the engine panel; the
+                // OCR toggle is wired to the runner (never
+                // display-only — the Split lesson from M17).
+                "T-CFP-07" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    self.show_office_engine_panel(ui, rtl, t);
+                    ui.add_space(8.0);
+                    ui.checkbox(&mut self.pdf_to_word_ocr, at.office_ocr_label);
+                }
+                "T-CFP-08" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    self.show_office_engine_panel(ui, rtl, t);
+                    ui.add_space(8.0);
+                    ui.checkbox(&mut self.pdf_to_excel_ocr, at.office_ocr_label);
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.excel_layout_label);
+                    ui.radio_value(
+                        &mut self.excel_layout_multiple,
+                        false,
+                        at.excel_layout_one,
+                    );
+                    ui.radio_value(
+                        &mut self.excel_layout_multiple,
+                        true,
+                        at.excel_layout_multiple,
+                    );
+                }
+                "T-CFP-16" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    self.show_office_engine_panel(ui, rtl, t);
+                    ui.add_space(8.0);
+                    ui.checkbox(&mut self.pdf_to_ppt_ocr, at.office_ocr_label);
+                }
+                "T-C2P-01" | "T-C2P-02" | "T-C2P-03" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    self.show_office_engine_panel(ui, rtl, t);
+                }
+                // M20: PDF/A — all eight levels plus the downgrade
+                // toggle. Pure Rust, so no engine panel here.
+                "T-CMP-08" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.pdfa_level_label);
+                    for level in pdf_core::PdfALevel::all() {
+                        ui.radio_value(&mut self.pdfa_level, level, level.label());
+                    }
+                    ui.checkbox(&mut self.pdfa_allow_downgrade, at.pdfa_allow_downgrade);
+                }
+                // M20: HTML to PDF — URL / file / paste, plus paper
+                // size, orientation, margins and single-long-page.
+                // The File tab uses the page's normal file picker;
+                // the URL tab downloads to a temp file first, the
+                // Paste tab writes the text to one (see
+                // `sync_html_input`).
+                "T-C2P-34" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    self.show_office_engine_panel(ui, rtl, t);
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.html_source_label);
+                    ui.radio_value(
+                        &mut self.html_source,
+                        HtmlSourceUi::File,
+                        at.html_source_file,
+                    );
+                    ui.radio_value(
+                        &mut self.html_source,
+                        HtmlSourceUi::Url,
+                        at.html_source_url,
+                    );
+                    ui.radio_value(
+                        &mut self.html_source,
+                        HtmlSourceUi::Paste,
+                        at.html_source_paste,
+                    );
+                    match self.html_source {
+                        HtmlSourceUi::File => {}
+                        HtmlSourceUi::Url => {
+                            ui.add_space(4.0);
+                            aligned_label(ui, rtl, at.html_url_label);
+                            ui.text_edit_singleline(&mut self.html_url_text);
+                            let fetching = self.html_fetching;
+                            if ui
+                                .add_enabled(
+                                    !fetching,
+                                    egui::Button::new(at.html_fetch_button),
+                                )
+                                .clicked()
+                            {
+                                self.start_html_fetch();
+                            }
+                            if fetching {
+                                ui.add(egui::ProgressBar::new(0.0).animate(true));
+                            }
+                            if let Some(err) = &self.html_fetch_error {
+                                aligned_label(
+                                    ui,
+                                    rtl,
+                                    &at.html_bad_url.replace("{}", err),
+                                );
+                            }
+                        }
+                        HtmlSourceUi::Paste => {
+                            ui.add_space(4.0);
+                            aligned_label(ui, rtl, at.html_paste_label);
+                            ui.text_edit_multiline(&mut self.html_paste_text);
+                        }
+                    }
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.html_page_size_label);
+                    ui.horizontal(|ui| {
+                        for size in [
+                            pdf_core::HtmlPageSize::A3,
+                            pdf_core::HtmlPageSize::A4,
+                            pdf_core::HtmlPageSize::A5,
+                            pdf_core::HtmlPageSize::Letter,
+                        ] {
+                            ui.radio_value(&mut self.html_page_size, size, size.label());
+                        }
+                    });
+                    aligned_label(ui, rtl, at.html_orientation_label);
+                    ui.radio_value(
+                        &mut self.html_orientation,
+                        pdf_core::HtmlOrientation::Portrait,
+                        at.html_orientation_portrait,
+                    );
+                    ui.radio_value(
+                        &mut self.html_orientation,
+                        pdf_core::HtmlOrientation::Landscape,
+                        at.html_orientation_landscape,
+                    );
+                    aligned_label(ui, rtl, at.html_margin_label);
+                    ui.radio_value(
+                        &mut self.html_margin,
+                        pdf_core::HtmlMargin::None,
+                        at.html_margin_none,
+                    );
+                    ui.radio_value(
+                        &mut self.html_margin,
+                        pdf_core::HtmlMargin::Small,
+                        at.html_margin_small,
+                    );
+                    ui.radio_value(
+                        &mut self.html_margin,
+                        pdf_core::HtmlMargin::Big,
+                        at.html_margin_big,
+                    );
+                    ui.checkbox(&mut self.html_single_long, at.html_single_long);
                 }
                 _ => {
                     aligned_label(ui, rtl, t.no_options);

@@ -304,13 +304,13 @@ fn home_fits_at_800x500() {
         "drop zone should be 120 px tall, got {:.0}",
         drop.height()
     );
-    // All 28 Browse cards render once every category is expanded.
+    // All 34 Browse cards render once every category is expanded.
     expand_all_browse(&mut harness, Language::English);
     let rendered = harness.state().measurements().browse_cards_rendered;
     eprintln!("M12 Home 800x500: Browse cards rendered, all open: {rendered}");
     assert_eq!(
-        rendered, 28,
-        "all six categories hold 28 tools, got {rendered}"
+        rendered, 34,
+        "all six categories hold 34 tools, got {rendered}"
     );
 }
 

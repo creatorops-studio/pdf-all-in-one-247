@@ -23,7 +23,9 @@
 //!
 //! Scope (M7): 22 tools — the 12 prototype tools plus the 10 missing
 //! MVP entries — plus the 6 M19 tools (T-EDT-04, T-ORG-25, T-ORG-06,
-//! T-ORG-05, T-EDT-03, T-EDT-06), 28 in total. Every entry carries the fields the UI needs: spec id,
+//! T-ORG-05, T-EDT-03, T-EDT-06) and the 8 M20 tools (T-CFP-07 and
+//! T-C2P-01 become implemented; T-CFP-08, T-CFP-16, T-C2P-02,
+//! T-C2P-03, T-CMP-08, T-C2P-34 are new), 34 in total. Every entry carries the fields the UI needs: spec id,
 //! display name, category (verified against ui-spec §2.7), one-line
 //! description, task sentence (plain task language, not a restatement
 //! of the tool name), keywords, synonyms, input/output file types, and
@@ -933,6 +935,196 @@ pub static TOOLS: &[Tool] = &[
         run_label: "Add Header & Footer",
         glyph: '☰',
     },
+    // M20 — Office + PDF/A + HTML tools. T-CFP-16 (PDF to
+    // PowerPoint) and T-C2P-34 (HTML to PDF) are new ids: the
+    // inventory has no PDF-to-PowerPoint tool and no HTML tool.
+    Tool {
+        id: "T-CFP-08",
+        name: "PDF to Excel",
+        category: "Convert from PDF",
+        one_line: "Turn a PDF into an Excel spreadsheet.",
+        task_sentence: "Turn a PDF into Excel",
+        keywords: &[
+            "pdf",
+            "excel",
+            "xlsx",
+            "xls",
+            "spreadsheet",
+            "convert",
+            "chuyen sang excel",
+            "sang excel",
+            "chuyển sang excel",
+            "bang tinh",
+            "bảng tính",
+        ],
+        synonyms: &[
+            "pdf to xlsx",
+            "convert to excel",
+            "turn into excel",
+            "export to excel",
+        ],
+        input_types: &["pdf"],
+        output_types: &["xlsx"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to Excel",
+        glyph: 'X',
+    },
+    Tool {
+        id: "T-CFP-16",
+        name: "PDF to PowerPoint",
+        category: "Convert from PDF",
+        one_line: "Turn a PDF into an editable PowerPoint presentation.",
+        task_sentence: "Turn a PDF into PowerPoint",
+        keywords: &[
+            "pdf",
+            "powerpoint",
+            "pptx",
+            "ppt",
+            "presentation",
+            "slides",
+            "convert",
+            "chuyen sang powerpoint",
+            "chuyển sang powerpoint",
+            "trinh chieu",
+            "trình chiếu",
+        ],
+        synonyms: &[
+            "pdf to pptx",
+            "convert to powerpoint",
+            "turn into powerpoint",
+            "export to powerpoint",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pptx"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to PowerPoint",
+        glyph: 'P',
+    },
+    Tool {
+        id: "T-C2P-02",
+        name: "Excel to PDF",
+        category: "Convert to PDF",
+        one_line: "Turn an Excel spreadsheet into a PDF.",
+        task_sentence: "Turn Excel into a PDF",
+        keywords: &[
+            "excel",
+            "xlsx",
+            "xls",
+            "spreadsheet",
+            "pdf",
+            "convert",
+            "chuyen excel sang pdf",
+            "chuyển excel sang pdf",
+            "bang tinh",
+            "bảng tính",
+        ],
+        synonyms: &[
+            "excel to pdf",
+            "xlsx to pdf",
+            "xls to pdf",
+            "convert excel to pdf",
+        ],
+        input_types: &["xlsx", "xls"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: None,
+        run_label: "Convert to PDF",
+        glyph: 'X',
+    },
+    Tool {
+        id: "T-C2P-03",
+        name: "PowerPoint to PDF",
+        category: "Convert to PDF",
+        one_line: "Turn a PowerPoint presentation into a PDF.",
+        task_sentence: "Turn PowerPoint into a PDF",
+        keywords: &[
+            "powerpoint",
+            "pptx",
+            "ppt",
+            "presentation",
+            "slides",
+            "pdf",
+            "convert",
+            "chuyen powerpoint sang pdf",
+            "chuyển powerpoint sang pdf",
+            "trinh chieu",
+            "trình chiếu",
+        ],
+        synonyms: &[
+            "powerpoint to pdf",
+            "pptx to pdf",
+            "ppt to pdf",
+            "convert powerpoint to pdf",
+        ],
+        input_types: &["pptx", "ppt"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: None,
+        run_label: "Convert to PDF",
+        glyph: 'P',
+    },
+    Tool {
+        id: "T-CMP-08",
+        name: "PDF to PDF/A",
+        category: "Optimize & Repair",
+        one_line: "Save a PDF as a PDF/A archive file.",
+        task_sentence: "Save a PDF as PDF/A",
+        keywords: &[
+            "pdf",
+            "pdfa",
+            "archive",
+            "archival",
+            "standard",
+            "convert",
+            "luu tru",
+            "lưu trữ",
+        ],
+        synonyms: &[
+            "pdf to pdfa",
+            "convert to pdfa",
+            "archive pdf",
+            "save as pdfa",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Convert to PDF/A",
+        glyph: 'A',
+    },
+    Tool {
+        id: "T-C2P-34",
+        name: "HTML to PDF",
+        category: "Convert to PDF",
+        one_line: "Turn a web page or HTML file into a PDF.",
+        task_sentence: "Turn HTML into a PDF",
+        keywords: &[
+            "html",
+            "htm",
+            "web",
+            "webpage",
+            "website",
+            "pdf",
+            "convert",
+            "trang web",
+            "chuyen html sang pdf",
+            "chuyển html sang pdf",
+        ],
+        synonyms: &[
+            "html to pdf",
+            "webpage to pdf",
+            "website to pdf",
+            "convert html to pdf",
+        ],
+        input_types: &["html", "htm"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: None,
+        run_label: "Convert to PDF",
+        glyph: 'H',
+    },
 ];
 
 /// The six Most Popular tools, in the fixed order of ui-spec §4.5.
@@ -1365,6 +1557,9 @@ fn format_extensions(token: &str) -> Option<&'static [&'static str]> {
         "heic" => Some(&["heic"]),
         "gif" => Some(&["gif"]),
         "docx" | "doc" | "word" => Some(&["docx", "doc"]),
+        "xlsx" | "xls" | "excel" => Some(&["xlsx", "xls"]),
+        "pptx" | "ppt" | "powerpoint" => Some(&["pptx", "ppt"]),
+        "html" | "htm" => Some(&["html", "htm"]),
         "txt" | "text" => Some(&["txt"]),
         "svg" => Some(&["svg"]),
         _ => None,
@@ -1649,7 +1844,7 @@ mod tests {
     /// geometric glyphs (see the `glyph` field docs).
     #[test]
     fn every_tool_has_a_glyph() {
-        assert_eq!(TOOLS.len(), 28);
+        assert_eq!(TOOLS.len(), 34);
         for tool in TOOLS {
             assert!(
                 tool.glyph != ' ' && tool.glyph != '\0',
@@ -1695,6 +1890,12 @@ mod tests {
         ("T-ORG-05", "Organize Pages"),
         ("T-EDT-03", "Edit & Annotate"),
         ("T-EDT-06", "Edit & Annotate"),
+        ("T-CFP-08", "Convert from PDF"),
+        ("T-CFP-16", "Convert from PDF"),
+        ("T-C2P-02", "Convert to PDF"),
+        ("T-C2P-03", "Convert to PDF"),
+        ("T-CMP-08", "Optimize & Repair"),
+        ("T-C2P-34", "Convert to PDF"),
     ];
 
     #[test]
@@ -1788,7 +1989,7 @@ mod tests {
         assert_eq!(rotate.max_files, None);
         for id in [
             "T-ORG-04", "T-SEC-01", "T-SEC-02", "T-CFP-02", "T-CFP-03", "T-CFP-04", "T-CFP-05",
-            "T-CFP-06",
+            "T-CFP-06", "T-CFP-08", "T-CFP-16", "T-CMP-08",
         ] {
             let tool = tool_by_id(id).unwrap();
             assert_eq!(tool.min_files, 1, "{id}: min_files");
@@ -1807,6 +2008,30 @@ mod tests {
             tool_by_id("T-C2P-01").unwrap().input_types,
             &["docx", "doc"]
         );
+        // M20: the new Office / PDF/A / HTML types.
+        assert_eq!(tool_by_id("T-CFP-08").unwrap().output_types, &["xlsx"]);
+        assert_eq!(
+            tool_by_id("T-CFP-16").unwrap().output_types,
+            &["pptx"]
+        );
+        assert_eq!(
+            tool_by_id("T-C2P-02").unwrap().input_types,
+            &["xlsx", "xls"]
+        );
+        assert_eq!(
+            tool_by_id("T-C2P-03").unwrap().input_types,
+            &["pptx", "ppt"]
+        );
+        assert_eq!(tool_by_id("T-CMP-08").unwrap().output_types, &["pdf"]);
+        assert_eq!(
+            tool_by_id("T-C2P-34").unwrap().input_types,
+            &["html", "htm"]
+        );
+        // M20: format tokens cover the new types, and the new
+        // format names resolve to the same extension sets.
+        assert_eq!(format_extensions("xlsx"), format_extensions("excel"));
+        assert_eq!(format_extensions("pptx"), format_extensions("powerpoint"));
+        assert_eq!(format_extensions("html"), format_extensions("htm"));
     }
 
     #[test]
@@ -2029,7 +2254,10 @@ mod tests {
             .iter()
             .find(|g| g.heading == "Optimize & Repair")
             .expect("Optimize & Repair group missing");
-        assert_eq!(ids(&cat.tools), vec!["T-CMP-01", "T-OCR-01"]);
+        assert_eq!(
+            ids(&cat.tools),
+            vec!["T-CMP-01", "T-OCR-01", "T-CMP-08"]
+        );
     }
 
     #[test]
@@ -2073,21 +2301,20 @@ mod tests {
         assert_eq!(groups.len(), 2);
         assert_eq!(ids(&groups[0].tools), vec!["T-C2P-01"]);
         assert_eq!(ids(&groups[1].tools), vec!["T-CFP-07"]);
-        // "pdf": eight from-PDF name matches outrank the to-PDF
-        // tools, but grouping still shows both directions within
-        // the 8-result cap (to-PDF 3, from-PDF 5).
+        // "pdf": the name matches in both directions, but grouping
+        // still shows both within the 8-result cap (M20: six to-PDF
+        // tools now outrank the from-PDF ones, so from-PDF shows 2).
         let groups = search_tools_grouped("pdf", 8, &[], &[]);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].heading, "to PDF");
         assert_eq!(
             ids(&groups[0].tools),
-            vec!["T-C2P-04", "T-C2P-01", "T-C2P-11"]
+            vec![
+                "T-C2P-04", "T-C2P-01", "T-C2P-11", "T-C2P-02", "T-C2P-03", "T-C2P-34"
+            ]
         );
         assert_eq!(groups[1].heading, "from PDF");
-        assert_eq!(
-            ids(&groups[1].tools),
-            vec!["T-CFP-07", "T-CFP-01", "T-CFP-12", "T-CFP-02", "T-CFP-03"]
-        );
+        assert_eq!(ids(&groups[1].tools), vec!["T-CFP-07", "T-CFP-01"]);
         let total: usize = groups.iter().map(|g| g.tools.len()).sum();
         assert_eq!(total, 8);
     }

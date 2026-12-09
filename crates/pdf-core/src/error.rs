@@ -115,6 +115,13 @@ pub enum Error {
     #[error("PDF has no pages: {path}")]
     EmptyDocument { path: PathBuf },
 
+    /// A download failed (network error, size mismatch, or hash
+    /// mismatch — M20, T-C2P-01..03 / T-CMP-08 first-use download).
+    /// The detail is plain language for the user; the partial file
+    /// is always removed by the downloader.
+    #[error("download failed: {detail}")]
+    DownloadFailed { detail: String },
+
     /// The operation was cancelled via the caller's cancellation flag.
     #[error("operation cancelled")]
     Cancelled,
@@ -136,6 +143,7 @@ impl Error {
             Error::EncryptedNoPassword { .. } => "encrypted_no_password",
             Error::NotProtected { .. } => "not_protected",
             Error::EngineUnavailable { .. } => "engine_unavailable",
+            Error::DownloadFailed { .. } => "download_failed",
             Error::WrongPassword { .. } => "wrong_password",
             Error::EmptyDocument { .. } => "empty_document",
             Error::Cancelled => "cancelled",

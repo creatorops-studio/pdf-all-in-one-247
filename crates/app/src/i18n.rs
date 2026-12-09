@@ -482,15 +482,15 @@ pub struct ToolText {
     pub run_label: &'static str,
 }
 
-/// Localised registry strings: all 28 tools plus the palette
+/// Localised registry strings: all 34 tools plus the palette
 /// headings that are not already in [`Strings`]. Category names
 /// reuse `Strings.categories` (same order as
 /// `registry::CATEGORIES`) and the "Most Popular" heading reuses
 /// `Strings.popular_heading`, so they are not duplicated here.
 pub struct RegistryStrings {
-    /// (tool id, localised text) for all 28 registry tools, in
+    /// (tool id, localised text) for all 34 registry tools, in
     /// registry order.
-    pub tools: [(&'static str, ToolText); 28],
+    pub tools: [(&'static str, ToolText); 34],
     /// "to PDF" direction heading (ui-spec §3.2).
     pub heading_to_pdf: &'static str,
     /// "from PDF" direction heading (ui-spec §3.2).
@@ -755,6 +755,60 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 run_label: "Add Header & Footer",
             },
         ),
+        (
+            "T-CFP-08",
+            ToolText {
+                name: "PDF to Excel",
+                one_line: "Turn a PDF into an Excel spreadsheet.",
+                task_sentence: "Turn a PDF into Excel",
+                run_label: "Convert to Excel",
+            },
+        ),
+        (
+            "T-CFP-16",
+            ToolText {
+                name: "PDF to PowerPoint",
+                one_line: "Turn a PDF into an editable PowerPoint presentation.",
+                task_sentence: "Turn a PDF into PowerPoint",
+                run_label: "Convert to PowerPoint",
+            },
+        ),
+        (
+            "T-C2P-02",
+            ToolText {
+                name: "Excel to PDF",
+                one_line: "Turn an Excel spreadsheet into a PDF.",
+                task_sentence: "Turn Excel into a PDF",
+                run_label: "Convert to PDF",
+            },
+        ),
+        (
+            "T-C2P-03",
+            ToolText {
+                name: "PowerPoint to PDF",
+                one_line: "Turn a PowerPoint presentation into a PDF.",
+                task_sentence: "Turn PowerPoint into a PDF",
+                run_label: "Convert to PDF",
+            },
+        ),
+        (
+            "T-CMP-08",
+            ToolText {
+                name: "PDF to PDF/A",
+                one_line: "Save a PDF as a PDF/A archive file.",
+                task_sentence: "Save a PDF as PDF/A",
+                run_label: "Convert to PDF/A",
+            },
+        ),
+        (
+            "T-C2P-34",
+            ToolText {
+                name: "HTML to PDF",
+                one_line: "Turn a web page or HTML file into a PDF.",
+                task_sentence: "Turn HTML into a PDF",
+                run_label: "Convert to PDF",
+            },
+        ),
     ],
     heading_to_pdf: "to PDF",
     heading_from_pdf: "from PDF",
@@ -1014,6 +1068,60 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 one_line: "أضف نص ترويسة وتذييل مكررًا إلى صفحات ملف PDF.",
                 task_sentence: "أضف ترويسة وتذييلًا إلى ملف PDF",
                 run_label: "أضف الترويسة والتذييل",
+            },
+        ),
+        (
+            "T-CFP-08",
+            ToolText {
+                name: "PDF إلى Excel",
+                one_line: "حوّل ملف PDF إلى جدول بيانات Excel.",
+                task_sentence: "حوّل PDF إلى Excel",
+                run_label: "تحويل إلى Excel",
+            },
+        ),
+        (
+            "T-CFP-16",
+            ToolText {
+                name: "PDF إلى PowerPoint",
+                one_line: "حوّل ملف PDF إلى عرض PowerPoint تقديمي قابل للتحرير.",
+                task_sentence: "حوّل PDF إلى PowerPoint",
+                run_label: "تحويل إلى PowerPoint",
+            },
+        ),
+        (
+            "T-C2P-02",
+            ToolText {
+                name: "Excel إلى PDF",
+                one_line: "حوّل جدول بيانات Excel إلى ملف PDF.",
+                task_sentence: "حوّل Excel إلى PDF",
+                run_label: "تحويل إلى PDF",
+            },
+        ),
+        (
+            "T-C2P-03",
+            ToolText {
+                name: "PowerPoint إلى PDF",
+                one_line: "حوّل عرض PowerPoint تقديمي إلى ملف PDF.",
+                task_sentence: "حوّل PowerPoint إلى PDF",
+                run_label: "تحويل إلى PDF",
+            },
+        ),
+        (
+            "T-CMP-08",
+            ToolText {
+                name: "PDF إلى PDF/A",
+                one_line: "احفظ ملف PDF كملف أرشيف PDF/A.",
+                task_sentence: "احفظ PDF بتنسيق PDF/A",
+                run_label: "تحويل إلى PDF/A",
+            },
+        ),
+        (
+            "T-C2P-34",
+            ToolText {
+                name: "HTML إلى PDF",
+                one_line: "حوّل صفحة ويب أو ملف HTML إلى ملف PDF.",
+                task_sentence: "حوّل HTML إلى PDF",
+                run_label: "تحويل إلى PDF",
             },
         ),
     ],
@@ -1277,6 +1385,60 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 run_label: "Kopf- & Fußzeile hinzufügen",
             },
         ),
+        (
+            "T-CFP-08",
+            ToolText {
+                name: "PDF zu Excel",
+                one_line: "Wandeln Sie eine PDF-Datei in eine Excel-Tabelle um.",
+                task_sentence: "PDF-Datei in Excel umwandeln",
+                run_label: "In Excel umwandeln",
+            },
+        ),
+        (
+            "T-CFP-16",
+            ToolText {
+                name: "PDF zu PowerPoint",
+                one_line: "Wandeln Sie eine PDF-Datei in eine bearbeitbare PowerPoint-Präsentation um.",
+                task_sentence: "PDF-Datei in PowerPoint umwandeln",
+                run_label: "In PowerPoint umwandeln",
+            },
+        ),
+        (
+            "T-C2P-02",
+            ToolText {
+                name: "Excel zu PDF",
+                one_line: "Wandeln Sie eine Excel-Tabelle in eine PDF-Datei um.",
+                task_sentence: "Excel in PDF umwandeln",
+                run_label: "In PDF umwandeln",
+            },
+        ),
+        (
+            "T-C2P-03",
+            ToolText {
+                name: "PowerPoint zu PDF",
+                one_line: "Wandeln Sie eine PowerPoint-Präsentation in eine PDF-Datei um.",
+                task_sentence: "PowerPoint in PDF umwandeln",
+                run_label: "In PDF umwandeln",
+            },
+        ),
+        (
+            "T-CMP-08",
+            ToolText {
+                name: "PDF zu PDF/A",
+                one_line: "Speichern Sie eine PDF-Datei als PDF/A-Archivdatei.",
+                task_sentence: "PDF-Datei als PDF/A speichern",
+                run_label: "In PDF/A umwandeln",
+            },
+        ),
+        (
+            "T-C2P-34",
+            ToolText {
+                name: "HTML zu PDF",
+                one_line: "Wandeln Sie eine Webseite oder HTML-Datei in eine PDF-Datei um.",
+                task_sentence: "HTML in PDF umwandeln",
+                run_label: "In PDF umwandeln",
+            },
+        ),
     ],
     heading_to_pdf: "in PDF",
     heading_from_pdf: "aus PDF",
@@ -1365,6 +1527,27 @@ pub fn dialog_filter_labels_for(
             Language::English => ("Word documents", all),
             Language::Arabic => ("مستندات Word", all),
             Language::German => ("Word-Dokumente", all),
+        }
+    } else if extensions.len() == 2 && extensions.contains(&"xlsx") && extensions.contains(&"xls") {
+        // M20: Excel to PDF.
+        match lang {
+            Language::English => ("Spreadsheets", all),
+            Language::Arabic => ("جداول البيانات", all),
+            Language::German => ("Tabellen", all),
+        }
+    } else if extensions.len() == 2 && extensions.contains(&"pptx") && extensions.contains(&"ppt") {
+        // M20: PowerPoint to PDF.
+        match lang {
+            Language::English => ("Presentations", all),
+            Language::Arabic => ("العروض التقديمية", all),
+            Language::German => ("Präsentationen", all),
+        }
+    } else if extensions.len() == 2 && extensions.contains(&"html") && extensions.contains(&"htm") {
+        // M20: HTML to PDF.
+        match lang {
+            Language::English => ("HTML files", all),
+            Language::Arabic => ("ملفات HTML", all),
+            Language::German => ("HTML-Dateien", all),
         }
     } else {
         match lang {
@@ -1499,6 +1682,47 @@ pub struct JobStrings {
     pub extract_skipped: &'static str,
     /// Note: `The output is no longer password-protected.`
     pub unlock_note: &'static str,
+    /// M20 — `PDF to Word needs one input file.`
+    pub pdf_to_word_needs_one: &'static str,
+    /// M20 — `PDF to Word needs exactly one input file.`
+    pub pdf_to_word_needs_exactly_one: &'static str,
+    /// M20 — `PDF to Excel needs one input file.`
+    pub pdf_to_excel_needs_one: &'static str,
+    /// M20 — `PDF to Excel needs exactly one input file.`
+    pub pdf_to_excel_needs_exactly_one: &'static str,
+    /// M20 — `PDF to PowerPoint needs one input file.`
+    pub pdf_to_powerpoint_needs_one: &'static str,
+    /// M20 — `PDF to PowerPoint needs exactly one input file.`
+    pub pdf_to_powerpoint_needs_exactly_one: &'static str,
+    /// M20 — `Word to PDF needs one input file.`
+    pub word_to_pdf_needs_one: &'static str,
+    /// M20 — `Word to PDF needs exactly one input file.`
+    pub word_to_pdf_needs_exactly_one: &'static str,
+    /// M20 — `Excel to PDF needs one input file.`
+    pub excel_to_pdf_needs_one: &'static str,
+    /// M20 — `Excel to PDF needs exactly one input file.`
+    pub excel_to_pdf_needs_exactly_one: &'static str,
+    /// M20 — `PowerPoint to PDF needs one input file.`
+    pub powerpoint_to_pdf_needs_one: &'static str,
+    /// M20 — `PowerPoint to PDF needs exactly one input file.`
+    pub powerpoint_to_pdf_needs_exactly_one: &'static str,
+    /// M20 — `PDF to PDF/A needs one input file.`
+    pub pdfa_needs_one: &'static str,
+    /// M20 — `PDF to PDF/A needs exactly one input file.`
+    pub pdfa_needs_exactly_one: &'static str,
+    /// M20 — `HTML to PDF needs one input file.`
+    pub html_to_pdf_needs_one: &'static str,
+    /// M20 — `HTML to PDF needs exactly one input file.`
+    pub html_to_pdf_needs_exactly_one: &'static str,
+    /// M20 — `The download failed: {}`
+    /// (`{}` = engine reason, untranslated)
+    pub download_failed: &'static str,
+    /// M20 — Note: `Saved as {}.`
+    /// (`{}` = PDF/A level label, e.g. `PDF/A-2b`)
+    pub pdfa_note: &'static str,
+    /// M20 — Note: `Converted with LibreOffice {}.`
+    /// (`{}` = engine version)
+    pub office_note: &'static str,
 }
 
 const JOB_EN: JobStrings = JobStrings {
@@ -1555,6 +1779,25 @@ const JOB_EN: JobStrings = JobStrings {
     extract_no_images: "No embedded images were found in this PDF.",
     extract_skipped: "{} embedded image(s) could not be extracted.",
     unlock_note: "The output is no longer password-protected.",
+    pdf_to_word_needs_one: "PDF to Word needs one input file.",
+    pdf_to_word_needs_exactly_one: "PDF to Word needs exactly one input file.",
+    pdf_to_excel_needs_one: "PDF to Excel needs one input file.",
+    pdf_to_excel_needs_exactly_one: "PDF to Excel needs exactly one input file.",
+    pdf_to_powerpoint_needs_one: "PDF to PowerPoint needs one input file.",
+    pdf_to_powerpoint_needs_exactly_one: "PDF to PowerPoint needs exactly one input file.",
+    word_to_pdf_needs_one: "Word to PDF needs one input file.",
+    word_to_pdf_needs_exactly_one: "Word to PDF needs exactly one input file.",
+    excel_to_pdf_needs_one: "Excel to PDF needs one input file.",
+    excel_to_pdf_needs_exactly_one: "Excel to PDF needs exactly one input file.",
+    powerpoint_to_pdf_needs_one: "PowerPoint to PDF needs one input file.",
+    powerpoint_to_pdf_needs_exactly_one: "PowerPoint to PDF needs exactly one input file.",
+    pdfa_needs_one: "PDF to PDF/A needs one input file.",
+    pdfa_needs_exactly_one: "PDF to PDF/A needs exactly one input file.",
+    html_to_pdf_needs_one: "HTML to PDF needs one input file.",
+    html_to_pdf_needs_exactly_one: "HTML to PDF needs exactly one input file.",
+    download_failed: "The download failed: {}",
+    pdfa_note: "Saved as {}.",
+    office_note: "Converted with LibreOffice {}.",
 };
 
 const JOB_AR: JobStrings = JobStrings {
@@ -1611,6 +1854,25 @@ const JOB_AR: JobStrings = JobStrings {
     extract_no_images: "لم يتم العثور على صور مضمّنة في ملف PDF هذا.",
     extract_skipped: "تعذّر استخراج {} صورة (صور) مضمّنة.",
     unlock_note: "الإخراج لم يعد محمياً بكلمة مرور.",
+    pdf_to_word_needs_one: "تحويل PDF إلى Word يحتاج إلى ملف إدخال واحد.",
+    pdf_to_word_needs_exactly_one: "تحويل PDF إلى Word يحتاج إلى ملف إدخال واحد بالضبط.",
+    pdf_to_excel_needs_one: "تحويل PDF إلى Excel يحتاج إلى ملف إدخال واحد.",
+    pdf_to_excel_needs_exactly_one: "تحويل PDF إلى Excel يحتاج إلى ملف إدخال واحد بالضبط.",
+    pdf_to_powerpoint_needs_one: "تحويل PDF إلى PowerPoint يحتاج إلى ملف إدخال واحد.",
+    pdf_to_powerpoint_needs_exactly_one: "تحويل PDF إلى PowerPoint يحتاج إلى ملف إدخال واحد بالضبط.",
+    word_to_pdf_needs_one: "تحويل Word إلى PDF يحتاج إلى ملف إدخال واحد.",
+    word_to_pdf_needs_exactly_one: "تحويل Word إلى PDF يحتاج إلى ملف إدخال واحد بالضبط.",
+    excel_to_pdf_needs_one: "تحويل Excel إلى PDF يحتاج إلى ملف إدخال واحد.",
+    excel_to_pdf_needs_exactly_one: "تحويل Excel إلى PDF يحتاج إلى ملف إدخال واحد بالضبط.",
+    powerpoint_to_pdf_needs_one: "تحويل PowerPoint إلى PDF يحتاج إلى ملف إدخال واحد.",
+    powerpoint_to_pdf_needs_exactly_one: "تحويل PowerPoint إلى PDF يحتاج إلى ملف إدخال واحد بالضبط.",
+    pdfa_needs_one: "تحويل PDF إلى PDF/A يحتاج إلى ملف إدخال واحد.",
+    pdfa_needs_exactly_one: "تحويل PDF إلى PDF/A يحتاج إلى ملف إدخال واحد بالضبط.",
+    html_to_pdf_needs_one: "تحويل HTML إلى PDF يحتاج إلى ملف إدخال واحد.",
+    html_to_pdf_needs_exactly_one: "تحويل HTML إلى PDF يحتاج إلى ملف إدخال واحد بالضبط.",
+    download_failed: "فشل التنزيل: {}",
+    pdfa_note: "تم الحفظ بتنسيق {}.",
+    office_note: "تم التحويل باستخدام LibreOffice {}.",
 };
 
 const JOB_DE: JobStrings = JobStrings {
@@ -1667,6 +1929,25 @@ const JOB_DE: JobStrings = JobStrings {
     extract_no_images: "In dieser PDF-Datei wurden keine eingebetteten Bilder gefunden.",
     extract_skipped: "{} eingebettete(s) Bild(er) konnte(n) nicht extrahiert werden.",
     unlock_note: "Die Ausgabe ist nicht mehr passwortgeschützt.",
+    pdf_to_word_needs_one: "PDF zu Word benötigt eine Eingabedatei.",
+    pdf_to_word_needs_exactly_one: "PDF zu Word benötigt genau eine Eingabedatei.",
+    pdf_to_excel_needs_one: "PDF zu Excel benötigt eine Eingabedatei.",
+    pdf_to_excel_needs_exactly_one: "PDF zu Excel benötigt genau eine Eingabedatei.",
+    pdf_to_powerpoint_needs_one: "PDF zu PowerPoint benötigt eine Eingabedatei.",
+    pdf_to_powerpoint_needs_exactly_one: "PDF zu PowerPoint benötigt genau eine Eingabedatei.",
+    word_to_pdf_needs_one: "Word zu PDF benötigt eine Eingabedatei.",
+    word_to_pdf_needs_exactly_one: "Word zu PDF benötigt genau eine Eingabedatei.",
+    excel_to_pdf_needs_one: "Excel zu PDF benötigt eine Eingabedatei.",
+    excel_to_pdf_needs_exactly_one: "Excel zu PDF benötigt genau eine Eingabedatei.",
+    powerpoint_to_pdf_needs_one: "PowerPoint zu PDF benötigt eine Eingabedatei.",
+    powerpoint_to_pdf_needs_exactly_one: "PowerPoint zu PDF benötigt genau eine Eingabedatei.",
+    pdfa_needs_one: "PDF zu PDF/A benötigt eine Eingabedatei.",
+    pdfa_needs_exactly_one: "PDF zu PDF/A benötigt genau eine Eingabedatei.",
+    html_to_pdf_needs_one: "HTML zu PDF benötigt eine Eingabedatei.",
+    html_to_pdf_needs_exactly_one: "HTML zu PDF benötigt genau eine Eingabedatei.",
+    download_failed: "Der Download ist fehlgeschlagen: {}",
+    pdfa_note: "Gespeichert als {}.",
+    office_note: "Konvertiert mit LibreOffice {}.",
 };
 
 /// The job string table for a language.
@@ -1758,6 +2039,21 @@ pub fn job_compress_note(
 }
 pub fn job_protect_note(lang: Language, strength: &str) -> String {
     fill(job_strings(lang).protect_note, &[strength])
+}
+
+/// M20 — the download-failed message, with the engine reason.
+pub fn job_download_failed(lang: Language, detail: &str) -> String {
+    fill(job_strings(lang).download_failed, &[detail])
+}
+
+/// M20 — PDF/A result note: the level actually produced.
+pub fn job_pdfa_note(lang: Language, produced: &str) -> String {
+    fill(job_strings(lang).pdfa_note, &[produced])
+}
+
+/// M20 — Office conversion result note: the engine version used.
+pub fn job_office_note(lang: Language, version: &str) -> String {
+    fill(job_strings(lang).office_note, &[version])
 }
 
 /// Protect result note with the denied actions listed (M18): the
@@ -2452,6 +2748,84 @@ pub struct AppStrings {
     pub header_footer_bad_margin: &'static str,
     /// M19 — `That colour is not a #RRGGBB colour.`
     pub bad_color: &'static str,
+    /// M20 — Office panel: `Office engine (LibreOffice)`
+    pub office_engine_heading: &'static str,
+    /// M20 — Office panel: `LibreOffice is ready ({}).`
+    pub office_engine_ready: &'static str,
+    /// M20 — Office panel: `LibreOffice is not installed yet. Office tools need it.`
+    pub office_engine_missing: &'static str,
+    /// M20 — Office panel: `Download size: {}`
+    pub office_download_size: &'static str,
+    /// M20 — Office panel: `Download LibreOffice`
+    pub office_download_button: &'static str,
+    /// M20 — Office panel: `Try downloading again`
+    pub office_download_retry: &'static str,
+    /// M20 — Office panel: `Downloading LibreOffice… {}`
+    pub office_downloading: &'static str,
+    /// M20 — Office panel: `LibreOffice downloaded. Installing…`
+    pub office_download_done: &'static str,
+    /// M20 — Office panel: `The download failed: {}`
+    pub office_download_failed: &'static str,
+    /// M20 — Office panel: `The installer needs administrator permission on Windows.`
+    pub office_install_note: &'static str,
+    /// M20 — Office panel: `Check for updates`
+    pub office_update_check: &'static str,
+    /// M20 — Office panel: `A newer LibreOffice version is available: {}.`
+    pub office_update_available: &'static str,
+    /// M20 — Office panel: `You have the latest pinned version ({}).`
+    pub office_update_latest: &'static str,
+    /// M20 — Office panel: `LibreOffice is free software (MPL-2.0 / LGPLv3+). Licences: Settings > About.` (no arrow glyph: U+2192 is not in the bundled font, see app.rs FONT COVERAGE).
+    pub office_licence_note: &'static str,
+    /// M20 — PDF-to-Office panel: `Recognise text first (OCR)`
+    pub office_ocr_label: &'static str,
+    /// M20 — PDF-to-Excel panel: `Layout:`
+    pub excel_layout_label: &'static str,
+    /// M20 — PDF-to-Excel panel: `One sheet`
+    pub excel_layout_one: &'static str,
+    /// M20 — PDF-to-Excel panel: `One sheet per page`
+    pub excel_layout_multiple: &'static str,
+    /// M20 — Office panel: `Install LibreOffice first — Office tools are unavailable until then.`
+    pub office_not_ready: &'static str,
+    /// M20 — PDF/A panel: `PDF/A level:`
+    pub pdfa_level_label: &'static str,
+    /// M20 — PDF/A panel: `Allow a lower level if the chosen one is not possible`
+    pub pdfa_allow_downgrade: &'static str,
+    /// M20 — HTML panel: `Source:`
+    pub html_source_label: &'static str,
+    /// M20 — HTML panel: `Web address (URL)`
+    pub html_source_url: &'static str,
+    /// M20 — HTML panel: `HTML file`
+    pub html_source_file: &'static str,
+    /// M20 — HTML panel: `Pasted HTML`
+    pub html_source_paste: &'static str,
+    /// M20 — HTML panel: `Web address:`
+    pub html_url_label: &'static str,
+    /// M20 — HTML panel: `HTML code:`
+    pub html_paste_label: &'static str,
+    /// M20 — HTML panel: `Load this page`
+    pub html_fetch_button: &'static str,
+    /// M20 — HTML panel: `Paper size:`
+    pub html_page_size_label: &'static str,
+    /// M20 — HTML panel: `Orientation:`
+    pub html_orientation_label: &'static str,
+    /// M20 — HTML panel: `Portrait`
+    pub html_orientation_portrait: &'static str,
+    /// M20 — HTML panel: `Landscape`
+    pub html_orientation_landscape: &'static str,
+    /// M20 — HTML panel: `Margins:`
+    pub html_margin_label: &'static str,
+    /// M20 — HTML panel: `No margins`
+    pub html_margin_none: &'static str,
+    /// M20 — HTML panel: `Small (10 mm)`
+    pub html_margin_small: &'static str,
+    /// M20 — HTML panel: `Big (25 mm)`
+    pub html_margin_big: &'static str,
+    /// M20 — HTML panel: `Single long page (no page breaks)`
+    pub html_single_long: &'static str,
+    /// M20 — HTML panel: `Enter a web address, choose an HTML file, or paste HTML first.`
+    pub html_need_input: &'static str,
+    /// M20 — HTML panel: `That web address could not be loaded: {}`
+    pub html_bad_url: &'static str,
 }
 
 const APP_EN: AppStrings = AppStrings {
@@ -2686,6 +3060,45 @@ const APP_EN: AppStrings = AppStrings {
     header_footer_need_text: "Type a header or footer text first.",
     header_footer_bad_margin: "The margin must be a number 0 or larger.",
     bad_color: "That colour is not a #RRGGBB colour.",
+    office_engine_heading: "Office engine (LibreOffice)",
+    office_engine_ready: "LibreOffice is ready ({}).",
+    office_engine_missing: "LibreOffice is not installed yet. Office tools need it.",
+    office_download_size: "Download size: {}",
+    office_download_button: "Download LibreOffice",
+    office_download_retry: "Try downloading again",
+    office_downloading: "Downloading LibreOffice… {}",
+    office_download_done: "LibreOffice downloaded. Installing…",
+    office_download_failed: "The download failed: {}",
+    office_install_note: "The installer needs administrator permission on Windows.",
+    office_update_check: "Check for updates",
+    office_update_available: "A newer LibreOffice version is available: {}.",
+    office_update_latest: "You have the latest pinned version ({}).",
+    office_licence_note: "LibreOffice is free software (MPL-2.0 / LGPLv3+). Licences: Settings > About.",
+    office_ocr_label: "Recognise text first (OCR)",
+    excel_layout_label: "Layout:",
+    excel_layout_one: "One sheet",
+    excel_layout_multiple: "One sheet per page",
+    office_not_ready: "Install LibreOffice first — Office tools are unavailable until then.",
+    pdfa_level_label: "PDF/A level:",
+    pdfa_allow_downgrade: "Allow a lower level if the chosen one is not possible",
+    html_source_label: "Source:",
+    html_source_url: "Web address (URL)",
+    html_source_file: "HTML file",
+    html_source_paste: "Pasted HTML",
+    html_url_label: "Web address:",
+    html_paste_label: "HTML code:",
+    html_fetch_button: "Load this page",
+    html_page_size_label: "Paper size:",
+    html_orientation_label: "Orientation:",
+    html_orientation_portrait: "Portrait",
+    html_orientation_landscape: "Landscape",
+    html_margin_label: "Margins:",
+    html_margin_none: "No margins",
+    html_margin_small: "Small (10 mm)",
+    html_margin_big: "Big (25 mm)",
+    html_single_long: "Single long page (no page breaks)",
+    html_need_input: "Enter a web address, choose an HTML file, or paste HTML first.",
+    html_bad_url: "That web address could not be loaded: {}",
 };
 
 const APP_AR: AppStrings = AppStrings {
@@ -2920,6 +3333,45 @@ const APP_AR: AppStrings = AppStrings {
     header_footer_need_text: "اكتب نص ترويسة أو تذييل أولاً.",
     header_footer_bad_margin: "يجب أن يكون الهامش رقمًا 0 أو أكبر.",
     bad_color: "هذا اللون ليس لونًا بصيغة #RRGGBB.",
+    office_engine_heading: "محرك Office ‏(LibreOffice)‏",
+    office_engine_ready: "LibreOffice جاهز ({}).",
+    office_engine_missing: "LibreOffice غير مثبت بعد. أدوات Office تحتاجه.",
+    office_download_size: "حجم التنزيل: {}",
+    office_download_button: "تنزيل LibreOffice",
+    office_download_retry: "حاول التنزيل مرة أخرى",
+    office_downloading: "جارٍ تنزيل LibreOffice… {}",
+    office_download_done: "تم تنزيل LibreOffice. جارٍ التثبيت…",
+    office_download_failed: "فشل التنزيل: {}",
+    office_install_note: "يحتاج المثبت إلى إذن المسؤول على Windows.",
+    office_update_check: "التحقق من وجود تحديثات",
+    office_update_available: "يتوفر إصدار أحدث من LibreOffice: {}.",
+    office_update_latest: "لديك أحدث إصدار مثبت ({}).",
+    office_licence_note: "LibreOffice برنامج حر (MPL-2.0 / LGPLv3+). التراخيص: الإعدادات > حول.",
+    office_ocr_label: "تعرف على النص أولاً (OCR)",
+    excel_layout_label: "التخطيط:",
+    excel_layout_one: "ورقة واحدة",
+    excel_layout_multiple: "ورقة لكل صفحة",
+    office_not_ready: "ثبت LibreOffice أولاً — أدوات Office غير متاحة حتى ذلك الحين.",
+    pdfa_level_label: "مستوى PDF/A:",
+    pdfa_allow_downgrade: "السماح بمستوى أقل إذا تعذر المستوى المختار",
+    html_source_label: "المصدر:",
+    html_source_url: "عنوان ويب (URL)",
+    html_source_file: "ملف HTML",
+    html_source_paste: "HTML ملصوق",
+    html_url_label: "عنوان الويب:",
+    html_paste_label: "كود HTML:",
+    html_fetch_button: "تحميل هذه الصفحة",
+    html_page_size_label: "حجم الورق:",
+    html_orientation_label: "الاتجاه:",
+    html_orientation_portrait: "عمودي",
+    html_orientation_landscape: "أفقي",
+    html_margin_label: "الهوامش:",
+    html_margin_none: "بدون هوامش",
+    html_margin_small: "صغيرة (10 مم)",
+    html_margin_big: "كبيرة (25 مم)",
+    html_single_long: "صفحة طويلة واحدة (بدون فواصل صفحات)",
+    html_need_input: "أدخل عنوان ويب أو اختر ملف HTML أو الصق HTML أولاً.",
+    html_bad_url: "تعذّر تحميل عنوان الويب: {}",
 };
 
 const APP_DE: AppStrings = AppStrings {
@@ -3154,6 +3606,45 @@ const APP_DE: AppStrings = AppStrings {
     header_footer_need_text: "Geben Sie zuerst einen Kopf- oder Fußzeilentext ein.",
     header_footer_bad_margin: "Der Abstand muss eine Zahl ab 0 sein.",
     bad_color: "Diese Farbe ist keine #RRGGBB-Farbe.",
+    office_engine_heading: "Office-Engine (LibreOffice)",
+    office_engine_ready: "LibreOffice ist bereit ({}).",
+    office_engine_missing: "LibreOffice ist noch nicht installiert. Office-Werkzeuge brauchen es.",
+    office_download_size: "Downloadgröße: {}",
+    office_download_button: "LibreOffice herunterladen",
+    office_download_retry: "Erneut versuchen",
+    office_downloading: "LibreOffice wird heruntergeladen… {}",
+    office_download_done: "LibreOffice heruntergeladen. Installation läuft…",
+    office_download_failed: "Der Download ist fehlgeschlagen: {}",
+    office_install_note: "Das Installationsprogramm braucht unter Windows Administratorrechte.",
+    office_update_check: "Auf Updates prüfen",
+    office_update_available: "Eine neuere LibreOffice-Version ist verfügbar: {}.",
+    office_update_latest: "Sie haben die neueste angepinnte Version ({}).",
+    office_licence_note: "LibreOffice ist freie Software (MPL-2.0 / LGPLv3+). Lizenzen: Einstellungen > Über.",
+    office_ocr_label: "Text zuerst erkennen (OCR)",
+    excel_layout_label: "Anordnung:",
+    excel_layout_one: "Ein Blatt",
+    excel_layout_multiple: "Ein Blatt pro Seite",
+    office_not_ready: "Installieren Sie zuerst LibreOffice — Office-Werkzeuge sind bis dahin nicht verfügbar.",
+    pdfa_level_label: "PDF/A-Stufe:",
+    pdfa_allow_downgrade: "Niedrigere Stufe zulassen, falls die gewählte nicht möglich ist",
+    html_source_label: "Quelle:",
+    html_source_url: "Webadresse (URL)",
+    html_source_file: "HTML-Datei",
+    html_source_paste: "Eingefügtes HTML",
+    html_url_label: "Webadresse:",
+    html_paste_label: "HTML-Code:",
+    html_fetch_button: "Diese Seite laden",
+    html_page_size_label: "Papierformat:",
+    html_orientation_label: "Ausrichtung:",
+    html_orientation_portrait: "Hochformat",
+    html_orientation_landscape: "Querformat",
+    html_margin_label: "Ränder:",
+    html_margin_none: "Keine Ränder",
+    html_margin_small: "Klein (10 mm)",
+    html_margin_big: "Groß (25 mm)",
+    html_single_long: "Eine lange Seite (ohne Seitenumbrüche)",
+    html_need_input: "Geben Sie zuerst eine Webadresse ein, wählen Sie eine HTML-Datei oder fügen Sie HTML ein.",
+    html_bad_url: "Diese Webadresse konnte nicht geladen werden: {}",
 };
 
 /// The app string table for a language.
@@ -3575,7 +4066,7 @@ mod tests {
     /// the registry it translates).
     #[test]
     fn registry_table_complete_for_all_tools() {
-        assert_eq!(crate::registry::TOOLS.len(), 28);
+        assert_eq!(crate::registry::TOOLS.len(), 34);
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 let text = tool_text(lang, tool.id)
@@ -3773,7 +4264,7 @@ mod tests {
     /// `job.rs` used before M11f.
     #[test]
     fn job_table_complete() {
-        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 50] {
+        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 69] {
             [
                 ("not_pdf", t.not_pdf),
                 ("unparseable", t.unparseable),
@@ -3828,6 +4319,52 @@ mod tests {
                 ("ocr_none_needed", t.ocr_none_needed),
                 ("protect_note", t.protect_note),
                 ("unlock_note", t.unlock_note),
+                ("pdf_to_word_needs_one", t.pdf_to_word_needs_one),
+                (
+                    "pdf_to_word_needs_exactly_one",
+                    t.pdf_to_word_needs_exactly_one,
+                ),
+                ("pdf_to_excel_needs_one", t.pdf_to_excel_needs_one),
+                (
+                    "pdf_to_excel_needs_exactly_one",
+                    t.pdf_to_excel_needs_exactly_one,
+                ),
+                (
+                    "pdf_to_powerpoint_needs_one",
+                    t.pdf_to_powerpoint_needs_one,
+                ),
+                (
+                    "pdf_to_powerpoint_needs_exactly_one",
+                    t.pdf_to_powerpoint_needs_exactly_one,
+                ),
+                ("word_to_pdf_needs_one", t.word_to_pdf_needs_one),
+                (
+                    "word_to_pdf_needs_exactly_one",
+                    t.word_to_pdf_needs_exactly_one,
+                ),
+                ("excel_to_pdf_needs_one", t.excel_to_pdf_needs_one),
+                (
+                    "excel_to_pdf_needs_exactly_one",
+                    t.excel_to_pdf_needs_exactly_one,
+                ),
+                (
+                    "powerpoint_to_pdf_needs_one",
+                    t.powerpoint_to_pdf_needs_one,
+                ),
+                (
+                    "powerpoint_to_pdf_needs_exactly_one",
+                    t.powerpoint_to_pdf_needs_exactly_one,
+                ),
+                ("pdfa_needs_one", t.pdfa_needs_one),
+                ("pdfa_needs_exactly_one", t.pdfa_needs_exactly_one),
+                ("html_to_pdf_needs_one", t.html_to_pdf_needs_one),
+                (
+                    "html_to_pdf_needs_exactly_one",
+                    t.html_to_pdf_needs_exactly_one,
+                ),
+                ("download_failed", t.download_failed),
+                ("pdfa_note", t.pdfa_note),
+                ("office_note", t.office_note),
             ]
         }
         for lang in ALL_LANGS {
@@ -3946,7 +4483,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 231] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 270] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -4188,6 +4725,45 @@ mod tests {
                 ("header_footer_need_text", t.header_footer_need_text),
                 ("header_footer_bad_margin", t.header_footer_bad_margin),
                 ("bad_color", t.bad_color),
+                ("office_engine_heading", t.office_engine_heading),
+                ("office_engine_ready", t.office_engine_ready),
+                ("office_engine_missing", t.office_engine_missing),
+                ("office_download_size", t.office_download_size),
+                ("office_download_button", t.office_download_button),
+                ("office_download_retry", t.office_download_retry),
+                ("office_downloading", t.office_downloading),
+                ("office_download_done", t.office_download_done),
+                ("office_download_failed", t.office_download_failed),
+                ("office_install_note", t.office_install_note),
+                ("office_update_check", t.office_update_check),
+                ("office_update_available", t.office_update_available),
+                ("office_update_latest", t.office_update_latest),
+                ("office_licence_note", t.office_licence_note),
+                ("office_ocr_label", t.office_ocr_label),
+                ("excel_layout_label", t.excel_layout_label),
+                ("excel_layout_one", t.excel_layout_one),
+                ("excel_layout_multiple", t.excel_layout_multiple),
+                ("office_not_ready", t.office_not_ready),
+                ("pdfa_level_label", t.pdfa_level_label),
+                ("pdfa_allow_downgrade", t.pdfa_allow_downgrade),
+                ("html_source_label", t.html_source_label),
+                ("html_source_url", t.html_source_url),
+                ("html_source_file", t.html_source_file),
+                ("html_source_paste", t.html_source_paste),
+                ("html_url_label", t.html_url_label),
+                ("html_paste_label", t.html_paste_label),
+                ("html_fetch_button", t.html_fetch_button),
+                ("html_page_size_label", t.html_page_size_label),
+                ("html_orientation_label", t.html_orientation_label),
+                ("html_orientation_portrait", t.html_orientation_portrait),
+                ("html_orientation_landscape", t.html_orientation_landscape),
+                ("html_margin_label", t.html_margin_label),
+                ("html_margin_none", t.html_margin_none),
+                ("html_margin_small", t.html_margin_small),
+                ("html_margin_big", t.html_margin_big),
+                ("html_single_long", t.html_single_long),
+                ("html_need_input", t.html_need_input),
+                ("html_bad_url", t.html_bad_url),
             ]
         }
         for lang in ALL_LANGS {
