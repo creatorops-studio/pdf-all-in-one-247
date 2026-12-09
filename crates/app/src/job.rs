@@ -285,6 +285,21 @@ pub struct JobRequest {
     /// `None` means "no signature yet" — the runner refuses the
     /// run until the options panel supplies one.
     pub sign: Option<pdf_core::SignOptions>,
+    /// Sign (T-EDT-07, M22): invite others to sign. `None` means
+    /// no invitation — the run produces only the signed PDF. When
+    /// present, the run also writes a local sign-request file
+    /// (`<stem>-sign-request.json`) listing the invitees and the
+    /// file's SHA-256; the app never sends the invitation itself
+    /// (it works offline).
+    pub sign_invite: Option<pdf_core::SignRequest>,
+    /// PDF to SVG (T-CFP-06, M22): the pages to convert. `None`
+    /// means all pages.
+    pub svg: Option<pdf_core::PdfToSvgOptions>,
+    /// Digital Signature (T-SEC-08, M22): certificate + password
+    /// + reason/location + visible mark. `None` means "no
+    /// certificate yet" — the runner refuses the run until the
+    /// options panel supplies one.
+    pub digital_sign: Option<pdf_core::DigitalSignOptions>,
 }
 
 /// Extract Pages (T-ORG-05, M19): which pages to pull out, and
@@ -420,11 +435,11 @@ fn run_pdf_to_images(
         ));
     }
     let Some(format) = pdf_core::ExportImageFormat::from_tool_id(req.tool_id) else {
-        // T-CFP-06 (SVG) reaches here only if `is_implemented` ever
-        // lists it: SVG export needs a vector path (U7) and has no
-        // runner. Never produce a raster file with an .svg name.
+        // T-CFP-06 (SVG) has its own runner (`run_pdf_to_svg`):
+        // reaching here would mean the dispatch mis-routed it.
+        // Never produce a raster file with an .svg name.
         return Err(RunEnd::Failed(
-            i18n::job_strings(lang).svg_not_built.to_string(),
+            i18n::job_strings(lang).tool_not_built.to_string(),
         ));
     };
     let options = req.pdf_to_images.clone().unwrap_or_default();
@@ -973,6 +988,9 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-C2P-35"
             | "T-EDT-01"
             | "T-EDT-07"
+            | "T-CFP-06"
+            | "T-SEC-08"
+            | "T-SEC-09"
     )
 }
 
@@ -1045,6 +1063,9 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-C2P-35" => ("-scan", "pdf"),       // Scan to PDF
         "T-EDT-01" => ("-edited", "pdf"),     // Edit
         "T-EDT-07" => ("-signed", "pdf"),     // Sign
+        "T-CFP-06" => ("-1", "svg"),         // PDF to SVG (first page)
+        "T-SEC-08" => ("-digitally-signed", "pdf"), // Digital Signature
+        "T-SEC-09" => ("-signature-report", "txt"), // Validate Signature
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
         "T-C2P-04" | "T-C2P-11" => ("-images", "pdf"), // Images to PDF
         "T-CFP-01" => ("-1", "jpg"),         // PDF to JPG (first page)
@@ -1775,6 +1796,13 @@ fn run_redact(
                     outcome.painted_only.len(),
                 ));
             }
+            if !outcome.metadata_removed.is_empty() {
+                note.push(' ');
+                note.push_str(&i18n::job_redact_metadata_note(
+                    lang,
+                    &outcome.metadata_removed.join(", "),
+                ));
+            }
             output.note = Some(note);
             Ok(vec![output])
         }
@@ -2052,10 +2080,276 @@ fn run_sign(
             let mut output =
                 JobOutput::plain(display_name(&final_path), final_path, size, pages);
             output.note = Some(i18n::job_sign_note(lang, outcome.fields_placed));
+            let mut outputs = vec![output];
+            // M22 — Invite others: a local sign-request file the
+            // user shares themselves. The app never sends it.
+            if let Some(invite) = &req.sign_invite {
+                let stem = input
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "output".to_string());
+                let name = format!("{stem}-sign-request.json");
+                let invite_tmp = req.output_dir.join(format!(
+                    ".pdf-all-in-one-247-{}.tmp",
+                    temp_suffix()
+                ));
+                match pdf_core::prepare_sign_request(input, invite, &invite_tmp) {
+                    Ok(outcome) => {
+                        let invite_final = resolve_output_path(&req.output_dir, &name);
+                        match finish_output_in(&invite_tmp, &invite_final, lang) {
+                            Ok(size) => {
+                                let mut invite_out = JobOutput::plain(
+                                    display_name(&invite_final),
+                                    invite_final,
+                                    size,
+                                    None,
+                                );
+                                invite_out.note = Some(format!(
+                                    "Sign request for {} invitee(s).",
+                                    outcome.invitees
+                                ));
+                                outputs.push(invite_out);
+                            }
+                            Err(message) => {
+                                let _ = fs::remove_file(&invite_tmp);
+                                return Err(RunEnd::Failed(message));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = fs::remove_file(&invite_tmp);
+                        return Err(RunEnd::Failed(map_error_for_input_in(&e, input, lang)));
+                    }
+                }
+            }
+            Ok(outputs)
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// PDF to SVG (T-CFP-06, M22): one real vector SVG per selected
+/// page — paths and text from the content stream, embedded images
+/// kept as raster data, never a raster file renamed to .svg. The
+/// engine writes into a temporary folder and the files are moved
+/// into place only on success, so a failed run leaves no partial
+/// output behind.
+fn run_pdf_to_svg(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.svg_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.svg_needs_exactly_one.to_string(),
+        ));
+    }
+    let options = req.svg.clone().unwrap_or_default();
+    let info = pdf_core::open_and_validate(input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+    let pages = options
+        .selection
+        .resolve(info.page_count as u32, input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+    let stem = input
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "output".to_string());
+    // Temporary files, one per page; the engine writes them and
+    // the runner renames each into place, so a failed or cancelled
+    // run leaves no partial output behind.
+    let tmp_paths: Vec<PathBuf> = pages
+        .iter()
+        .map(|_| {
+            req.output_dir
+                .join(format!(".pdf-all-in-one-247-{}.tmp", temp_suffix()))
+        })
+        .collect();
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    let total = pages.len();
+    let outcome = match pdf_core::pdf_to_svg(input, &options, &tmp_paths, &mut on_progress, cancel)
+    {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            for tmp in &tmp_paths {
+                let _ = fs::remove_file(tmp);
+            }
+            if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+                return Err(RunEnd::Cancelled);
+            }
+            return Err(RunEnd::Failed(map_error_for_input_in(&e, input, lang)));
+        }
+    };
+    let mut outputs: Vec<JobOutput> = Vec::with_capacity(total);
+    let mut created: Vec<PathBuf> = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let name = image_output_name(&stem, *page, total as u32, "svg");
+        let final_path = resolve_output_path(&req.output_dir, &name);
+        match finish_output_in(&tmp_paths[index], &final_path, lang) {
+            Ok(size) => {
+                created.push(final_path.clone());
+                outputs.push(JobOutput::plain(
+                    display_name(&final_path),
+                    final_path,
+                    size,
+                    None,
+                ));
+            }
+            Err(message) => {
+                for path in &created {
+                    let _ = fs::remove_file(path);
+                }
+                return Err(RunEnd::Failed(message));
+            }
+        }
+    }
+    if let Some(first) = outputs.first_mut() {
+        let mut note = i18n::job_svg_note(lang, total, outcome.warnings.len());
+        if !outcome.warnings.is_empty() {
+            note.push(' ');
+            note.push_str(&outcome.warnings.join(" "));
+        }
+        first.note = Some(note);
+    }
+    Ok(outputs)
+}
+
+/// Digital Signature (T-SEC-08, M22): sign with the user's own
+/// X.509 certificate (PKCS#12 or PEM) — the app never generates a
+/// certificate. The signature is a detached PKCS#7/CMS over the
+/// ByteRange; the note names the signer from the certificate.
+fn run_digital_sign(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let Some(options) = req.digital_sign.clone() else {
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).digisign_needs_cert.to_string(),
+        ));
+    };
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.digisign_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.digisign_needs_exactly_one.to_string(),
+        ));
+    }
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::digital_sign_pdf(input, &options, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let pages = pdf_core::open_and_validate(input)
+                .map(|i| i.page_count as usize)
+                .ok();
+            let mut output =
+                JobOutput::plain(display_name(&final_path), final_path, size, pages);
+            output.note = Some(i18n::job_digisign_note(lang, &outcome.signer));
             Ok(vec![output])
         }
         Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
     }
+}
+
+/// Validate Signature (T-SEC-09, M22): check every digital
+/// signature in the file — message digest against the ByteRange,
+/// RSA verification over the signed attributes, certificate
+/// validity at signing time — and write a plain-text report. A
+/// file with no signature is a completed check, not an error.
+/// Revocation is not checked (the app works offline).
+fn run_validate_signature(
+    req: &JobRequest,
+    _tx: &std::sync::mpsc::Sender<JobMsg>,
+    _cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.validate_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.validate_needs_exactly_one.to_string(),
+        ));
+    }
+    let checks = match pdf_core::validate_signatures(input) {
+        Ok(checks) => checks,
+        Err(e) => {
+            return Err(RunEnd::Failed(map_error_for_input_in(&e, input, lang)));
+        }
+    };
+    let mut report = String::from("PDF All in One 247 — Signature validation report
+");
+    report.push_str(&format!(
+        "File: {}\n\n",
+        input
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
+    ));
+    let mut valid = 0usize;
+    if checks.is_empty() {
+        report.push_str("No digital signatures found in this file.\n");
+    }
+    for check in &checks {
+        let status = match check.status {
+            pdf_core::SignatureStatus::Valid => {
+                valid += 1;
+                "Valid"
+            }
+            pdf_core::SignatureStatus::InvalidDocumentChanged => "Invalid — document changed",
+            pdf_core::SignatureStatus::InvalidSignature => "Invalid — signature",
+            pdf_core::SignatureStatus::InvalidCertificate => "Invalid — certificate",
+        };
+        report.push_str(&format!("Signer: {}\n", check.signer));
+        report.push_str(&format!("Status: {}\n", status));
+        if let Some(t) = &check.signing_time {
+            report.push_str(&format!("Signed (unix time): {}\n", t));
+        }
+        report.push_str(&format!("Detail: {}\n\n", check.detail));
+    }
+    report.push_str("Note: revocation was not checked (this app works offline).\n");
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    if let Err(e) = fs::write(&tmp_path, report.as_bytes()) {
+        return Err(RunEnd::Failed(i18n::job_io_error(
+            lang,
+            &format!("{}: {}", display_name(&tmp_path), e),
+        )));
+    }
+    let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+    let mut output = JobOutput::plain(display_name(&final_path), final_path, size, None);
+    let summary = if checks.is_empty() {
+        "no signatures".to_string()
+    } else {
+        format!("{valid} of {} valid", checks.len())
+    };
+    output.note = Some(i18n::job_validate_note(lang, checks.len(), &summary));
+    Ok(vec![output])
 }
 
 /// Watermark (T-EDT-04, M19): stamp text or an image onto the
@@ -2700,6 +2994,9 @@ pub fn start_job_in(req: JobRequest, lang: Language) -> JobHandle {
             "T-C2P-35" => run_images_to_pdf(&req, &tx, &cancel_worker, lang),
             "T-EDT-01" => run_edit(&req, &tx, &cancel_worker, lang),
             "T-EDT-07" => run_sign(&req, &tx, &cancel_worker, lang),
+            "T-CFP-06" => run_pdf_to_svg(&req, &tx, &cancel_worker, lang),
+            "T-SEC-08" => run_digital_sign(&req, &tx, &cancel_worker, lang),
+            "T-SEC-09" => run_validate_signature(&req, &tx, &cancel_worker, lang),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -2882,12 +3179,10 @@ mod tests {
         ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
-        for other in ["T-CFP-06"] {
-            assert!(
-                !is_implemented(other),
-                "{} must not be implemented in M9f",
-                other
-            );
+        // M22: PDF to SVG, Digital Signature and Validate
+        // Signature arrive (T-CFP-06 leaves the not-built list).
+        for m22 in ["T-CFP-06", "T-SEC-08", "T-SEC-09"] {
+            assert!(is_implemented(m22), "{} must be implemented in M22", m22);
         }
         // M20: the Office tools arrive (T-CFP-07 included).
         for m20 in [
@@ -2990,6 +3285,9 @@ mod tests {
             compare: None,
             edit: None,
             sign: None,
+            sign_invite: None,
+            svg: None,
+            digital_sign: None,
         }
     }
 

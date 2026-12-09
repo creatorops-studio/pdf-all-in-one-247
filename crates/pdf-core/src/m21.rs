@@ -170,7 +170,7 @@ fn winansi_char_to_byte(c: char) -> Option<u8> {
 
 /// Decode a PDF string's bytes: UTF-16BE when it starts with the BOM,
 /// WinAnsi otherwise.
-fn decode_pdf_string(bytes: &[u8]) -> String {
+pub(crate) fn decode_pdf_string(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let units: Vec<u16> = bytes[2..]
             .chunks_exact(2)
@@ -282,7 +282,7 @@ fn box_numbers(doc: &Document, value: &Object) -> Option<[f32; 4]> {
 
 /// Effective page box in points: the inherited CropBox when the page
 /// has one, else the inherited MediaBox.
-fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f32; 4]> {
+pub(crate) fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f32; 4]> {
     inherited_attr(doc, page_id, b"CropBox")
         .and_then(|v| box_numbers(doc, &v))
         .or_else(|| inherited_attr(doc, page_id, b"MediaBox").and_then(|v| box_numbers(doc, &v)))
@@ -290,7 +290,7 @@ fn page_box(doc: &Document, page_id: ObjectId) -> Option<[f32; 4]> {
 
 /// The page's Resources dictionary as an indirect object (direct
 /// Resources are promoted first, as in stamp.rs).
-fn ensure_resources(doc: &mut Document, page_id: ObjectId) -> std::result::Result<ObjectId, String> {
+pub(crate) fn ensure_resources(doc: &mut Document, page_id: ObjectId) -> std::result::Result<ObjectId, String> {
     let resources_ref = {
         let page = doc
             .get_object(page_id)
@@ -435,7 +435,7 @@ fn remove_named_resource(doc: &mut Document, res_id: ObjectId, dict_key: &[u8], 
 
 /// Add a base-14 font object for `pdf_name` (for example
 /// "Helvetica", "Times-Italic") and return its object id.
-fn add_base_font(doc: &mut Document, pdf_name: &str) -> ObjectId {
+pub(crate) fn add_base_font(doc: &mut Document, pdf_name: &str) -> ObjectId {
     let mut font_dict = Dictionary::new();
     font_dict.set(b"Type", Object::Name(b"Font".to_vec()));
     font_dict.set(b"Subtype", Object::Name(b"Type1".to_vec()));
@@ -574,7 +574,7 @@ fn replace_page_content(
 
 /// Append a content stream to a page's `/Contents` (never rewriting
 /// the existing streams).
-fn append_page_content(
+pub(crate) fn append_page_content(
     doc: &mut Document,
     page_id: ObjectId,
     bytes: Vec<u8>,
@@ -610,7 +610,7 @@ fn append_page_content(
 }
 
 /// Colour operator for an RGB triple (0.0–1.0).
-fn color_ops(color: (f32, f32, f32)) -> String {
+pub(crate) fn color_ops(color: (f32, f32, f32)) -> String {
     format!(
         "{} {} {} rg",
         fmt_num(color.0),
@@ -641,7 +641,7 @@ pub fn parse_hex_color_m21(s: &str) -> Option<(f32, f32, f32)> {
 
 /// Convert a UI rectangle (mm from the top-left of the page) to PDF
 /// points (bottom-left origin) using the page box `[x0 y0 x1 y1]`.
-fn mm_rect_to_pt(page_box: [f32; 4], x_mm: f32, y_mm: f32, w_mm: f32, h_mm: f32) -> [f32; 4] {
+pub(crate) fn mm_rect_to_pt(page_box: [f32; 4], x_mm: f32, y_mm: f32, w_mm: f32, h_mm: f32) -> [f32; 4] {
     let [x0, _y0, _x1, y1] = page_box;
     let x = x0 + x_mm * MM_TO_PT;
     let top = y1 - y_mm * MM_TO_PT;
@@ -714,6 +714,10 @@ pub struct RedactOptions {
     pub whole_pages: Vec<u32>,
     /// Pages to consider (default: all).
     pub selection: PageSelection,
+    /// Also scrub document metadata (M22): the Info dictionary
+    /// (Title, Author, Subject, Keywords, Creator, Producer, ...)
+    /// and the XMP metadata stream. Default: off.
+    pub redact_metadata: bool,
 }
 
 impl Default for RedactOptions {
@@ -726,6 +730,7 @@ impl Default for RedactOptions {
             rects: Vec::new(),
             whole_pages: Vec::new(),
             selection: PageSelection::All,
+            redact_metadata: false,
         }
     }
 }
@@ -746,6 +751,10 @@ pub struct RedactOutcome {
     /// it visually; the note names them so the run never claims
     /// more than it did).
     pub painted_only: Vec<String>,
+    /// Metadata keys scrubbed when `redact_metadata` was on
+    /// (M22); empty otherwise. `"XMP"` is listed when the XMP
+    /// metadata stream was removed.
+    pub metadata_removed: Vec<String>,
 }
 
 /// Find email addresses in `text`: `[A-Za-z0-9._%+-]+@...` with a
@@ -1126,11 +1135,12 @@ pub fn redact_pdf(
         || options.find_phone
         || options.find_email
         || !options.rects.is_empty()
-        || !options.whole_pages.is_empty();
+        || !options.whole_pages.is_empty()
+        || options.redact_metadata;
     if !has_work {
         return Err(unparseable(
             input,
-            "nothing to redact — enter text to find, turn on phone/email, or draw a rectangle".to_string(),
+            "nothing to redact — enter text to find, turn on phone/email, draw a rectangle, or turn on metadata redaction".to_string(),
         ));
     }
     // 1. Find all matches first (PDFium text + bounds per page).
@@ -1421,6 +1431,13 @@ pub fn redact_pdf(
         }
         progress(index + 1, pages.len());
     }
+    // M22: scrub document metadata when asked (Info dictionary +
+    // XMP stream), before the save so the output never carries it.
+    let metadata_removed = if options.redact_metadata {
+        crate::m22::scrub_document_metadata(&mut doc)
+    } else {
+        Vec::new()
+    };
     doc.save(output).map_err(Error::Io)?;
     // Verify the output opens before it is delivered.
     let _ = open_and_validate(output)?;
@@ -1430,6 +1447,7 @@ pub fn redact_pdf(
         strings_scrubbed,
         images_removed,
         painted_only,
+        metadata_removed,
     })
 }
 

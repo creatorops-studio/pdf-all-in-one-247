@@ -434,6 +434,9 @@ pub struct LayoutMeasurements {
     /// Rect of the first Recent Files row, if one was shown
     /// (M12: the mockup row is 36 px tall).
     pub recent_first_rect: Option<egui::Rect>,
+    /// Rect of the Sign drag preview (M22), if the Sign panel
+    /// drew it on this frame — the kittest drags from inside it.
+    pub sign_drag_preview_rect: Option<egui::Rect>,
 }
 
 /// Format a byte count the way a user expects to read it.
@@ -1429,6 +1432,23 @@ pub struct PdfApp {
     sign_field_y_text: String,
     sign_field_w_text: String,
     sign_field_text: String,
+    /// M22 — PDF to SVG (T-CFP-06) page selection text (empty =
+    /// all pages, same syntax as the other page fields).
+    svg_selection_text: String,
+    /// M22 — Digital Signature (T-SEC-08) option state. The
+    /// certificate path is picked with the native dialog; the
+    /// password is held only in memory for the run, never stored.
+    digisign_cert_path: Option<PathBuf>,
+    digisign_cert_rx: Option<Receiver<Option<PathBuf>>>,
+    digisign_password: String,
+    digisign_reason: String,
+    digisign_location: String,
+    digisign_visible: bool,
+    digisign_invite_emails: String,
+    digisign_invite_message: String,
+    /// M22 — Redact (T-SEC-11): also remove document metadata
+    /// (Info dict + XMP) when the run redacts.
+    redact_metadata: bool,
     /// Shared draw pad strokes (Edit freehand + Sign draw).
     draw_pad: Vec<Vec<(f32, f32)>>,
     /// M20 — cached LibreOffice engine state, refreshed in
@@ -1763,6 +1783,16 @@ impl Default for PdfApp {
             sign_field_y_text: "40".to_string(),
             sign_field_w_text: "60".to_string(),
             sign_field_text: String::new(),
+            svg_selection_text: String::new(),
+            digisign_cert_path: None,
+            digisign_cert_rx: None,
+            digisign_password: String::new(),
+            digisign_reason: String::new(),
+            digisign_location: String::new(),
+            digisign_visible: false,
+            digisign_invite_emails: String::new(),
+            digisign_invite_message: String::new(),
+            redact_metadata: false,
             draw_pad: Vec::new(),
             office_status: None,
             office_download: OfficeDownloadState::Idle,
@@ -2506,6 +2536,7 @@ impl PdfApp {
         self.redact_rects = options.rects;
         self.redact_whole_page = !options.whole_pages.is_empty();
         self.redact_pages_text = format_page_selection(&options.selection);
+        self.redact_metadata = options.redact_metadata;
     }
 
     /// Test hook (M21): set the Compare panel state from engine
@@ -2562,6 +2593,51 @@ impl PdfApp {
             }
         }
         self.sign_fields = options.fields;
+    }
+
+    /// Test hook (M22): set the PDF to SVG panel state — the
+    /// page selection text (empty = all pages).
+    pub fn set_svg_selection_for_test(&mut self, text: &str) {
+        self.svg_selection_text = text.to_string();
+    }
+
+    /// Test hook (M22): set the Digital Signature panel state —
+    /// certificate path, password, reason, location and whether a
+    /// visible mark is drawn (placed with the Sign panel's
+    /// placement fields, see `set_sign_options_for_test`).
+    pub fn set_digisign_options_for_test(
+        &mut self,
+        cert_path: std::path::PathBuf,
+        password: &str,
+        reason: &str,
+        location: &str,
+        visible: bool,
+    ) {
+        self.digisign_cert_path = Some(cert_path);
+        self.digisign_password = password.to_string();
+        self.digisign_reason = reason.to_string();
+        self.digisign_location = location.to_string();
+        self.digisign_visible = visible;
+    }
+
+    /// Test hook (M22): the Sign panel's current placement
+    /// (page, x mm, y mm, width mm) — the kittest drag asserts the
+    /// drag wrote the fields back.
+    pub fn sign_placement_for_test(&self) -> (u32, f32, f32, f32) {
+        (
+            self.sign_page_text.trim().parse().unwrap_or(1).max(1),
+            self.sign_x_text.trim().parse().unwrap_or(20.0),
+            self.sign_y_text.trim().parse().unwrap_or(20.0),
+            self.sign_width_text.trim().parse::<f32>().unwrap_or(60.0),
+        )
+    }
+
+    /// Test hook (M22): set the Sign panel's invite fields — the
+    /// comma-separated invitee e-mails and the message. Empty
+    /// e-mails means no invitation (no second output).
+    pub fn set_sign_invite_for_test(&mut self, emails: &str, message: &str) {
+        self.digisign_invite_emails = emails.to_string();
+        self.digisign_invite_message = message.to_string();
     }
 
     /// Test hook (M21): set the Scan page size (the Images-to-PDF
@@ -2826,12 +2902,14 @@ impl PdfApp {
             rects: self.redact_rects.clone(),
             whole_pages,
             selection,
+            redact_metadata: self.redact_metadata,
         };
         let has_work = !options.search_text.is_empty()
             || options.find_phone
             || options.find_email
             || !options.rects.is_empty()
-            || !options.whole_pages.is_empty();
+            || !options.whole_pages.is_empty()
+            || options.redact_metadata;
         if !has_work {
             return Err(at.redact_need_work.to_string());
         }
@@ -3098,6 +3176,82 @@ impl PdfApp {
         Ok(options)
     }
 
+    /// PDF to SVG (M22): resolve the panel state to engine
+    /// options. An empty selection means all pages; a bad selection
+    /// string is the localised parse error.
+    fn resolve_svg(&self) -> Result<pdf_core::PdfToSvgOptions, String> {
+        let selection = if self.svg_selection_text.trim().is_empty() {
+            pdf_core::PageSelection::All
+        } else {
+            parse_pages_field(&self.svg_selection_text)?
+        };
+        Ok(pdf_core::PdfToSvgOptions { selection })
+    }
+
+    /// Digital Signature (M22): resolve the panel state to engine
+    /// options. No certificate chosen yet is the localised reason
+    /// (the runner refuses the same way). The password is passed
+    /// through only for the run — it is never stored or logged.
+    /// The visible mark reuses the Sign panel's placement fields
+    /// (page / X / Y / width), so the user places it exactly like
+    /// a visible signature.
+    fn resolve_digital_sign(&self) -> Result<pdf_core::DigitalSignOptions, String> {
+        let lang = self.language();
+        let Some(cert_path) = self.digisign_cert_path.clone() else {
+            return Err(i18n::job_strings(lang).digisign_needs_cert.to_string());
+        };
+        let visible = if self.digisign_visible {
+            let page: u32 = self.sign_page_text.trim().parse().unwrap_or(1).max(1);
+            let x_mm: f32 = self.sign_x_text.trim().parse().unwrap_or(20.0);
+            let y_mm: f32 = self.sign_y_text.trim().parse().unwrap_or(20.0);
+            let width_mm: f32 = self
+                .sign_width_text
+                .trim()
+                .parse::<f32>()
+                .unwrap_or(60.0)
+                .max(1.0);
+            Some(pdf_core::VisibleSignature {
+                page,
+                x_mm,
+                y_mm,
+                width_mm,
+            })
+        } else {
+            None
+        };
+        Ok(pdf_core::DigitalSignOptions {
+            cert_path,
+            cert_password: if self.digisign_password.is_empty() {
+                None
+            } else {
+                Some(self.digisign_password.clone())
+            },
+            reason: self.digisign_reason.trim().to_string(),
+            location: self.digisign_location.trim().to_string(),
+            visible,
+        })
+    }
+
+    /// Sign invite (M22): the invitee list for the local
+    /// sign-request file. `None` means no invitation — the Sign
+    /// run produces only the signed PDF.
+    fn resolve_sign_invite(&self) -> Option<pdf_core::SignRequest> {
+        let invitees: Vec<String> = self
+            .digisign_invite_emails
+            .split(',')
+            .map(|e| e.trim().to_string())
+            .filter(|e| !e.is_empty())
+            .collect();
+        if invitees.is_empty() {
+            None
+        } else {
+            Some(pdf_core::SignRequest {
+                invitees,
+                message: self.digisign_invite_message.trim().to_string(),
+            })
+        }
+    }
+
     /// Redact (M21): run the preview matcher on the first input
     /// and store the matches for the panel. A failed resolve (no
     /// work yet, bad pages, unreadable input) leaves the preview
@@ -3308,6 +3462,15 @@ impl PdfApp {
             return; // A picker is already open.
         }
         self.sign_image_rx = Some(dialogs::pick_image_file_async());
+    }
+
+    /// Digital Signature (M22): open the native certificate
+    /// picker (.pfx / .p12 / .pem) on a worker thread.
+    fn open_digisign_cert_picker(&mut self) {
+        if self.digisign_cert_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.digisign_cert_rx = Some(dialogs::pick_cert_file_async());
     }
 
     /// Split (M17): the first input's known page count, from the
@@ -4044,6 +4207,17 @@ impl PdfApp {
             "T-SEC-11" => {
                 push_tool(&mut out, "T-SEC-01");
                 push_tool(&mut out, "T-CMP-01");
+            }
+            // After Digital Signature: the signed file can be
+            // protected or compressed.
+            "T-SEC-08" => {
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-CMP-01");
+            }
+            // After Validate Signature: only Save — the report is a
+            // read-only artefact.
+            "T-SEC-09" => {
+                out.push(ContinueAction::SaveAs);
             }
             // After Repair: the recovered file is ready for the usual
             // finishing steps.
@@ -4866,6 +5040,20 @@ impl PdfApp {
                 return false;
             }
         }
+        if tool_id == "T-SEC-08" {
+            if let Err(reason) = self.resolve_digital_sign() {
+                self.notice = reason;
+                return false;
+            }
+        }
+        // M22 (second line of defence — same as above): PDF to SVG
+        // refuses to start with an unparseable page selection.
+        if tool_id == "T-CFP-06" {
+            if let Err(reason) = self.resolve_svg() {
+                self.notice = reason;
+                return false;
+            }
+        }
         let req = JobRequest {
             tool_id,
             inputs,
@@ -5076,6 +5264,24 @@ impl PdfApp {
             } else {
                 None
             },
+            // M22: the Sign panel's invite fields feed the second
+            // output of the Sign run; PDF to SVG and Digital
+            // Signature feed their own runners.
+            sign_invite: if tool_id == "T-EDT-07" {
+                self.resolve_sign_invite()
+            } else {
+                None
+            },
+            svg: if tool_id == "T-CFP-06" {
+                self.resolve_svg().ok()
+            } else {
+                None
+            },
+            digital_sign: if tool_id == "T-SEC-08" {
+                self.resolve_digital_sign().ok()
+            } else {
+                None
+            },
         };
         self.job = Some(RunningJob {
             tool_id,
@@ -5190,6 +5396,12 @@ impl PdfApp {
             "T-SEC-11" => self.resolve_redact().err(),
             "T-EDT-01" => self.resolve_edit().err(),
             "T-EDT-07" => self.resolve_sign().err(),
+            // M22: Digital Signature needs a certificate; PDF to
+            // SVG needs a parseable page selection. Validate
+            // Signature never blocks.
+            "T-SEC-08" => self.resolve_digital_sign().err(),
+            "T-CFP-06" => self.resolve_svg().err(),
+            "T-SEC-09" => None,
             "T-VEW-02" | "T-CMP-13" | "T-C2P-35" => None,
             // M20: Office tools that need LibreOffice stay blocked
             // until the cached engine status says Ready (the panel
@@ -5505,6 +5717,7 @@ impl PdfApp {
         for (rx_slot, path_slot) in [
             (&mut self.edit_image_rx, &mut self.edit_image_path),
             (&mut self.sign_image_rx, &mut self.sign_image_path),
+            (&mut self.digisign_cert_rx, &mut self.digisign_cert_path),
         ] {
             if let Some(rx) = rx_slot.as_ref() {
                 match rx.try_recv() {
@@ -7460,6 +7673,14 @@ impl PdfApp {
                         );
                     }
                 }
+                // M22 — PDF to SVG: one vector SVG per page. No
+                // raster options: shapes and text come from the
+                // content stream, embedded images stay raster.
+                "T-CFP-06" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.pages_heading);
+                    ui.text_edit_singleline(&mut self.svg_selection_text);
+                }
                 "T-SEC-01" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M9g: the password gates the run — Run stays
@@ -7524,6 +7745,54 @@ impl PdfApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.unlock_password).password(true),
                         );
+                }
+                // M22 — Digital Signature (X.509): the user supplies
+                // the certificate; the app never creates one. The
+                // password is a masked field, held only in memory.
+                // The visible mark reuses the Sign panel's placement
+                // (page / X / Y / width) — place it there first.
+                "T-SEC-08" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.digisign_note);
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.digisign_cert_label);
+                    match &self.digisign_cert_path {
+                        Some(path) => {
+                            ui.label(
+                                path.file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| path.display().to_string()),
+                            );
+                        }
+                        None => {
+                            aligned_label(ui, rtl, at.watermark_no_image);
+                        }
+                    }
+                    if ui.button(at.digisign_choose_cert).clicked() {
+                        self.open_digisign_cert_picker();
+                    }
+                    aligned_label(ui, rtl, at.digisign_password_label);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.digisign_password).password(true),
+                    );
+                    aligned_label(ui, rtl, at.digisign_reason_label);
+                    ui.text_edit_singleline(&mut self.digisign_reason);
+                    aligned_label(ui, rtl, at.digisign_location_label);
+                    ui.text_edit_singleline(&mut self.digisign_location);
+                    ui.checkbox(&mut self.digisign_visible, at.digisign_visible_label);
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.digisign_invite_heading);
+                    aligned_label(ui, rtl, at.digisign_invite_emails_label);
+                    ui.text_edit_singleline(&mut self.digisign_invite_emails);
+                    aligned_label(ui, rtl, at.digisign_invite_message_label);
+                    ui.text_edit_singleline(&mut self.digisign_invite_message);
+                    aligned_label(ui, rtl, at.digisign_invite_note);
+                }
+                // M22 — Validate Signature: no options. The run
+                // checks every signature and writes a report.
+                "T-SEC-09" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.validate_note);
                 }
                 "T-OCR-01" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
@@ -8446,6 +8715,9 @@ impl PdfApp {
                     ui.checkbox(&mut self.redact_find_phone, at.redact_find_phone);
                     ui.checkbox(&mut self.redact_find_email, at.redact_find_email);
                     ui.checkbox(&mut self.redact_whole_page, at.redact_whole_page);
+                    // M22: also remove document metadata (Info dict
+                    // + XMP) when the run redacts.
+                    ui.checkbox(&mut self.redact_metadata, at.redact_metadata_label);
                     aligned_label(ui, rtl, at.pages_heading);
                     ui.text_edit_singleline(&mut self.redact_pages_text);
                     ui.add_space(8.0);
@@ -8841,6 +9113,83 @@ impl PdfApp {
                     ui.text_edit_singleline(&mut self.sign_y_text);
                     aligned_label(ui, rtl, at.pos_w);
                     ui.text_edit_singleline(&mut self.sign_width_text);
+                    // M22: drag the signature on the page preview.
+                    // The preview is the thumbnail of the chosen
+                    // page; dragging the outlined box moves the
+                    // signature and writes the X/Y fields back (mm,
+                    // top-left origin, clamped inside the page).
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.sign_drag_heading);
+                    aligned_label(ui, rtl, at.sign_drag_note);
+                    if let Some(first) = self.files_for("T-EDT-07").first().cloned() {
+                        let page: u32 =
+                            self.sign_page_text.trim().parse().unwrap_or(1).max(1);
+                        if let Some(tex) =
+                            self.page_thumbs.get(&(first.path.clone(), page - 1))
+                        {
+                            let size = tex.size_vec2();
+                            let width = 300.0f32;
+                            let height = size.y * (width / size.x);
+                            let (rect, resp) = ui.allocate_exact_size(
+                                egui::vec2(width, height),
+                                egui::Sense::drag(),
+                            );
+                            self.measure.sign_drag_preview_rect = Some(rect);
+                            ui.painter().image(
+                                tex.id(),
+                                rect,
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
+                                egui::Color32::WHITE,
+                            );
+                            let (w_pt, h_pt) =
+                                pdf_core::page_size_pt(&first.path, page)
+                                    .unwrap_or((612.0, 792.0));
+                            let page_w_mm = w_pt / pdf_core::MM_TO_PT;
+                            let page_h_mm = h_pt / pdf_core::MM_TO_PT;
+                            let x_mm: f32 =
+                                self.sign_x_text.trim().parse().unwrap_or(20.0);
+                            let y_mm: f32 =
+                                self.sign_y_text.trim().parse().unwrap_or(20.0);
+                            let width_mm: f32 = self
+                                .sign_width_text
+                                .trim()
+                                .parse::<f32>()
+                                .unwrap_or(60.0)
+                                .max(1.0);
+                            let height_mm = width_mm / 4.0;
+                            let px_per_mm = width / page_w_mm;
+                            let sig_rect = egui::Rect::from_min_size(
+                                rect.min
+                                    + egui::vec2(x_mm * px_per_mm, y_mm * px_per_mm),
+                                egui::vec2(
+                                    width_mm * px_per_mm,
+                                    height_mm * px_per_mm,
+                                ),
+                            );
+                            ui.painter().rect_stroke(
+                                sig_rect,
+                                0.0,
+                                egui::Stroke::new(2.0, self.palette().accent_text),
+                                egui::StrokeKind::Middle,
+                            );
+                            if resp.dragged() {
+                                let delta = resp.drag_delta();
+                                let (nx, ny, _, _) = pdf_core::clamp_signature_rect(
+                                    page_w_mm,
+                                    page_h_mm,
+                                    x_mm + delta.x / px_per_mm,
+                                    y_mm + delta.y / px_per_mm,
+                                    width_mm,
+                                    height_mm,
+                                );
+                                self.sign_x_text = format!("{nx:.1}");
+                                self.sign_y_text = format!("{ny:.1}");
+                            }
+                        }
+                    }
                     ui.add_space(8.0);
                     aligned_label(ui, rtl, at.sign_fields_heading);
                     egui::ComboBox::from_id_salt("sign_field_kind")

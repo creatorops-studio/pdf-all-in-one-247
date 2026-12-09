@@ -310,29 +310,34 @@ fn split_runs_in_m8() {
 
 #[test]
 fn not_built_tool_notice() {
-    // PDF to SVG (T-CFP-06) is still not built in M9e: the run must
-    // not start and the notice must say so. (Change Permissions was
-    // the example here briefly, but it has no registry entry, so the
-    // run refuses before the notice is set; Protect was the example
-    // in M9d and shipped in M9e.)
+    // M22: PDF to SVG (T-CFP-06) is built now, so the run starts
+    // and writes a real SVG — the old "not built yet" notice no
+    // longer applies to it. (Change Permissions was the example
+    // here briefly, but it has no registry entry, so the run
+    // refuses before the notice is set; Protect was the example in
+    // M9d and shipped in M9e. Every registry tool is built in
+    // M22, so no tool is left to demonstrate the notice.)
     let dir = TempDir::new().expect("tempdir");
     let pdf = copy_fixture(&dir, "spike-b-base-2page.pdf");
     let mut harness = harness_1280x800();
     harness.step();
     harness.state_mut().open_tool("T-CFP-06");
-    harness.state_mut().add_paths("T-CFP-06", vec![pdf]);
+    harness.state_mut().add_paths("T-CFP-06", vec![pdf.clone()]);
     harness.step();
 
     assert!(
-        !harness.state_mut().start_run(),
-        "PDF to SVG must not start in M9e"
+        harness.state_mut().start_run(),
+        "PDF to SVG must start in M22"
     );
-    assert!(!harness.state().job_running());
-    assert!(harness.state().result_for("T-CFP-06").is_none());
+    let done = step_until(&mut harness, Duration::from_secs(60), |app| {
+        app.result_for("T-CFP-06").is_some()
+    });
+    assert!(done, "svg run did not finish");
+    let out = dir.path().join("spike-b-base-2page-1.svg");
+    assert!(out.exists(), "svg output missing: {}", out.display());
     assert!(
-        harness.state().notice().contains("is not built yet"),
-        "not-built notice missing, got: {}",
-        harness.state().notice()
+        std::fs::read_to_string(&out).unwrap().contains("<svg"),
+        "output must be a real SVG"
     );
 }
 

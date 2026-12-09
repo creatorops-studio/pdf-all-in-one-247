@@ -43,6 +43,7 @@ pub mod document;
 pub mod error;
 pub mod export;
 pub mod m21;
+pub mod m22;
 pub mod ocr;
 pub mod office;
 pub mod organize;
@@ -122,6 +123,16 @@ pub use m21::{
     RedactRect, RepairOutcome, SignField, SignFieldKind, SignOptions, SignOutcome, SignatureFont,
     SignatureKind, SignaturePlacement, compare_pdfs, edit_pdf, find_redact_matches,
     list_form_fields, parse_hex_color_m21, redact_pdf, repair_pdf, sign_pdf,
+};
+/// M22 public API: PDF to SVG (T-CFP-06), X.509 digital signature
+/// (T-SEC-08), signature validation (T-SEC-09), redact metadata
+/// (T-SEC-11 option), local signature requests, and the Sign drag
+/// maths.
+pub use m22::{
+    DigitalSignOptions, DigitalSignOutcome, PdfToSvgOptions, PdfToSvgOutcome, SignRequest,
+    SignRequestOutcome, SignatureCheck, SignatureStatus, VisibleSignature, clamp_signature_rect,
+    digital_sign_pdf, mm_to_preview_px, pdf_to_svg, prepare_sign_request, preview_px_to_mm,
+    redact_metadata, scrub_document_metadata, validate_signatures,
 };
 pub use render::{TextChar, page_text_chars};
 

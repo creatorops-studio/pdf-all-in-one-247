@@ -482,15 +482,15 @@ pub struct ToolText {
     pub run_label: &'static str,
 }
 
-/// Localised registry strings: all 38 tools plus the palette
+/// Localised registry strings: all 40 tools plus the palette
 /// headings that are not already in [`Strings`]. Category names
 /// reuse `Strings.categories` (same order as
 /// `registry::CATEGORIES`) and the "Most Popular" heading reuses
 /// `Strings.popular_heading`, so they are not duplicated here.
 pub struct RegistryStrings {
-    /// (tool id, localised text) for all 34 registry tools, in
+    /// (tool id, localised text) for all 40 registry tools, in
     /// registry order.
-    pub tools: [(&'static str, ToolText); 38],
+    pub tools: [(&'static str, ToolText); 40],
     /// "to PDF" direction heading (ui-spec §3.2).
     pub heading_to_pdf: &'static str,
     /// "from PDF" direction heading (ui-spec §3.2).
@@ -645,6 +645,24 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 one_line: "Remove the open password from a PDF you already know the password for.",
                 task_sentence: "Remove a PDF password",
                 run_label: "Unlock PDF",
+            },
+        ),
+        (
+            "T-SEC-08",
+            ToolText {
+                name: "Digital Signature",
+                one_line: "Sign a PDF with your own X.509 certificate so anyone can check who signed it and whether it changed since.",
+                task_sentence: "Sign a PDF with a certificate",
+                run_label: "Sign with Certificate",
+            },
+        ),
+        (
+            "T-SEC-09",
+            ToolText {
+                name: "Validate Signature",
+                one_line: "Check a PDF's digital signatures: who signed it, whether it changed since, and whether the certificate was valid then.",
+                task_sentence: "Check a PDF's digital signatures",
+                run_label: "Validate Signature",
             },
         ),
         (
@@ -999,6 +1017,24 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
             },
         ),
         (
+            "T-SEC-08",
+            ToolText {
+                name: "التوقيع الرقمي",
+                one_line: "وقّع ملف PDF بشهادتك X.509 الخاصة ليتمكن أي شخص من التحقق من هوية الموقّع وما إذا كان الملف قد تغيّر منذ ذلك الحين.",
+                task_sentence: "وقّع ملف PDF بشهادة",
+                run_label: "التوقيع بالشهادة",
+            },
+        ),
+        (
+            "T-SEC-09",
+            ToolText {
+                name: "التحقق من التوقيع",
+                one_line: "تحقق من التوقيعات الرقمية في ملف PDF: من وقّعه، وما إذا كان قد تغيّر منذ ذلك الحين، وما إذا كانت الشهادة صالحة آنذاك.",
+                task_sentence: "تحقق من التوقيعات الرقمية في ملف PDF",
+                run_label: "التحقق من التوقيع",
+            },
+        ),
+        (
             "T-C2P-11",
             ToolText {
                 name: "الصور إلى PDF",
@@ -1347,6 +1383,24 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 one_line: "Entfernen Sie das Öffnungspasswort aus einer PDF-Datei, deren Passwort Sie bereits kennen.",
                 task_sentence: "PDF-Passwort entfernen",
                 run_label: "PDF entsperren",
+            },
+        ),
+        (
+            "T-SEC-08",
+            ToolText {
+                name: "Digitale Signatur",
+                one_line: "Signieren Sie eine PDF-Datei mit Ihrem eigenen X.509-Zertifikat, damit jeder prüfen kann, wer sie signiert hat und ob sie sich seitdem geändert hat.",
+                task_sentence: "PDF-Datei mit einem Zertifikat signieren",
+                run_label: "Mit Zertifikat signieren",
+            },
+        ),
+        (
+            "T-SEC-09",
+            ToolText {
+                name: "Signatur prüfen",
+                one_line: "Prüfen Sie die digitalen Signaturen einer PDF-Datei: wer sie signiert hat, ob sie sich seitdem geändert hat und ob das Zertifikat damals gültig war.",
+                task_sentence: "Digitale Signaturen einer PDF-Datei prüfen",
+                run_label: "Signatur prüfen",
             },
         ),
         (
@@ -1715,8 +1769,28 @@ pub struct JobStrings {
     pub images_needs_one: &'static str,
     /// `PDF to Images needs exactly one input file.`
     pub images_needs_exactly_one: &'static str,
-    /// `PDF to SVG is not built yet — it needs a vector export path.`
-    pub svg_not_built: &'static str,
+    /// M22 — `PDF to SVG needs one input file.`
+    pub svg_needs_one: &'static str,
+    /// M22 — `PDF to SVG needs exactly one input file.`
+    pub svg_needs_exactly_one: &'static str,
+    /// M22 — `Digital Signature needs one input file.`
+    pub digisign_needs_one: &'static str,
+    /// M22 — `Digital Signature needs exactly one input file.`
+    pub digisign_needs_exactly_one: &'static str,
+    /// M22 — `Choose a certificate file first.`
+    pub digisign_needs_cert: &'static str,
+    /// M22 — `Validate Signature needs one input file.`
+    pub validate_needs_one: &'static str,
+    /// M22 — `Validate Signature needs exactly one input file.`
+    pub validate_needs_exactly_one: &'static str,
+    /// M22 note — `Converted {} pages to SVG ({} warnings).`
+    pub svg_note: &'static str,
+    /// M22 note — `Digitally signed by {}.`
+    pub digisign_note: &'static str,
+    /// M22 note — `Checked {} signature(s): {}.`
+    pub validate_note: &'static str,
+    /// M22 note — `Removed metadata: {}.`
+    pub redact_metadata_note: &'static str,
     /// `PDF to Text needs one input file.`
     pub pdf_to_text_needs_one: &'static str,
     /// `PDF to Text needs exactly one input file.`
@@ -1883,7 +1957,17 @@ const JOB_EN: JobStrings = JobStrings {
     tool_not_built: "This tool is not built yet.",
     images_needs_one: "PDF to Images needs one input file.",
     images_needs_exactly_one: "PDF to Images needs exactly one input file.",
-    svg_not_built: "PDF to SVG is not built yet — it needs a vector export path.",
+    svg_needs_one: "PDF to SVG needs one input file.",
+    svg_needs_exactly_one: "PDF to SVG needs exactly one input file.",
+    digisign_needs_one: "Digital Signature needs one input file.",
+    digisign_needs_exactly_one: "Digital Signature needs exactly one input file.",
+    digisign_needs_cert: "Choose a certificate file first.",
+    validate_needs_one: "Validate Signature needs one input file.",
+    validate_needs_exactly_one: "Validate Signature needs exactly one input file.",
+    svg_note: "Converted {} pages to SVG ({} warnings).",
+    digisign_note: "Digitally signed by {}.",
+    validate_note: "Checked {} signature(s): {}.",
+    redact_metadata_note: "Removed metadata: {}.",
     pdf_to_text_needs_one: "PDF to Text needs one input file.",
     pdf_to_text_needs_exactly_one: "PDF to Text needs exactly one input file.",
     compress_needs_one: "Compress needs one input file.",
@@ -1974,7 +2058,17 @@ const JOB_AR: JobStrings = JobStrings {
     tool_not_built: "هذه الأداة غير مبنية بعد.",
     images_needs_one: "تحويل PDF إلى صور يحتاج إلى ملف إدخال واحد.",
     images_needs_exactly_one: "تحويل PDF إلى صور يحتاج إلى ملف إدخال واحد بالضبط.",
-    svg_not_built: "تحويل PDF إلى SVG غير مبني بعد — يحتاج إلى مسار تصدير متجهي.",
+    svg_needs_one: "تحويل PDF إلى SVG يحتاج إلى ملف إدخال واحد.",
+    svg_needs_exactly_one: "تحويل PDF إلى SVG يحتاج إلى ملف إدخال واحد بالضبط.",
+    digisign_needs_one: "التوقيع الرقمي يحتاج إلى ملف إدخال واحد.",
+    digisign_needs_exactly_one: "التوقيع الرقمي يحتاج إلى ملف إدخال واحد بالضبط.",
+    digisign_needs_cert: "اختر ملف شهادة أولاً.",
+    validate_needs_one: "التحقق من التوقيع يحتاج إلى ملف إدخال واحد.",
+    validate_needs_exactly_one: "التحقق من التوقيع يحتاج إلى ملف إدخال واحد بالضبط.",
+    svg_note: "تم التحويل إلى SVG لـ {} صفحات ({} تحذيرات).",
+    digisign_note: "تم التوقيع رقمياً بواسطة {}.",
+    validate_note: "تم فحص {} توقيع(ات): {}.",
+    redact_metadata_note: "تمت إزالة البيانات الوصفية: {}.",
     pdf_to_text_needs_one: "تحويل PDF إلى نص يحتاج إلى ملف إدخال واحد.",
     pdf_to_text_needs_exactly_one: "تحويل PDF إلى نص يحتاج إلى ملف إدخال واحد بالضبط.",
     compress_needs_one: "الضغط يحتاج إلى ملف إدخال واحد.",
@@ -2065,7 +2159,17 @@ const JOB_DE: JobStrings = JobStrings {
     tool_not_built: "Dieses Werkzeug ist noch nicht gebaut.",
     images_needs_one: "PDF in Bilder umwandeln benötigt eine Eingabedatei.",
     images_needs_exactly_one: "PDF in Bilder umwandeln benötigt genau eine Eingabedatei.",
-    svg_not_built: "PDF in SVG umwandeln ist noch nicht gebaut — dafür ist ein Vektor-Exportpfad nötig.",
+    svg_needs_one: "PDF in SVG umwandeln braucht eine Eingabedatei.",
+    svg_needs_exactly_one: "PDF in SVG umwandeln braucht genau eine Eingabedatei.",
+    digisign_needs_one: "Digitale Signatur braucht eine Eingabedatei.",
+    digisign_needs_exactly_one: "Digitale Signatur braucht genau eine Eingabedatei.",
+    digisign_needs_cert: "Wählen Sie zuerst eine Zertifikatdatei.",
+    validate_needs_one: "Signatur prüfen braucht eine Eingabedatei.",
+    validate_needs_exactly_one: "Signatur prüfen braucht genau eine Eingabedatei.",
+    svg_note: "{} Seiten in SVG umgewandelt ({} Warnungen).",
+    digisign_note: "Digital signiert von {}.",
+    validate_note: "{} Signatur(en) geprüft: {}.",
+    redact_metadata_note: "Metadaten entfernt: {}.",
     pdf_to_text_needs_one: "PDF in Text umwandeln benötigt eine Eingabedatei.",
     pdf_to_text_needs_exactly_one: "PDF in Text umwandeln benötigt genau eine Eingabedatei.",
     compress_needs_one: "Komprimieren benötigt eine Eingabedatei.",
@@ -2285,6 +2389,29 @@ pub fn job_edit_note(lang: Language, items: usize, fields: usize) -> String {
 /// M21 — Sign result note: fields placed alongside the signature.
 pub fn job_sign_note(lang: Language, fields: usize) -> String {
     fill(job_strings(lang).sign_note, &[&fields.to_string()])
+}
+
+// M22 — SVG conversion note: pages written, warnings seen.
+pub fn job_svg_note(lang: Language, pages: usize, warnings: usize) -> String {
+    fill(
+        job_strings(lang).svg_note,
+        &[&pages.to_string(), &warnings.to_string()],
+    )
+}
+
+/// M22 — Digital signature note: who signed.
+pub fn job_digisign_note(lang: Language, signer: &str) -> String {
+    fill(job_strings(lang).digisign_note, &[signer])
+}
+
+/// M22 — Validate Signature note: how many checks, summary line.
+pub fn job_validate_note(lang: Language, n: usize, summary: &str) -> String {
+    fill(job_strings(lang).validate_note, &[&n.to_string(), summary])
+}
+
+/// M22 — Redact metadata note: keys removed.
+pub fn job_redact_metadata_note(lang: Language, keys: &str) -> String {
+    fill(job_strings(lang).redact_metadata_note, &[keys])
 }
 
 /// Protect result note with the denied actions listed (M18): the
@@ -3147,6 +3274,36 @@ pub struct AppStrings {
     pub edit_need_work: &'static str,
     /// M21 — `Type, draw or upload a signature first — or add a field.`
     pub sign_need_work: &'static str,
+    /// M22 — `Certificate (.pfx / .p12 / .pem):`
+    pub digisign_cert_label: &'static str,
+    /// M22 — `Choose certificate…`
+    pub digisign_choose_cert: &'static str,
+    /// M22 — `Certificate password:`
+    pub digisign_password_label: &'static str,
+    /// M22 — `Reason (optional):`
+    pub digisign_reason_label: &'static str,
+    /// M22 — `Location (optional):`
+    pub digisign_location_label: &'static str,
+    /// M22 — `Add a visible signature mark on the page`
+    pub digisign_visible_label: &'static str,
+    /// M22 — `Digital signature (X.509): …`
+    pub digisign_note: &'static str,
+    /// M22 — `Invite others to sign (local request file)`
+    pub digisign_invite_heading: &'static str,
+    /// M22 — `Invitee e-mails (comma-separated):`
+    pub digisign_invite_emails_label: &'static str,
+    /// M22 — `Message (optional):`
+    pub digisign_invite_message_label: &'static str,
+    /// M22 — `This app is offline: …`
+    pub digisign_invite_note: &'static str,
+    /// M22 — `Checks the digital signatures …`
+    pub validate_note: &'static str,
+    /// M22 — `Also remove document metadata (title, author, …)`
+    pub redact_metadata_label: &'static str,
+    /// M22 — `Drag the signature on the preview`
+    pub sign_drag_heading: &'static str,
+    /// M22 — `Drag the box to move the signature; the X/Y fields update.`
+    pub sign_drag_note: &'static str,
     /// M21 — `Image`
     pub edit_kind_image: &'static str,
     /// M21 — `Rectangle`
@@ -3489,6 +3646,21 @@ const APP_EN: AppStrings = AppStrings {
     redact_need_work: "Type text to redact, turn on phone/email search, add a rectangle, or redact whole pages.",
     edit_need_work: "Add text, an image, a shape or a drawing first — or fill in a form field.",
     sign_need_work: "Type, draw or upload a signature first — or add a field.",
+    digisign_cert_label: "Certificate (.pfx / .p12 / .pem):",
+    digisign_choose_cert: "Choose certificate…",
+    digisign_password_label: "Certificate password:",
+    digisign_reason_label: "Reason (optional):",
+    digisign_location_label: "Location (optional):",
+    digisign_visible_label: "Add a visible signature mark on the page",
+    digisign_note: "Digital signature (X.509): the app signs with your certificate — it never creates one for you. Your password is never stored.",
+    digisign_invite_heading: "Invite others to sign (local request file)",
+    digisign_invite_emails_label: "Invitee e-mails (comma-separated):",
+    digisign_invite_message_label: "Message (optional):",
+    digisign_invite_note: "This app is offline: it prepares a sign-request file you share yourself. It does not send invitations or track replies.",
+    validate_note: "Checks the digital signatures in the file and writes a report. Revocation is not checked (offline).",
+    redact_metadata_label: "Also remove document metadata (title, author, …)",
+    sign_drag_heading: "Drag the signature on the preview",
+    sign_drag_note: "Drag the box to move the signature; the X/Y fields update.",
     edit_kind_image: "Image",
     edit_kind_rect: "Rectangle",
     edit_kind_ellipse: "Ellipse",
@@ -3819,6 +3991,21 @@ const APP_AR: AppStrings = AppStrings {
     redact_need_work: "اكتب نصاً لحجبه، أو فعّل البحث عن الهواتف/البريد الإلكتروني، أو أضف مستطيلاً، أو احجب صفحات كاملة.",
     edit_need_work: "أضف نصاً أو صورة أو شكلاً أو رسماً أولاً — أو املأ حقل نموذج.",
     sign_need_work: "اكتب توقيعاً أو ارسمه أو ارفع صورة له أولاً — أو أضف حقلاً.",
+    digisign_cert_label: "الشهادة (.pfx / .p12 / .pem):",
+    digisign_choose_cert: "اختر الشهادة…",
+    digisign_password_label: "كلمة مرور الشهادة:",
+    digisign_reason_label: "السبب (اختياري):",
+    digisign_location_label: "الموقع (اختياري):",
+    digisign_visible_label: "أضف علامة توقيع مرئية على الصفحة",
+    digisign_note: "التوقيع الرقمي (X.509): يوقع التطبيق بشهادتك — ولا ينشئ شهادة نيابة عنك أبداً. لا تُحفظ كلمة مرورك.",
+    digisign_invite_heading: "دعوة الآخرين للتوقيع (ملف طلب محلي)",
+    digisign_invite_emails_label: "البريد الإلكتروني للمدعوين (مفصول بفواصل):",
+    digisign_invite_message_label: "الرسالة (اختيارية):",
+    digisign_invite_note: "هذا التطبيق دون اتصال: يُعدّ ملف طلب توقيع تشاركه بنفسك. لا يرسل الدعوات ولا يتتبع الردود.",
+    validate_note: "يفحص التوقيعات الرقمية في الملف ويكتب تقريراً. لا يُفحص الإلغاء (دون اتصال).",
+    redact_metadata_label: "أزل أيضاً بيانات المستند الوصفية (العنوان، المؤلف، …)",
+    sign_drag_heading: "اسحب التوقيع على المعاينة",
+    sign_drag_note: "اسحب المربع لنقل التوقيع؛ وستتحدث حقول X/Y.",
     edit_kind_image: "صورة",
     edit_kind_rect: "مستطيل",
     edit_kind_ellipse: "قطع ناقص",
@@ -4149,6 +4336,21 @@ const APP_DE: AppStrings = AppStrings {
     redact_need_work: "Geben Sie zu schwärzenden Text ein, schalten Sie die Telefon-/E-Mail-Suche ein, fügen Sie ein Rechteck hinzu oder schwärzen Sie ganze Seiten.",
     edit_need_work: "Fügen Sie zuerst Text, ein Bild, eine Form oder eine Zeichnung hinzu — oder füllen Sie ein Formularfeld aus.",
     sign_need_work: "Geben Sie zuerst eine Unterschrift ein, zeichnen Sie eine oder laden Sie ein Bild hoch — oder fügen Sie ein Feld hinzu.",
+    digisign_cert_label: "Zertifikat (.pfx / .p12 / .pem):",
+    digisign_choose_cert: "Zertifikat wählen…",
+    digisign_password_label: "Zertifikatpasswort:",
+    digisign_reason_label: "Grund (optional):",
+    digisign_location_label: "Ort (optional):",
+    digisign_visible_label: "Sichtbare Signaturmarkierung auf der Seite hinzufügen",
+    digisign_note: "Digitale Signatur (X.509): Die App signiert mit Ihrem Zertifikat — sie erstellt keines für Sie. Ihr Passwort wird nie gespeichert.",
+    digisign_invite_heading: "Andere zum Signieren einladen (lokale Anfragedatei)",
+    digisign_invite_emails_label: "E-Mails der Eingeladenen (durch Kommas getrennt):",
+    digisign_invite_message_label: "Nachricht (optional):",
+    digisign_invite_note: "Diese App ist offline: Sie erstellt eine Signaturanfragedatei, die Sie selbst teilen. Sie sendet keine Einladungen und verfolgt keine Antworten.",
+    validate_note: "Prüft die digitalen Signaturen in der Datei und schreibt einen Bericht. Sperrung wird nicht geprüft (offline).",
+    redact_metadata_label: "Auch Dokument-Metadaten entfernen (Titel, Autor, …)",
+    sign_drag_heading: "Signatur auf der Vorschau ziehen",
+    sign_drag_note: "Ziehen Sie das Feld, um die Signatur zu verschieben; die X/Y-Felder werden aktualisiert.",
     edit_kind_image: "Bild",
     edit_kind_rect: "Rechteck",
     edit_kind_ellipse: "Ellipse",
@@ -4582,7 +4784,7 @@ mod tests {
     /// the registry it translates).
     #[test]
     fn registry_table_complete_for_all_tools() {
-        assert_eq!(crate::registry::TOOLS.len(), 38);
+        assert_eq!(crate::registry::TOOLS.len(), 40);
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 let text = tool_text(lang, tool.id)
@@ -4780,7 +4982,7 @@ mod tests {
     /// `job.rs` used before M11f.
     #[test]
     fn job_table_complete() {
-        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 85] {
+        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 95] {
             [
                 ("not_pdf", t.not_pdf),
                 ("unparseable", t.unparseable),
@@ -4799,7 +5001,17 @@ mod tests {
                 ("tool_not_built", t.tool_not_built),
                 ("images_needs_one", t.images_needs_one),
                 ("images_needs_exactly_one", t.images_needs_exactly_one),
-                ("svg_not_built", t.svg_not_built),
+                ("svg_needs_one", t.svg_needs_one),
+                ("svg_needs_exactly_one", t.svg_needs_exactly_one),
+                ("digisign_needs_one", t.digisign_needs_one),
+                ("digisign_needs_exactly_one", t.digisign_needs_exactly_one),
+                ("digisign_needs_cert", t.digisign_needs_cert),
+                ("validate_needs_one", t.validate_needs_one),
+                ("validate_needs_exactly_one", t.validate_needs_exactly_one),
+                ("svg_note", t.svg_note),
+                ("digisign_note", t.digisign_note),
+                ("validate_note", t.validate_note),
+                ("redact_metadata_note", t.redact_metadata_note),
                 ("pdf_to_text_needs_one", t.pdf_to_text_needs_one),
                 (
                     "pdf_to_text_needs_exactly_one",

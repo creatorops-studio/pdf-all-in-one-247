@@ -23,6 +23,8 @@ lcov.info
 # Secrets — never commit
 *.pem
 *.key
+*.pfx
+*.p12
 .env
 
 # Windows installer artifacts (M10, Velopack) — never committed

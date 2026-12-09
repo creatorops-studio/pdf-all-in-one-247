@@ -21,5 +21,22 @@ anyhow.workspace = true
 serde.workspace = true
 tracing.workspace = true
 
+# M22 — X.509 digital signatures (T-SEC-08 / T-SEC-09): pure-Rust
+# CMS/PKCS#7 (RustCrypto `cms`, release candidate) + PKCS#12
+# (`pkcs12` rc) + RSA. Pinned exactly: the `cms` 0.3 and `pkcs12`
+# 0.2 lines are still pre-1.0, so a caret range could silently
+# move the API. `sha2` 0.11 (renamed) is the digest version `rsa`
+# 0.10 / `cms` 0.3 build against; the workspace `sha2` 0.10 stays
+# for the engine's own hashing.
+cms = { version = "=0.3.0-rc.2", features = ["builder"] }
+x509-cert = { version = "0.3", features = ["pem"] }
+pkcs12 = "=0.2.0-rc.0"
+pkcs8 = { version = "0.11", features = ["pkcs5", "pem", "encryption"] }
+rsa = "0.10"
+der = "0.8"
+spki = "0.8"
+const-oid = { version = "0.10", features = ["db"] }
+sha2_011 = { package = "sha2", version = "0.11" }
+
 [dev-dependencies]
 tempfile = "3"

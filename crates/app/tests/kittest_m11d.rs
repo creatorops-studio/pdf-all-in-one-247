@@ -88,7 +88,7 @@ fn click_at(harness: &mut Harness<'_, PdfApp>, pos: egui::Pos2) {
 /// the top part of the window, then click it.
 fn click_header_into_view(harness: &mut Harness<'_, PdfApp>, category: &str) {
     // M21: only click once the header has stopped moving (same y as
-    // last frame). With 38 tools the page is taller, so the last
+    // last frame). With 40 tools the page is taller, so the last
     // headers need a scroll right before the click — clicking
     // mid-animation moves the header between press and release and
     // the click lands nowhere (Edit & Secure stayed collapsed).
@@ -195,8 +195,8 @@ fn browse_grid_shows_at_least_18_cards() {
         "expected at least 18 Browse cards at once, got {rendered}"
     );
     assert_eq!(
-        rendered, 38,
-        "all six categories hold 38 tools in total, got {rendered}"
+        rendered, 40,
+        "all six categories hold 40 tools in total, got {rendered}"
     );
 }
 

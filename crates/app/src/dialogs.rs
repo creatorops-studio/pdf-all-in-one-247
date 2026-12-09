@@ -127,8 +127,7 @@ pub fn pick_files_async_in(
 /// was chosen, `None` when the user cancelled the dialog. Used by
 /// the Watermark panel (T-EDT-04, M19) to pick the stamp image.
 /// Same hand-rolled `block_on` pattern as [`pick_files_async_in`].
-pub fn pick_image_file_async() -> Receiver<Option<PathBuf>> {
-    let (tx, rx) = channel::<Option<PathBuf>>();
+pub fn pick_image_file_async() -> Receiver<Option<PathBuf>> {    let (tx, rx) = channel::<Option<PathBuf>>();
     thread::spawn(move || {
         let future = async {
             rfd::AsyncFileDialog::new()
@@ -136,6 +135,28 @@ pub fn pick_image_file_async() -> Receiver<Option<PathBuf>> {
                     "Image files",
                     &["png", "jpg", "jpeg", "webp", "bmp", "tiff", "gif"],
                 )
+                .add_filter("All files", &["*"])
+                .pick_file()
+                .await
+        };
+        let result: Option<PathBuf> = block_on(future).map(|h| h.path().to_path_buf());
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+/// Open the native single-certificate picker on a worker thread
+/// and return a receiver for the result: `Some(path)` when a
+/// certificate was chosen, `None` when the user cancelled the
+/// dialog. Used by the Digital Signature panel (T-SEC-08, M22) to
+/// pick the user's own .pfx / .p12 / .pem file. Same hand-rolled
+/// `block_on` pattern as [`pick_files_async_in`].
+pub fn pick_cert_file_async() -> Receiver<Option<PathBuf>> {
+    let (tx, rx) = channel::<Option<PathBuf>>();
+    thread::spawn(move || {
+        let future = async {
+            rfd::AsyncFileDialog::new()
+                .add_filter("Certificate files", &["pfx", "p12", "pem"])
                 .add_filter("All files", &["*"])
                 .pick_file()
                 .await
