@@ -250,7 +250,7 @@ pub static TOOLS: &[Tool] = &[
         output_types: &["pdf"],
         min_files: 1,
         max_files: Some(1),
-        run_label: "Open Editor",
+        run_label: "Edit PDF",
         glyph: '✎',
     },
     Tool {
@@ -1125,6 +1125,127 @@ pub static TOOLS: &[Tool] = &[
         run_label: "Convert to PDF",
         glyph: 'H',
     },
+    Tool {
+        id: "T-SEC-11",
+        name: "Redact PDF",
+        category: "Secure & Share",
+        one_line: "Black out sensitive text and images — removed for good, not just covered.",
+        task_sentence: "Redact sensitive parts of a PDF",
+        keywords: &[
+            "redact",
+            "black out",
+            "remove text",
+            "hide",
+            "sensitive",
+            "personal",
+            "private",
+            "che",
+            "an",
+            "xoa",
+            "che giấu",
+            "che dau",
+        ],
+        synonyms: &[
+            "black out text",
+            "remove sensitive text",
+            "hide personal data",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Redact PDF",
+        glyph: 'R',
+    },
+    Tool {
+        id: "T-CMP-13",
+        name: "Repair PDF",
+        category: "Optimize & Repair",
+        one_line: "Recover a damaged PDF so it opens again.",
+        task_sentence: "Repair a damaged PDF",
+        keywords: &[
+            "repair",
+            "fix",
+            "recover",
+            "damaged",
+            "broken",
+            "corrupt",
+            "sua",
+            "khoi phuc",
+            "sửa",
+            "khôi phục",
+            "hỏng",
+        ],
+        synonyms: &[
+            "fix broken pdf",
+            "recover damaged pdf",
+            "repair corrupt pdf",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Repair PDF",
+        glyph: 'F',
+    },
+    Tool {
+        id: "T-VEW-02",
+        name: "Compare PDFs",
+        category: "Organize Pages",
+        one_line: "Show what changed between two versions of a PDF.",
+        task_sentence: "Compare two PDFs",
+        keywords: &[
+            "compare",
+            "diff",
+            "difference",
+            "changes",
+            "old",
+            "new",
+            "version",
+            "so sanh",
+            "so sánh",
+            "khác biệt",
+        ],
+        synonyms: &[
+            "compare pdf files",
+            "find differences",
+            "diff pdf",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 2,
+        max_files: Some(2),
+        run_label: "Compare PDFs",
+        glyph: 'C',
+    },
+    Tool {
+        id: "T-C2P-35",
+        name: "Scan to PDF",
+        category: "Convert to PDF",
+        one_line: "Turn scanned pages and photos into a PDF.",
+        task_sentence: "Scan pages into a PDF",
+        keywords: &[
+            "scan",
+            "scanner",
+            "scanned",
+            "photo",
+            "image",
+            "pdf",
+            "quet",
+            "quét",
+        ],
+        synonyms: &[
+            "scan to pdf",
+            "scanner to pdf",
+            "scan pages",
+        ],
+        input_types: &["jpg", "jpeg", "png", "webp", "bmp", "tiff", "heic"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: None,
+        run_label: "Convert to PDF",
+        glyph: 'S',
+    },
 ];
 
 /// The six Most Popular tools, in the fixed order of ui-spec §4.5.
@@ -1844,7 +1965,7 @@ mod tests {
     /// geometric glyphs (see the `glyph` field docs).
     #[test]
     fn every_tool_has_a_glyph() {
-        assert_eq!(TOOLS.len(), 34);
+        assert_eq!(TOOLS.len(), 38);
         for tool in TOOLS {
             assert!(
                 tool.glyph != ' ' && tool.glyph != '\0',
@@ -1896,6 +2017,10 @@ mod tests {
         ("T-C2P-03", "Convert to PDF"),
         ("T-CMP-08", "Optimize & Repair"),
         ("T-C2P-34", "Convert to PDF"),
+        ("T-SEC-11", "Secure & Share"),
+        ("T-CMP-13", "Optimize & Repair"),
+        ("T-VEW-02", "Organize Pages"),
+        ("T-C2P-35", "Convert to PDF"),
     ];
 
     #[test]
@@ -2256,7 +2381,7 @@ mod tests {
             .expect("Optimize & Repair group missing");
         assert_eq!(
             ids(&cat.tools),
-            vec!["T-CMP-01", "T-OCR-01", "T-CMP-08"]
+            vec!["T-CMP-01", "T-OCR-01", "T-CMP-08", "T-CMP-13"]
         );
     }
 
@@ -2293,7 +2418,10 @@ mod tests {
         let groups = search_tools_grouped("jpg", 8, &[], &[]);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].heading, "to PDF");
-        assert_eq!(ids(&groups[0].tools), vec!["T-C2P-04", "T-C2P-11"]);
+        assert_eq!(
+            ids(&groups[0].tools),
+            vec!["T-C2P-04", "T-C2P-11", "T-C2P-35"]
+        );
         assert_eq!(groups[1].heading, "from PDF");
         assert_eq!(ids(&groups[1].tools), vec!["T-CFP-01"]);
         // "word" is a format name (§3.3): docx in both directions.
@@ -2302,19 +2430,19 @@ mod tests {
         assert_eq!(ids(&groups[0].tools), vec!["T-C2P-01"]);
         assert_eq!(ids(&groups[1].tools), vec!["T-CFP-07"]);
         // "pdf": the name matches in both directions, but grouping
-        // still shows both within the 8-result cap (M20: six to-PDF
-        // tools now outrank the from-PDF ones, so from-PDF shows 2).
+        // still shows both within the 8-result cap (M21: seven to-PDF
+        // tools now outrank the from-PDF ones, so from-PDF shows 1).
         let groups = search_tools_grouped("pdf", 8, &[], &[]);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].heading, "to PDF");
         assert_eq!(
             ids(&groups[0].tools),
             vec![
-                "T-C2P-04", "T-C2P-01", "T-C2P-11", "T-C2P-02", "T-C2P-03", "T-C2P-34"
+                "T-C2P-04", "T-C2P-01", "T-C2P-11", "T-C2P-02", "T-C2P-03", "T-C2P-34", "T-C2P-35"
             ]
         );
         assert_eq!(groups[1].heading, "from PDF");
-        assert_eq!(ids(&groups[1].tools), vec!["T-CFP-07", "T-CFP-01"]);
+        assert_eq!(ids(&groups[1].tools), vec!["T-CFP-07"]);
         let total: usize = groups.iter().map(|g| g.tools.len()).sum();
         assert_eq!(total, 8);
     }

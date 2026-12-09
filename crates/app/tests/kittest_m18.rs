@@ -114,6 +114,12 @@ fn scroll_down(harness: &mut Harness<'_, PdfApp>, steps: usize) {
         });
         harness.step();
     }
+    // M21: let the scroll animation settle before the caller queries
+    // or clicks below the fold — the chaining test flaked when the
+    // Protect button moved between query and click.
+    for _ in 0..4 {
+        harness.step();
+    }
 }
 
 fn page_count(path: &PathBuf) -> usize {

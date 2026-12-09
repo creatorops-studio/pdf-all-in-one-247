@@ -159,7 +159,14 @@ fn click_header_into_view(
     viewport_h: f32,
 ) {
     let in_view_y = viewport_h - 40.0;
-    for _ in 0..12 {
+    // M21: only click once the header has stopped moving (same y as
+    // last frame). With 38 tools the page is taller, so the last
+    // headers need a scroll right before the click — clicking
+    // mid-animation moves the header between press and release and
+    // the click lands nowhere (Edit & Secure stayed collapsed at
+    // 1920x1080, rendered 30 instead of 38).
+    let mut last_y: Option<f32> = None;
+    for _ in 0..20 {
         let headers: Vec<_> = harness.get_all_by_label_contains(category).collect();
         assert_eq!(
             headers.len(),
@@ -169,10 +176,16 @@ fn click_header_into_view(
         );
         let center = headers[0].rect().center();
         if center.y < in_view_y {
-            headers[0].click();
+            if last_y.is_some_and(|y| (y - center.y).abs() < 0.5) {
+                headers[0].click();
+                harness.step();
+                return;
+            }
+            last_y = Some(center.y);
             harness.step();
-            return;
+            continue;
         }
+        last_y = Some(center.y);
         harness.event(egui::Event::PointerMoved(egui::pos2(640.0, 400.0)));
         harness.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -391,7 +404,7 @@ fn browse_grid_at_least_18_cards_1920x1080() {
         rendered >= 18,
         "expected at least 18 Browse cards at 1920x1080, got {rendered}"
     );
-    assert_eq!(rendered, 34, "all six categories hold 34 tools, got {rendered}");
+    assert_eq!(rendered, 38, "all six categories hold 38 tools, got {rendered}");
 }
 
 // ---------------------------------------------------------------------------

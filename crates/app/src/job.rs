@@ -269,6 +269,22 @@ pub struct JobRequest {
     /// margins and single-long-page. `None` means the defaults
     /// (A4, portrait, no margins, single long page on).
     pub html_options: Option<pdf_core::HtmlToPdfOptions>,
+    /// Redact (T-SEC-11, M21): search text / quick finders /
+    /// manual rects / whole-page. `None` means "nothing to redact
+    /// yet" — the runner refuses the run until the options panel
+    /// supplies at least one search term, finder, rect or page.
+    pub redact: Option<pdf_core::RedactOptions>,
+    /// Compare (T-VEW-02, M21): view mode and sensitivity.
+    /// `None` runs the defaults (side-by-side, sensitivity 50).
+    pub compare: Option<pdf_core::CompareOptions>,
+    /// Edit (T-EDT-01, M21): items to add + form values. `None`
+    /// means "nothing to add yet" — the runner refuses the run
+    /// until the options panel supplies at least one item or value.
+    pub edit: Option<pdf_core::EditOptions>,
+    /// Sign (T-EDT-07, M21): signature + placement + fields.
+    /// `None` means "no signature yet" — the runner refuses the
+    /// run until the options panel supplies one.
+    pub sign: Option<pdf_core::SignOptions>,
 }
 
 /// Extract Pages (T-ORG-05, M19): which pages to pull out, and
@@ -892,6 +908,7 @@ fn inputs_are_pdfs(tool_id: &str) -> bool {
         tool_id,
         "T-C2P-04" | "T-C2P-11" | "T-SEC-01" | "T-SEC-02"
             | "T-C2P-01" | "T-C2P-02" | "T-C2P-03" | "T-C2P-34"
+            | "T-CMP-13" | "T-C2P-35"
     )
 }
 /// Whether the tool has a real job runner in this milestone.
@@ -902,6 +919,9 @@ fn inputs_are_pdfs(tool_id: &str) -> bool {
 /// (T-CFP-16), Word to PDF (T-C2P-01), Excel to PDF (T-C2P-02),
 /// PowerPoint to PDF (T-C2P-03) — plus PDF to PDF/A (T-CMP-08) and
 /// HTML to PDF (T-C2P-34).
+/// M21 adds Redact (T-SEC-11), Compare (T-VEW-02), Repair
+/// (T-CMP-13), Scan to PDF (T-C2P-35), Edit (T-EDT-01) and Sign
+/// (T-EDT-07).
 /// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
 /// (T-ORG-09). M9a added Organize (T-ORG-03/04). M9b adds Images to
 /// PDF (T-C2P-04/11). M9c adds PDF to Images (T-CFP-01..05) and PDF
@@ -947,6 +967,12 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-C2P-03"
             | "T-CMP-08"
             | "T-C2P-34"
+            | "T-SEC-11"
+            | "T-VEW-02"
+            | "T-CMP-13"
+            | "T-C2P-35"
+            | "T-EDT-01"
+            | "T-EDT-07"
     )
 }
 
@@ -1013,6 +1039,12 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-C2P-01" | "T-C2P-02" | "T-C2P-03" => ("-pdf", "pdf"), // Office to PDF
         "T-CMP-08" => ("-pdfa", "pdf"),       // PDF to PDF/A
         "T-C2P-34" => ("-html", "pdf"),       // HTML to PDF
+        "T-SEC-11" => ("-redacted", "pdf"),   // Redact
+        "T-VEW-02" => ("-compare", "pdf"),    // Compare
+        "T-CMP-13" => ("-repaired", "pdf"),   // Repair
+        "T-C2P-35" => ("-scan", "pdf"),       // Scan to PDF
+        "T-EDT-01" => ("-edited", "pdf"),     // Edit
+        "T-EDT-07" => ("-signed", "pdf"),     // Sign
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
         "T-C2P-04" | "T-C2P-11" => ("-images", "pdf"), // Images to PDF
         "T-CFP-01" => ("-1", "jpg"),         // PDF to JPG (first page)
@@ -1686,6 +1718,346 @@ fn run_single_stamp(
     }
 }
 
+
+/// Redact (T-SEC-11, M21): scrub the matched text out of the
+/// content streams (true removal, not a black cover) and paint
+/// black over each match. No options in the request means "nothing
+/// to redact yet" — the run is refused. The note names how many
+/// matches were scrubbed, and warns when a match was only painted
+/// over because its text could not be matched to a content string.
+fn run_redact(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let Some(options) = req.redact.clone() else {
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).redact_needs_one.to_string(),
+        ));
+    };
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.redact_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.redact_needs_exactly_one.to_string(),
+        ));
+    }
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::redact_pdf(input, &options, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let pages = pdf_core::open_and_validate(input)
+                .map(|i| i.page_count as usize)
+                .ok();
+            let mut output =
+                JobOutput::plain(display_name(&final_path), final_path, size, pages);
+            let mut note = i18n::job_redact_note(
+                lang,
+                outcome.matches.len(),
+                outcome.pages_redacted.len(),
+                outcome.strings_scrubbed,
+            );
+            if !outcome.painted_only.is_empty() {
+                note.push(' ');
+                note.push_str(&i18n::job_redact_painted_only_note(
+                    lang,
+                    outcome.painted_only.len(),
+                ));
+            }
+            output.note = Some(note);
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// Compare (T-VEW-02, M21): diff two PDFs and write the overlay /
+/// side-by-side PDF plus the plain-text report. Exactly two inputs
+/// (old, then new). The engine writes into a temporary folder and
+/// the files are moved into place only on success, so a failed run
+/// never leaves a partial overlay behind.
+fn run_compare(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let strings = i18n::job_strings(lang);
+    if req.inputs.len() != 2 {
+        return Err(RunEnd::Failed(strings.compare_needs_two.to_string()));
+    }
+    let options = req.compare.clone().unwrap_or_default();
+    // The overlay stem follows the output name (default
+    // "<first-stem>-compare"); a collision appends " (2)" to the
+    // stem, so the report keeps the same stem.
+    let base = req
+        .output_name
+        .strip_suffix(".pdf")
+        .unwrap_or(&req.output_name);
+    let base = base.strip_suffix("-compare").unwrap_or(base);
+    let mut stem = base.to_string();
+    let mut n = 2u32;
+    while req
+        .output_dir
+        .join(format!("{}-compare.pdf", stem))
+        .exists()
+    {
+        stem = format!("{} ({})", base, n);
+        n += 1;
+    }
+    let overlay_final = req
+        .output_dir
+        .join(format!("{}-compare.pdf", stem));
+    let report_final = req
+        .output_dir
+        .join(format!("{}-compare-report.txt", stem));
+    let tmp_dir = req
+        .output_dir
+        .join(format!(".pdf-all-in-one-247-{}-cmp", temp_suffix()));
+    if let Err(e) = fs::create_dir(&tmp_dir) {
+        return Err(RunEnd::Failed(i18n::job_io_error(
+            lang,
+            &e.to_string(),
+        )));
+    }
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    let outcome = pdf_core::compare_pdfs(
+        &req.inputs[0],
+        &req.inputs[1],
+        &options,
+        &tmp_dir,
+        &stem,
+        &mut on_progress,
+        cancel,
+    );
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+                return Err(RunEnd::Cancelled);
+            }
+            return Err(RunEnd::Failed(map_error_in(&e, lang)));
+        }
+    };
+    // Move both files into place; a failure removes what was moved.
+    let overlay_tmp = tmp_dir.join(format!("{}-compare.pdf", stem));
+    let report_tmp = tmp_dir.join(format!("{}-compare-report.txt", stem));
+    let overlay_size =
+        match finish_output_in(&overlay_tmp, &overlay_final, lang) {
+            Ok(size) => size,
+            Err(message) => {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err(RunEnd::Failed(message));
+            }
+        };
+    let report_size = match finish_output_in(&report_tmp, &report_final, lang) {
+        Ok(size) => size,
+        Err(message) => {
+            let _ = fs::remove_file(&overlay_final);
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err(RunEnd::Failed(message));
+        }
+    };
+    let _ = fs::remove_dir_all(&tmp_dir);
+    let overlay_pages = pdf_core::open_and_validate(&overlay_final)
+        .map(|i| i.page_count as usize)
+        .ok();
+    let total = outcome.identical_pages + outcome.different_pages;
+    let note = i18n::job_compare_note(lang, outcome.different_pages, total);
+    let mut overlay = JobOutput::plain(
+        display_name(&overlay_final),
+        overlay_final,
+        overlay_size,
+        overlay_pages,
+    );
+    overlay.note = Some(note);
+    let report = JobOutput::plain(
+        display_name(&report_final),
+        report_final,
+        report_size,
+        None,
+    );
+    Ok(vec![overlay, report])
+}
+
+/// Repair (T-CMP-13, M21): rebuild a damaged PDF so it opens
+/// again. No options — the engine recovers what it can and the
+/// note names the pages that were lost. A file with nothing
+/// recoverable produces no output and an error.
+fn run_repair(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.repair_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.repair_needs_exactly_one.to_string(),
+        ));
+    }
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::repair_pdf(input, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let lost = if outcome.pages_lost.is_empty() {
+                "—".to_string()
+            } else {
+                outcome
+                    .pages_lost
+                    .iter()
+                    .map(|p| p.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let mut output = JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.pages_recovered),
+            );
+            output.note = Some(i18n::job_repair_note(
+                lang,
+                outcome.pages_recovered,
+                outcome.pages_claimed,
+                &lost,
+            ));
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// Edit (T-EDT-01, M21): add text, images, shapes, freehand
+/// strokes, highlights and white-out on top of the original pages,
+/// and fill existing form fields. The original text is never
+/// rewritten. No items and no form values in the request means
+/// "nothing to add yet" — the run is refused.
+fn run_edit(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let Some(options) = req.edit.clone() else {
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).edit_needs_one.to_string(),
+        ));
+    };
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.edit_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.edit_needs_exactly_one.to_string(),
+        ));
+    }
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::edit_pdf(input, &options, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let pages = pdf_core::open_and_validate(input)
+                .map(|i| i.page_count as usize)
+                .ok();
+            let mut output =
+                JobOutput::plain(display_name(&final_path), final_path, size, pages);
+            output.note = Some(i18n::job_edit_note(
+                lang,
+                outcome.items_applied,
+                outcome.fields_filled.len(),
+            ));
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// Sign (T-EDT-07, M21): draw a visible signature (typed, drawn
+/// or uploaded) plus Name/Initials/Date/Text fields onto the chosen
+/// pages. This is a visible signature only — NOT a cryptographic /
+/// X.509 digital signature. No signature and no fields in the
+/// request means "nothing to place yet" — the run is refused.
+fn run_sign(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let Some(options) = req.sign.clone() else {
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).sign_needs_one.to_string(),
+        ));
+    };
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.sign_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.sign_needs_exactly_one.to_string(),
+        ));
+    }
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::sign_pdf(input, &options, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            let pages = pdf_core::open_and_validate(input)
+                .map(|i| i.page_count as usize)
+                .ok();
+            let mut output =
+                JobOutput::plain(display_name(&final_path), final_path, size, pages);
+            output.note = Some(i18n::job_sign_note(lang, outcome.fields_placed));
+            Ok(vec![output])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
 /// Watermark (T-EDT-04, M19): stamp text or an image onto the
 /// chosen pages. No options in the request means "no watermark
 /// content yet" — the run is refused, never run on an empty stamp.
@@ -2322,6 +2694,12 @@ pub fn start_job_in(req: JobRequest, lang: Language) -> JobHandle {
             }
             "T-CMP-08" => run_pdfa(&req, &tx, &cancel_worker, lang),
             "T-C2P-34" => run_html_to_pdf(&req, &tx, &cancel_worker, lang),
+            "T-SEC-11" => run_redact(&req, &tx, &cancel_worker, lang),
+            "T-VEW-02" => run_compare(&req, &tx, &cancel_worker, lang),
+            "T-CMP-13" => run_repair(&req, &tx, &cancel_worker, lang),
+            "T-C2P-35" => run_images_to_pdf(&req, &tx, &cancel_worker, lang),
+            "T-EDT-01" => run_edit(&req, &tx, &cancel_worker, lang),
+            "T-EDT-07" => run_sign(&req, &tx, &cancel_worker, lang),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -2376,6 +2754,12 @@ mod tests {
             ("T-CFP-03", "1", "webp"),
             ("T-CFP-04", "1", "bmp"),
             ("T-CFP-05", "1", "tiff"),
+            ("T-SEC-11", "redacted", "pdf"),
+            ("T-VEW-02", "compare", "pdf"),
+            ("T-CMP-13", "repaired", "pdf"),
+            ("T-C2P-35", "scan", "pdf"),
+            ("T-EDT-01", "edited", "pdf"),
+            ("T-EDT-07", "signed", "pdf"),
         ];
         for (tool_id, suffix, ext) in cases {
             assert_eq!(
@@ -2498,7 +2882,7 @@ mod tests {
         ] {
             assert!(is_implemented(done), "{} must be implemented in M9", done);
         }
-        for other in ["T-CFP-06", "T-EDT-01"] {
+        for other in ["T-CFP-06"] {
             assert!(
                 !is_implemented(other),
                 "{} must not be implemented in M9f",
@@ -2511,6 +2895,13 @@ mod tests {
             "T-C2P-34",
         ] {
             assert!(is_implemented(m20), "{} must be implemented in M20", m20);
+        }
+        // M21: Edit arrives (T-EDT-01 leaves the not-built list),
+        // with Redact, Compare, Repair, Scan and Sign.
+        for m21 in [
+            "T-SEC-11", "T-VEW-02", "T-CMP-13", "T-C2P-35", "T-EDT-01", "T-EDT-07",
+        ] {
+            assert!(is_implemented(m21), "{} must be implemented in M21", m21);
         }
     }
 
@@ -2595,6 +2986,10 @@ mod tests {
             excel_layout: None,
             pdfa: None,
             html_options: None,
+            redact: None,
+            compare: None,
+            edit: None,
+            sign: None,
         }
     }
 

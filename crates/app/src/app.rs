@@ -240,6 +240,53 @@ pub enum WatermarkKindUi {
     Image,
 }
 
+/// Compare view mode picked in the M21 Compare panel (T-VEW-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompareModeUi {
+    /// Old page left, new page right, differences boxed in red.
+    #[default]
+    SideBySide,
+    /// New page with the changed regions boxed in red.
+    Overlay,
+}
+
+/// Edit item kind picked in the M21 Edit panel (T-EDT-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditKindUi {
+    /// Typed text.
+    #[default]
+    Text,
+    /// An image file.
+    Image,
+    /// An outlined rectangle.
+    Rect,
+    /// An outlined ellipse.
+    Ellipse,
+    /// A straight line.
+    Line,
+    /// A line with an arrow head.
+    Arrow,
+    /// A freehand stroke drawn on the pad.
+    Freehand,
+    /// A translucent highlight rectangle.
+    Highlight,
+    /// An opaque white rectangle (white-out).
+    WhiteOut,
+}
+
+/// Signature kind picked in the M21 Sign panel (T-EDT-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SignKindUi {
+    /// Typed name in a handwriting font.
+    #[default]
+    Type,
+    /// Drawn on the pad with the mouse.
+    Draw,
+    /// An uploaded signature image.
+    Upload,
+}
+
+
 /// Transparency preset picked in the M19 Watermark panel: the
 /// preset percentage IS the opacity (25% is the faintest). `Custom`
 /// means the opacity slider was set to a value no preset names —
@@ -1318,6 +1365,72 @@ pub struct PdfApp {
     header_footer_margin_text: String,
     header_footer_pages_text: String,
     header_footer_different_first: bool,
+    /// Redact (T-SEC-11, M21) option state. The rectangle form
+    /// holds millimetres from the page top-left; the stored rects
+    /// are already converted to points (bottom-left origin) when
+    /// the Add button is pressed, so the runner takes them as-is.
+    redact_search: String,
+    redact_match_case: bool,
+    redact_find_phone: bool,
+    redact_find_email: bool,
+    redact_whole_page: bool,
+    redact_pages_text: String,
+    redact_rect_page_text: String,
+    redact_rect_x_text: String,
+    redact_rect_y_text: String,
+    redact_rect_w_text: String,
+    redact_rect_h_text: String,
+    redact_rects: Vec<pdf_core::RedactRect>,
+    redact_preview: Vec<pdf_core::RedactMatch>,
+    redact_preview_ran: bool,
+    /// Compare (T-VEW-02, M21) option state. Defaults are the spec
+    /// defaults: side-by-side, sensitivity 50.
+    compare_mode: CompareModeUi,
+    compare_sensitivity: u8,
+    /// Edit (T-EDT-01, M21) option state. Coordinates are
+    /// millimetres from the page top-left, like the engine's
+    /// `EditItem` fields; the freehand pad holds 0.0–1.0 strokes
+    /// converted to millimetres when the item is added.
+    edit_kind: EditKindUi,
+    edit_page_text: String,
+    edit_x_text: String,
+    edit_y_text: String,
+    edit_w_text: String,
+    edit_h_text: String,
+    edit_x2_text: String,
+    edit_y2_text: String,
+    edit_text: String,
+    edit_font: String,
+    edit_size_text: String,
+    edit_color: String,
+    edit_image_path: Option<PathBuf>,
+    edit_image_rx: Option<Receiver<Option<PathBuf>>>,
+    edit_items: Vec<pdf_core::EditItem>,
+    edit_form_fields: Vec<String>,
+    edit_form_values: HashMap<String, String>,
+    /// Sign (T-EDT-07, M21) option state. Placement is
+    /// millimetres from the page top-left; the draw pad holds
+    /// 0.0–1.0 strokes shared with Edit freehand (one pad, one
+    /// set of strokes — each panel consumes them its own way).
+    sign_kind: SignKindUi,
+    sign_name: String,
+    sign_font: pdf_core::SignatureFont,
+    sign_color: String,
+    sign_image_path: Option<PathBuf>,
+    sign_image_rx: Option<Receiver<Option<PathBuf>>>,
+    sign_page_text: String,
+    sign_x_text: String,
+    sign_y_text: String,
+    sign_width_text: String,
+    sign_fields: Vec<pdf_core::SignField>,
+    sign_field_kind: pdf_core::SignFieldKind,
+    sign_field_page_text: String,
+    sign_field_x_text: String,
+    sign_field_y_text: String,
+    sign_field_w_text: String,
+    sign_field_text: String,
+    /// Shared draw pad strokes (Edit freehand + Sign draw).
+    draw_pad: Vec<Vec<(f32, f32)>>,
     /// M20 — cached LibreOffice engine state, refreshed in
     /// `open_tool` for Office tools and in `open_settings`
     /// (never per frame: the check spawns `soffice --version`).
@@ -1600,6 +1713,57 @@ impl Default for PdfApp {
             header_footer_margin_text: "10".to_string(),
             header_footer_pages_text: String::new(),
             header_footer_different_first: false,
+            redact_search: String::new(),
+            redact_match_case: false,
+            redact_find_phone: false,
+            redact_find_email: false,
+            redact_whole_page: false,
+            redact_pages_text: String::new(),
+            redact_rect_page_text: "1".to_string(),
+            redact_rect_x_text: "10".to_string(),
+            redact_rect_y_text: "10".to_string(),
+            redact_rect_w_text: "50".to_string(),
+            redact_rect_h_text: "20".to_string(),
+            redact_rects: Vec::new(),
+            redact_preview: Vec::new(),
+            redact_preview_ran: false,
+            compare_mode: CompareModeUi::default(),
+            compare_sensitivity: 50,
+            edit_kind: EditKindUi::default(),
+            edit_page_text: "1".to_string(),
+            edit_x_text: "20".to_string(),
+            edit_y_text: "20".to_string(),
+            edit_w_text: "50".to_string(),
+            edit_h_text: "20".to_string(),
+            edit_x2_text: "70".to_string(),
+            edit_y2_text: "20".to_string(),
+            edit_text: String::new(),
+            edit_font: "Helvetica".to_string(),
+            edit_size_text: "12".to_string(),
+            edit_color: "#000000".to_string(),
+            edit_image_path: None,
+            edit_image_rx: None,
+            edit_items: Vec::new(),
+            edit_form_fields: Vec::new(),
+            edit_form_values: HashMap::new(),
+            sign_kind: SignKindUi::default(),
+            sign_name: String::new(),
+            sign_font: pdf_core::SignatureFont::default(),
+            sign_color: "#000000".to_string(),
+            sign_image_path: None,
+            sign_image_rx: None,
+            sign_page_text: "1".to_string(),
+            sign_x_text: "20".to_string(),
+            sign_y_text: "20".to_string(),
+            sign_width_text: "60".to_string(),
+            sign_fields: Vec::new(),
+            sign_field_kind: pdf_core::SignFieldKind::Name,
+            sign_field_page_text: "1".to_string(),
+            sign_field_x_text: "20".to_string(),
+            sign_field_y_text: "40".to_string(),
+            sign_field_w_text: "60".to_string(),
+            sign_field_text: String::new(),
+            draw_pad: Vec::new(),
             office_status: None,
             office_download: OfficeDownloadState::Idle,
             office_download_rx: None,
@@ -1742,6 +1906,80 @@ fn aligned_label(ui: &mut egui::Ui, rtl: bool, text: &str) {
         ui.label(text);
     });
 }
+
+/// M21 — a small draw pad: drag inside the box to add strokes in
+/// 0.0–1.0 coordinates (x across, y down from the top). Used by
+/// Sign (draw a signature) and Edit (freehand strokes). The strokes
+/// live in the caller's state; the pad only appends to them.
+fn draw_pad_widget(ui: &mut egui::Ui, strokes: &mut Vec<Vec<(f32, f32)>>, ink: egui::Color32) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(280.0, 120.0), egui::Sense::drag());
+    if resp.drag_started() {
+        strokes.push(Vec::new());
+    }
+    if resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let p = (
+                ((pos.x - rect.min.x) / rect.width()).clamp(0.0, 1.0),
+                ((pos.y - rect.min.y) / rect.height()).clamp(0.0, 1.0),
+            );
+            if let Some(stroke) = strokes.last_mut() {
+                if stroke.last().copied() != Some(p) {
+                    stroke.push(p);
+                }
+            }
+        }
+    }
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        egui::StrokeKind::Middle,
+    );
+    for stroke in strokes.iter() {
+        let points: Vec<egui::Pos2> = stroke
+            .iter()
+            .map(|(x, y)| egui::pos2(rect.min.x + x * rect.width(), rect.min.y + y * rect.height()))
+            .collect();
+        if points.len() >= 2 {
+            painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, ink)));
+        }
+    }
+}
+
+/// M21 — one-line summary of an Edit item for the item list:
+/// the kind label plus the page it lands on.
+fn edit_item_summary<'a>(
+    item: &pdf_core::EditItem,
+    at: &'a crate::i18n::AppStrings,
+) -> (&'a str, u32) {
+    match item {
+        pdf_core::EditItem::Text { page, .. } => (at.edit_text_label, *page),
+        pdf_core::EditItem::Image { page, .. } => (at.edit_kind_image, *page),
+        pdf_core::EditItem::Rect { page, .. } => (at.edit_kind_rect, *page),
+        pdf_core::EditItem::Ellipse { page, .. } => (at.edit_kind_ellipse, *page),
+        pdf_core::EditItem::Line { page, .. } => (at.edit_kind_line, *page),
+        pdf_core::EditItem::Arrow { page, .. } => (at.edit_kind_arrow, *page),
+        pdf_core::EditItem::Freehand { page, .. } => (at.edit_kind_freehand, *page),
+        pdf_core::EditItem::Highlight { page, .. } => (at.edit_kind_highlight, *page),
+        pdf_core::EditItem::WhiteOut { page, .. } => (at.edit_kind_whiteout, *page),
+    }
+}
+
+/// M21 — the localised label of a Sign field kind.
+fn sign_field_kind_label<'a>(
+    kind: pdf_core::SignFieldKind,
+    at: &'a crate::i18n::AppStrings,
+) -> &'a str {
+    match kind {
+        pdf_core::SignFieldKind::Name => at.sign_field_fullname,
+        pdf_core::SignFieldKind::Initials => at.sign_field_initials,
+        pdf_core::SignFieldKind::Date => at.sign_field_date,
+        pdf_core::SignFieldKind::Text => at.sign_field_text,
+    }
+}
+
+
 
 /// Format a page list compactly for a warning label (M17): runs of
 /// consecutive pages collapse to `a-b`, singles stay bare —
@@ -2255,6 +2493,83 @@ impl PdfApp {
         }
     }
 
+
+    /// Test hook (M21): set the Redact panel state from engine
+    /// options, the way typing in the panel would. The page range
+    /// follows the selection (empty = all pages); whole-page is on
+    /// when the options name at least one whole page.
+    pub fn set_redact_options_for_test(&mut self, options: pdf_core::RedactOptions) {
+        self.redact_search = options.search_text;
+        self.redact_match_case = options.match_case;
+        self.redact_find_phone = options.find_phone;
+        self.redact_find_email = options.find_email;
+        self.redact_rects = options.rects;
+        self.redact_whole_page = !options.whole_pages.is_empty();
+        self.redact_pages_text = format_page_selection(&options.selection);
+    }
+
+    /// Test hook (M21): set the Compare panel state from engine
+    /// options.
+    pub fn set_compare_options_for_test(&mut self, options: pdf_core::CompareOptions) {
+        self.compare_mode = match options.mode {
+            pdf_core::CompareMode::SideBySide => CompareModeUi::SideBySide,
+            pdf_core::CompareMode::Overlay => CompareModeUi::Overlay,
+        };
+        self.compare_sensitivity = options.sensitivity;
+    }
+
+    /// Test hook (M21): set the Edit panel state from engine
+    /// options — the item list and the form values.
+    pub fn set_edit_options_for_test(&mut self, options: pdf_core::EditOptions) {
+        self.edit_items = options.items;
+        self.edit_form_fields = options
+            .form_values
+            .iter()
+            .map(|(n, _)| n.clone())
+            .collect();
+        self.edit_form_values = options.form_values.into_iter().collect();
+    }
+
+    /// Test hook (M21): set the Sign panel state from engine
+    /// options — kind, name, font, colour, image, pad strokes,
+    /// placement and fields.
+    pub fn set_sign_options_for_test(&mut self, options: pdf_core::SignOptions) {
+        if let Some(placement) = options.signature {
+            self.sign_page_text = placement.page.to_string();
+            self.sign_x_text = placement.x_mm.to_string();
+            self.sign_y_text = placement.y_mm.to_string();
+            self.sign_width_text = placement.width_mm.to_string();
+            self.sign_color = format!(
+                "#{:02X}{:02X}{:02X}",
+                (placement.color.0.clamp(0.0, 1.0) * 255.0).round() as u8,
+                (placement.color.1.clamp(0.0, 1.0) * 255.0).round() as u8,
+                (placement.color.2.clamp(0.0, 1.0) * 255.0).round() as u8,
+            );
+            match placement.kind {
+                pdf_core::SignatureKind::Typed { text, font } => {
+                    self.sign_kind = SignKindUi::Type;
+                    self.sign_name = text;
+                    self.sign_font = font;
+                }
+                pdf_core::SignatureKind::Drawn { strokes } => {
+                    self.sign_kind = SignKindUi::Draw;
+                    self.draw_pad = strokes;
+                }
+                pdf_core::SignatureKind::Image { path } => {
+                    self.sign_kind = SignKindUi::Upload;
+                    self.sign_image_path = Some(path);
+                }
+            }
+        }
+        self.sign_fields = options.fields;
+    }
+
+    /// Test hook (M21): set the Scan page size (the Images-to-PDF
+    /// panel state Scan shares).
+    pub fn set_scan_options_for_test(&mut self, page_size: pdf_core::ImagesPageSize) {
+        self.images_page_size = page_size;
+    }
+
     /// Test hook (M19): set the Page Numbers panel state from engine
     /// options.
     pub fn set_page_numbers_options_for_test(&mut self, options: pdf_core::PageNumberOptions) {
@@ -2476,6 +2791,346 @@ impl PdfApp {
         })
     }
 
+
+    /// Redact (M21): resolve the panel state to engine options.
+    /// `Err` carries the localised reason: a bad page range, an
+    /// unreadable first input (for whole-page), or nothing to
+    /// redact at all. The whole-page list is resolved against the
+    /// real page count here, so the runner never redacts a page
+    /// that does not exist.
+    fn resolve_redact(&self) -> Result<pdf_core::RedactOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let selection = if self.redact_pages_text.trim().is_empty() {
+            pdf_core::PageSelection::All
+        } else {
+            parse_pages_field(&self.redact_pages_text)?
+        };
+        let whole_pages = if self.redact_whole_page {
+            match self.files_for("T-SEC-11").first() {
+                Some(first) => match pdf_core::open_and_validate(&first.path) {
+                    Ok(info) => selection
+                        .resolve(info.page_count as u32, &first.path)
+                        .map_err(|e| job::map_error_in(&e, self.language()))?,
+                    Err(e) => return Err(job::map_error_in(&e, self.language())),
+                },
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let options = pdf_core::RedactOptions {
+            search_text: self.redact_search.trim().to_string(),
+            match_case: self.redact_match_case,
+            find_phone: self.redact_find_phone,
+            find_email: self.redact_find_email,
+            rects: self.redact_rects.clone(),
+            whole_pages,
+            selection,
+        };
+        let has_work = !options.search_text.is_empty()
+            || options.find_phone
+            || options.find_email
+            || !options.rects.is_empty()
+            || !options.whole_pages.is_empty();
+        if !has_work {
+            return Err(at.redact_need_work.to_string());
+        }
+        Ok(options)
+    }
+
+    /// Compare (M21): resolve the panel state to engine options.
+    /// No validation needed — the controls only offer valid values.
+    fn resolve_compare(&self) -> pdf_core::CompareOptions {
+        pdf_core::CompareOptions {
+            mode: match self.compare_mode {
+                CompareModeUi::SideBySide => pdf_core::CompareMode::SideBySide,
+                CompareModeUi::Overlay => pdf_core::CompareMode::Overlay,
+            },
+            sensitivity: self.compare_sensitivity,
+        }
+    }
+
+    /// Edit (M21): resolve the panel state to engine options.
+    /// `Err` carries the localised reason: nothing to add yet (no
+    /// items and no form values). Empty form values are dropped, so
+    /// a field the user left blank does not count as work.
+    fn resolve_edit(&self) -> Result<pdf_core::EditOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let form_values: Vec<(String, String)> = self
+            .edit_form_fields
+            .iter()
+            .filter_map(|name| {
+                self.edit_form_values
+                    .get(name)
+                    .map(|v| (name.clone(), v.clone()))
+            })
+            .filter(|(_, v)| !v.trim().is_empty())
+            .collect();
+        let options = pdf_core::EditOptions {
+            items: self.edit_items.clone(),
+            form_values,
+        };
+        if options.items.is_empty() && options.form_values.is_empty() {
+            return Err(at.edit_need_work.to_string());
+        }
+        Ok(options)
+    }
+
+    /// Edit (M21): build the item the panel form currently
+    /// describes. Numbers that do not parse fall back to the
+    /// panel defaults (page 1, 20 mm, 50 x 20 mm, 12 pt) — only a
+    /// missing text / image / drawing is an error, and a bad colour
+    /// is reported with the localised colour message. Freehand is
+    /// NOT built here: one pad stroke becomes one item, so the Add
+    /// button builds those directly (see `add_edit_freehand`).
+    fn resolve_edit_item(&self) -> Result<pdf_core::EditItem, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let page: u32 = self.edit_page_text.trim().parse().unwrap_or(1).max(1);
+        let x_mm: f32 = self.edit_x_text.trim().parse().unwrap_or(20.0);
+        let y_mm: f32 = self.edit_y_text.trim().parse().unwrap_or(20.0);
+        let w_mm: f32 = self.edit_w_text.trim().parse::<f32>().unwrap_or(50.0).max(0.0);
+        let h_mm: f32 = self.edit_h_text.trim().parse::<f32>().unwrap_or(20.0).max(0.0);
+        let color = pdf_core::parse_hex_color_m21(&self.edit_color)
+            .ok_or_else(|| at.bad_color.to_string())?;
+        match self.edit_kind {
+            EditKindUi::Text => {
+                if self.edit_text.trim().is_empty() {
+                    return Err(at.edit_need_work.to_string());
+                }
+                Ok(pdf_core::EditItem::Text {
+                    page,
+                    x_mm,
+                    y_mm,
+                    text: self.edit_text.clone(),
+                    font: self.edit_font.clone(),
+                    size_pt: self.edit_size_text.trim().parse::<f32>().unwrap_or(12.0).max(1.0),
+                    color,
+                })
+            }
+            EditKindUi::Image => {
+                let Some(path) = self.edit_image_path.clone() else {
+                    return Err(at.edit_need_work.to_string());
+                };
+                Ok(pdf_core::EditItem::Image {
+                    page,
+                    x_mm,
+                    y_mm,
+                    w_mm,
+                    h_mm,
+                    path,
+                })
+            }
+            EditKindUi::Rect => Ok(pdf_core::EditItem::Rect {
+                page,
+                x_mm,
+                y_mm,
+                w_mm,
+                h_mm,
+                color,
+                fill: false,
+                width_pt: 1.5,
+            }),
+            EditKindUi::Ellipse => Ok(pdf_core::EditItem::Ellipse {
+                page,
+                x_mm,
+                y_mm,
+                w_mm,
+                h_mm,
+                color,
+                fill: false,
+                width_pt: 1.5,
+            }),
+            EditKindUi::Line | EditKindUi::Arrow => {
+                let x2_mm: f32 = self.edit_x2_text.trim().parse().unwrap_or(70.0);
+                let y2_mm: f32 = self.edit_y2_text.trim().parse().unwrap_or(20.0);
+                if self.edit_kind == EditKindUi::Line {
+                    Ok(pdf_core::EditItem::Line {
+                        page,
+                        x1_mm: x_mm,
+                        y1_mm: y_mm,
+                        x2_mm,
+                        y2_mm,
+                        color,
+                        width_pt: 1.5,
+                    })
+                } else {
+                    Ok(pdf_core::EditItem::Arrow {
+                        page,
+                        x1_mm: x_mm,
+                        y1_mm: y_mm,
+                        x2_mm,
+                        y2_mm,
+                        color,
+                        width_pt: 1.5,
+                    })
+                }
+            }
+            EditKindUi::Freehand => Err(at.edit_need_work.to_string()),
+            EditKindUi::Highlight => Ok(pdf_core::EditItem::Highlight {
+                page,
+                x_mm,
+                y_mm,
+                w_mm,
+                h_mm,
+                color,
+            }),
+            EditKindUi::WhiteOut => Ok(pdf_core::EditItem::WhiteOut {
+                page,
+                x_mm,
+                y_mm,
+                w_mm,
+                h_mm,
+            }),
+        }
+    }
+
+    /// Edit (M21): turn the pad strokes into one Freehand item per
+    /// stroke, in millimetres on `page`. Returns `false` when there
+    /// is nothing to add (no strokes, or the first input's page
+    /// size cannot be read) — the caller reports that as "nothing
+    /// to add" instead of adding an empty item.
+    fn add_edit_freehand(&mut self, page: u32) -> bool {
+        let Some(first) = self.files_for("T-EDT-01").first().cloned() else {
+            return false;
+        };
+        let Ok((w_pt, h_pt)) = pdf_core::page_size_pt(&first.path, page) else {
+            return false;
+        };
+        let w_mm = w_pt / pdf_core::MM_TO_PT;
+        let h_mm = h_pt / pdf_core::MM_TO_PT;
+        let color = match pdf_core::parse_hex_color_m21(&self.edit_color) {
+            Some(c) => c,
+            None => return false,
+        };
+        let mut added = false;
+        for stroke in self.draw_pad.clone() {
+            let points: Vec<(f32, f32)> = stroke
+                .iter()
+                .map(|(x, y)| (x * w_mm, y * h_mm))
+                .collect();
+            if points.len() >= 2 {
+                self.edit_items.push(pdf_core::EditItem::Freehand {
+                    page,
+                    points_mm: points,
+                    color,
+                    width_pt: 1.5,
+                });
+                added = true;
+            }
+        }
+        if added {
+            self.draw_pad.clear();
+        }
+        added
+    }
+
+    /// Sign (M21): resolve the panel state to engine options.
+    /// `Err` carries the localised reason: a bad colour, or nothing
+    /// to place yet (no signature and no fields). A typed signature
+    /// with an empty name, a draw with no strokes, or an upload
+    /// with no image counts as "no signature" — the fields alone
+    /// can still carry the run.
+    fn resolve_sign(&self) -> Result<pdf_core::SignOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let color = pdf_core::parse_hex_color_m21(&self.sign_color)
+            .ok_or_else(|| at.bad_color.to_string())?;
+        let page: u32 = self.sign_page_text.trim().parse().unwrap_or(1).max(1);
+        let x_mm: f32 = self.sign_x_text.trim().parse().unwrap_or(20.0);
+        let y_mm: f32 = self.sign_y_text.trim().parse().unwrap_or(20.0);
+        let width_mm: f32 = self.sign_width_text.trim().parse::<f32>().unwrap_or(60.0).max(1.0);
+        let signature = match self.sign_kind {
+            SignKindUi::Type => {
+                if self.sign_name.trim().is_empty() {
+                    None
+                } else {
+                    Some(pdf_core::SignaturePlacement {
+                        page,
+                        x_mm,
+                        y_mm,
+                        width_mm,
+                        kind: pdf_core::SignatureKind::Typed {
+                            text: self.sign_name.trim().to_string(),
+                            font: self.sign_font,
+                        },
+                        color,
+                    })
+                }
+            }
+            SignKindUi::Draw => {
+                let strokes: Vec<Vec<(f32, f32)>> = self
+                    .draw_pad
+                    .iter()
+                    .filter(|s| s.len() >= 2)
+                    .cloned()
+                    .collect();
+                if strokes.is_empty() {
+                    None
+                } else {
+                    Some(pdf_core::SignaturePlacement {
+                        page,
+                        x_mm,
+                        y_mm,
+                        width_mm,
+                        kind: pdf_core::SignatureKind::Drawn { strokes },
+                        color,
+                    })
+                }
+            }
+            SignKindUi::Upload => match &self.sign_image_path {
+                Some(path) => Some(pdf_core::SignaturePlacement {
+                    page,
+                    x_mm,
+                    y_mm,
+                    width_mm,
+                    kind: pdf_core::SignatureKind::Image { path: path.clone() },
+                    color,
+                }),
+                None => None,
+            },
+        };
+        let options = pdf_core::SignOptions {
+            signature,
+            fields: self.sign_fields.clone(),
+        };
+        if options.signature.is_none() && options.fields.is_empty() {
+            return Err(at.sign_need_work.to_string());
+        }
+        Ok(options)
+    }
+
+    /// Redact (M21): run the preview matcher on the first input
+    /// and store the matches for the panel. A failed resolve (no
+    /// work yet, bad pages, unreadable input) leaves the preview
+    /// empty — the panel shows the empty hint instead.
+    fn refresh_redact_preview(&mut self) {
+        self.redact_preview_ran = true;
+        self.redact_preview = Vec::new();
+        let Ok(options) = self.resolve_redact() else {
+            return;
+        };
+        let Some(first) = self.files_for("T-SEC-11").first().cloned() else {
+            return;
+        };
+        if let Ok(matches) = pdf_core::find_redact_matches(&first.path, &options) {
+            self.redact_preview = matches;
+        }
+    }
+
+    /// Edit (M21): detect the first input's AcroForm text fields
+    /// for the fill-in section. A file with no form leaves the
+    /// list empty — the panel shows the Detect button again.
+    fn refresh_edit_form_fields(&mut self) {
+        let Some(first) = self.files_for("T-EDT-01").first().cloned() else {
+            return;
+        };
+        if let Ok(fields) = pdf_core::list_form_fields(&first.path) {
+            self.edit_form_fields = fields;
+            for name in &self.edit_form_fields {
+                self.edit_form_values.entry(name.clone()).or_default();
+            }
+        }
+    }
+
     /// Page Numbers (M19): resolve the panel state to engine
     /// options. `Err` carries the localised reason: an empty custom
     /// format, a start number that is not a whole number, or a
@@ -2636,6 +3291,23 @@ impl PdfApp {
             return; // A picker is already open.
         }
         self.watermark_image_rx = Some(dialogs::pick_image_file_async());
+    }
+
+    /// Edit (M21): open the native image picker for an image item.
+    fn open_edit_image_picker(&mut self) {
+        if self.edit_image_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.edit_image_rx = Some(dialogs::pick_image_file_async());
+    }
+
+    /// Sign (M21): open the native image picker for an uploaded
+    /// signature image.
+    fn open_sign_image_picker(&mut self) {
+        if self.sign_image_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.sign_image_rx = Some(dialogs::pick_image_file_async());
     }
 
     /// Split (M17): the first input's known page count, from the
@@ -3366,6 +4038,38 @@ impl PdfApp {
                 push_tool(&mut out, "T-CMP-01");
                 push_tool(&mut out, "T-SEC-01");
                 push_tool(&mut out, "T-ORG-02");
+            }
+            // After Redact: the redacted file can be protected or
+            // compressed.
+            "T-SEC-11" => {
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-CMP-01");
+            }
+            // After Repair: the recovered file is ready for the usual
+            // finishing steps.
+            "T-CMP-13" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+            }
+            // After Compare: only Save — the overlay and the report
+            // are read-only artefacts.
+            "T-VEW-02" => {
+                out.push(ContinueAction::SaveAs);
+            }
+            // After Scan: the new PDF is ready for the usual
+            // finishing steps, plus Rotate.
+            "T-C2P-35" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+                push_tool(&mut out, "T-ORG-09");
+            }
+            // After Edit / Sign: the finished file can be protected
+            // or compressed.
+            "T-EDT-01" | "T-EDT-07" => {
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-CMP-01");
             }
             // M20: no explicit arms for the Office / PDF/A / HTML
             // tools — the default arm below suggests the round trip
@@ -4140,6 +4844,28 @@ impl PdfApp {
         } else {
             None
         };
+        // M21 (second line of defence — the button is already
+        // disabled by `options_ready`, but direct callers bypass
+        // it): Redact / Edit / Sign refuse to start with nothing
+        // to do.
+        if tool_id == "T-SEC-11" {
+            if let Err(reason) = self.resolve_redact() {
+                self.notice = reason;
+                return false;
+            }
+        }
+        if tool_id == "T-EDT-01" {
+            if let Err(reason) = self.resolve_edit() {
+                self.notice = reason;
+                return false;
+            }
+        }
+        if tool_id == "T-EDT-07" {
+            if let Err(reason) = self.resolve_sign() {
+                self.notice = reason;
+                return false;
+            }
+        }
         let req = JobRequest {
             tool_id,
             inputs,
@@ -4234,7 +4960,7 @@ impl PdfApp {
             },
             // M18: the Images-to-PDF panel supplies page size,
             // orientation, margins, fit and per-file rotations.
-            images_to_pdf: if matches!(tool_id, "T-C2P-04" | "T-C2P-11") {
+            images_to_pdf: if matches!(tool_id, "T-C2P-04" | "T-C2P-11" | "T-C2P-35") {
                 let rotations = self
                     .files_for(tool_id)
                     .iter()
@@ -4322,6 +5048,31 @@ impl PdfApp {
                     margin: self.html_margin,
                     single_long_page: self.html_single_long,
                 })
+            } else {
+                None
+            },
+            // M21: Redact / Compare / Edit / Sign feed the runner
+            // from their panels; the resolvers above already
+            // validated the state, so `.ok()` here cannot fail in
+            // practice. Scan shares the Images-to-PDF panel state
+            // (see the `images_to_pdf` arm above).
+            redact: if tool_id == "T-SEC-11" {
+                self.resolve_redact().ok()
+            } else {
+                None
+            },
+            compare: if tool_id == "T-VEW-02" {
+                Some(self.resolve_compare())
+            } else {
+                None
+            },
+            edit: if tool_id == "T-EDT-01" {
+                self.resolve_edit().ok()
+            } else {
+                None
+            },
+            sign: if tool_id == "T-EDT-07" {
+                self.resolve_sign().ok()
             } else {
                 None
             },
@@ -4434,6 +5185,12 @@ impl PdfApp {
             "T-ORG-05" => self.resolve_extract_selection().err(),
             "T-EDT-03" => self.resolve_crop().err(),
             "T-EDT-06" => self.resolve_header_footer().err(),
+            // M21: Redact / Edit / Sign refuse to start with
+            // nothing to do; Compare, Repair and Scan never block.
+            "T-SEC-11" => self.resolve_redact().err(),
+            "T-EDT-01" => self.resolve_edit().err(),
+            "T-EDT-07" => self.resolve_sign().err(),
+            "T-VEW-02" | "T-CMP-13" | "T-C2P-35" => None,
             // M20: Office tools that need LibreOffice stay blocked
             // until the cached engine status says Ready (the panel
             // shows the download). PDF to Excel and PDF/A run
@@ -4482,6 +5239,11 @@ impl PdfApp {
         }
     }
 
+    /// M21 adds three more blockers: Redact / Edit / Sign refuse
+    /// to start with nothing to do (no search term, finder, rect
+    /// or whole page; no item or form value; no signature or
+    /// field). Compare, Repair and Scan never block here.
+    ///
     /// Cancel the running job. The worker stops at its next step and the
     /// page returns to its ready state (§5.4, §2.1).
     pub fn cancel_run(&mut self) {
@@ -4733,6 +5495,31 @@ impl PdfApp {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.watermark_image_rx = None;
+                }
+            }
+        }
+
+
+        // Native image picker result (Edit image item / Sign
+        // uploaded signature, M21).
+        for (rx_slot, path_slot) in [
+            (&mut self.edit_image_rx, &mut self.edit_image_path),
+            (&mut self.sign_image_rx, &mut self.sign_image_path),
+        ] {
+            if let Some(rx) = rx_slot.as_ref() {
+                match rx.try_recv() {
+                    Ok(Some(path)) => {
+                        *path_slot = Some(path);
+                        *rx_slot = None;
+                    }
+                    Ok(None) => {
+                        // User cancelled the dialog — not an error.
+                        *rx_slot = None;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => {
+                        *rx_slot = None;
+                    }
                 }
             }
         }
@@ -6873,7 +7660,7 @@ impl PdfApp {
                             aligned_label(ui, rtl, &err);
                         }
                     }
-                "T-C2P-04" | "T-C2P-11" => {
+                "T-C2P-04" | "T-C2P-11" | "T-C2P-35" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M18: page size, orientation, margins and fit
                     // for the pages the images land on, plus one
@@ -6953,6 +7740,14 @@ impl PdfApp {
                                 *rotation = (*rotation + 1) % 4;
                             }
                         });
+                    }
+                    // M21: Scan to PDF shares this panel — the only
+                    // difference is the honest hardware note: scans
+                    // come from image files here, no WIA/TWAIN
+                    // scanner is connected in this version.
+                    if tool_id == "T-C2P-35" {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, at.scan_note);
                     }
                 }
                 "T-EDT-04" => {
@@ -7637,6 +8432,492 @@ impl PdfApp {
                     );
                     ui.checkbox(&mut self.html_single_long, at.html_single_long);
                 }
+                // M21: Redact — search text, phone/email quick
+                // finders, whole-page, hand-drawn rectangles (mm
+                // from the page top-left, converted to points on
+                // Add), and a preview of what will be removed.
+                // The run scrubs the text out of the content
+                // streams — it does not just paint over it.
+                "T-SEC-11" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.redact_search_label);
+                    ui.text_edit_singleline(&mut self.redact_search);
+                    ui.checkbox(&mut self.redact_match_case, at.redact_match_case);
+                    ui.checkbox(&mut self.redact_find_phone, at.redact_find_phone);
+                    ui.checkbox(&mut self.redact_find_email, at.redact_find_email);
+                    ui.checkbox(&mut self.redact_whole_page, at.redact_whole_page);
+                    aligned_label(ui, rtl, at.pages_heading);
+                    ui.text_edit_singleline(&mut self.redact_pages_text);
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.redact_rect_heading);
+                    aligned_label(ui, rtl, at.pos_page);
+                    ui.text_edit_singleline(&mut self.redact_rect_page_text);
+                    aligned_label(ui, rtl, at.pos_x);
+                    ui.text_edit_singleline(&mut self.redact_rect_x_text);
+                    aligned_label(ui, rtl, at.pos_y);
+                    ui.text_edit_singleline(&mut self.redact_rect_y_text);
+                    aligned_label(ui, rtl, at.pos_w);
+                    ui.text_edit_singleline(&mut self.redact_rect_w_text);
+                    aligned_label(ui, rtl, at.pos_h);
+                    ui.text_edit_singleline(&mut self.redact_rect_h_text);
+                    if ui.button(at.redact_add_rect).clicked() {
+                        let page: u32 =
+                            self.redact_rect_page_text.trim().parse().unwrap_or(1).max(1);
+                        let x: f32 =
+                            self.redact_rect_x_text.trim().parse::<f32>().unwrap_or(10.0);
+                        let y: f32 =
+                            self.redact_rect_y_text.trim().parse::<f32>().unwrap_or(10.0);
+                        let w: f32 =
+                            self.redact_rect_w_text.trim().parse::<f32>().unwrap_or(50.0);
+                        let h: f32 =
+                            self.redact_rect_h_text.trim().parse::<f32>().unwrap_or(20.0);
+                        if w > 0.0 && h > 0.0 {
+                            if let Some(first) = self.files_for(tool_id).first().cloned() {
+                                if let Ok((_, h_pt)) =
+                                    pdf_core::page_size_pt(&first.path, page)
+                                {
+                                    let mm = pdf_core::MM_TO_PT;
+                                    self.redact_rects.push(pdf_core::RedactRect {
+                                        page,
+                                        x0: x * mm,
+                                        y0: h_pt - (y + h) * mm,
+                                        x1: (x + w) * mm,
+                                        y1: h_pt - y * mm,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    let mut remove_rect: Option<usize> = None;
+                    for (i, rect) in self.redact_rects.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(format!(
+                                "p. {}: {:.0}–{:.0} × {:.0}–{:.0} pt",
+                                rect.page, rect.x0, rect.x1, rect.y0, rect.y1
+                            ));
+                            if ui.button("x").clicked() {
+                                remove_rect = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove_rect {
+                        self.redact_rects.remove(i);
+                    }
+                    ui.add_space(4.0);
+                    if ui.button(at.redact_preview_button).clicked() {
+                        self.refresh_redact_preview();
+                    }
+                    if self.redact_preview_ran {
+                        if self.redact_preview.is_empty() {
+                            aligned_label(ui, rtl, at.redact_preview_empty);
+                        } else {
+                            for m in self.redact_preview.iter().take(20) {
+                                if m.text.is_empty() {
+                                    ui.label(format!(
+                                        "p. {} — {:.0}×{:.0} pt",
+                                        m.page,
+                                        m.rect[2] - m.rect[0],
+                                        m.rect[3] - m.rect[1]
+                                    ));
+                                } else {
+                                    ui.label(format!("p. {} — {}", m.page, m.text));
+                                }
+                            }
+                        }
+                    }
+                }
+                // M21: Compare — view mode and sensitivity. The
+                // first file is the old version, the second the new
+                // one (reorder with the ^/v buttons on the file
+                // list — `order_matters` covers this tool).
+                "T-VEW-02" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.compare_mode_label);
+                    ui.radio_value(
+                        &mut self.compare_mode,
+                        CompareModeUi::SideBySide,
+                        at.compare_side_by_side,
+                    );
+                    ui.radio_value(
+                        &mut self.compare_mode,
+                        CompareModeUi::Overlay,
+                        at.compare_overlay,
+                    );
+                    aligned_label(ui, rtl, at.compare_sensitivity);
+                    ui.add(egui::Slider::new(&mut self.compare_sensitivity, 0..=100));
+                }
+                // M21: Repair has no options — it recovers what it
+                // can from the damaged file.
+                "T-CMP-13" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.repair_no_options_note);
+                }
+                // M21: Edit — add/annotate only, the original text
+                // is never rewritten. Items stack in z-order (later
+                // items draw over earlier ones); the list shows them
+                // in that order.
+                "T-EDT-01" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.edit_note);
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.edit_add_heading);
+                    aligned_label(ui, rtl, at.edit_kind_label);
+                    ui.radio_value(&mut self.edit_kind, EditKindUi::Text, at.edit_text_label);
+                    ui.radio_value(&mut self.edit_kind, EditKindUi::Image, at.edit_kind_image);
+                    ui.radio_value(&mut self.edit_kind, EditKindUi::Rect, at.edit_kind_rect);
+                    ui.radio_value(
+                        &mut self.edit_kind,
+                        EditKindUi::Ellipse,
+                        at.edit_kind_ellipse,
+                    );
+                    ui.radio_value(&mut self.edit_kind, EditKindUi::Line, at.edit_kind_line);
+                    ui.radio_value(&mut self.edit_kind, EditKindUi::Arrow, at.edit_kind_arrow);
+                    ui.radio_value(
+                        &mut self.edit_kind,
+                        EditKindUi::Freehand,
+                        at.edit_kind_freehand,
+                    );
+                    ui.radio_value(
+                        &mut self.edit_kind,
+                        EditKindUi::Highlight,
+                        at.edit_kind_highlight,
+                    );
+                    ui.radio_value(
+                        &mut self.edit_kind,
+                        EditKindUi::WhiteOut,
+                        at.edit_kind_whiteout,
+                    );
+                    aligned_label(ui, rtl, at.pos_page);
+                    ui.text_edit_singleline(&mut self.edit_page_text);
+                    aligned_label(ui, rtl, at.pos_x);
+                    ui.text_edit_singleline(&mut self.edit_x_text);
+                    aligned_label(ui, rtl, at.pos_y);
+                    ui.text_edit_singleline(&mut self.edit_y_text);
+                    match self.edit_kind {
+                        EditKindUi::Text => {
+                            aligned_label(ui, rtl, at.edit_text_label);
+                            ui.text_edit_singleline(&mut self.edit_text);
+                            aligned_label(ui, rtl, at.edit_font_label);
+                            egui::ComboBox::from_id_salt("edit_font")
+                                .selected_text(self.edit_font.clone())
+                                .show_ui(ui, |ui| {
+                                    for name in [
+                                        "Arial",
+                                        "Times New Roman",
+                                        "Courier",
+                                        "Verdana",
+                                        "Impact",
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.edit_font,
+                                            name.to_string(),
+                                            name,
+                                        );
+                                    }
+                                });
+                            aligned_label(ui, rtl, at.edit_size_label);
+                            ui.text_edit_singleline(&mut self.edit_size_text);
+                            aligned_label(ui, rtl, at.edit_color_label);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.text_edit_singleline(&mut self.edit_color);
+                                for hex in [
+                                    "#000000", "#808080", "#C00000", "#2563EB", "#15803D",
+                                    "#FFFFFF",
+                                ] {
+                                    if ui.button(hex).clicked() {
+                                        self.edit_color = hex.to_string();
+                                    }
+                                }
+                            });
+                        }
+                        EditKindUi::Image => {
+                            aligned_label(ui, rtl, at.pos_w);
+                            ui.text_edit_singleline(&mut self.edit_w_text);
+                            aligned_label(ui, rtl, at.pos_h);
+                            ui.text_edit_singleline(&mut self.edit_h_text);
+                            match &self.edit_image_path {
+                                Some(path) => {
+                                    ui.label(
+                                        path.file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_else(|| path.display().to_string()),
+                                    );
+                                }
+                                None => {
+                                    aligned_label(ui, rtl, at.watermark_no_image);
+                                }
+                            }
+                            if ui.button(at.watermark_choose_image).clicked() {
+                                self.open_edit_image_picker();
+                            }
+                        }
+                        EditKindUi::Rect | EditKindUi::Ellipse | EditKindUi::Highlight => {
+                            aligned_label(ui, rtl, at.pos_w);
+                            ui.text_edit_singleline(&mut self.edit_w_text);
+                            aligned_label(ui, rtl, at.pos_h);
+                            ui.text_edit_singleline(&mut self.edit_h_text);
+                            if self.edit_kind != EditKindUi::WhiteOut {
+                                aligned_label(ui, rtl, at.edit_color_label);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.text_edit_singleline(&mut self.edit_color);
+                                    for hex in [
+                                        "#000000", "#808080", "#C00000", "#2563EB", "#15803D",
+                                        "#FFFFFF",
+                                    ] {
+                                        if ui.button(hex).clicked() {
+                                            self.edit_color = hex.to_string();
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                        EditKindUi::WhiteOut => {
+                            aligned_label(ui, rtl, at.pos_w);
+                            ui.text_edit_singleline(&mut self.edit_w_text);
+                            aligned_label(ui, rtl, at.pos_h);
+                            ui.text_edit_singleline(&mut self.edit_h_text);
+                        }
+                        EditKindUi::Line | EditKindUi::Arrow => {
+                            aligned_label(ui, rtl, at.pos_x);
+                            ui.text_edit_singleline(&mut self.edit_x2_text);
+                            aligned_label(ui, rtl, at.pos_y);
+                            ui.text_edit_singleline(&mut self.edit_y2_text);
+                            aligned_label(ui, rtl, at.edit_color_label);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.text_edit_singleline(&mut self.edit_color);
+                                for hex in [
+                                    "#000000", "#808080", "#C00000", "#2563EB", "#15803D",
+                                    "#FFFFFF",
+                                ] {
+                                    if ui.button(hex).clicked() {
+                                        self.edit_color = hex.to_string();
+                                    }
+                                }
+                            });
+                        }
+                        EditKindUi::Freehand => {
+                            let ink = pdf_core::parse_hex_color_m21(&self.edit_color)
+                                .map(|(r, g, b)| {
+                                    egui::Color32::from_rgb(
+                                        (r * 255.0) as u8,
+                                        (g * 255.0) as u8,
+                                        (b * 255.0) as u8,
+                                    )
+                                })
+                                .unwrap_or(egui::Color32::BLACK);
+                            draw_pad_widget(ui, &mut self.draw_pad, ink);
+                            aligned_label(ui, rtl, at.edit_color_label);
+                            ui.text_edit_singleline(&mut self.edit_color);
+                        }
+                    }
+                    if ui.button(at.edit_add_item).clicked() {
+                        if self.edit_kind == EditKindUi::Freehand {
+                            let page: u32 =
+                                self.edit_page_text.trim().parse().unwrap_or(1).max(1);
+                            if !self.add_edit_freehand(page) {
+                                self.notice =
+                                    i18n::app_strings(lang).edit_need_work.to_string();
+                            }
+                        } else {
+                            match self.resolve_edit_item() {
+                                Ok(item) => self.edit_items.push(item),
+                                Err(reason) => self.notice = reason,
+                            }
+                        }
+                    }
+                    let mut remove_item: Option<usize> = None;
+                    for (i, item) in self.edit_items.iter().enumerate() {
+                        let (kind_label, page) = edit_item_summary(item, at);
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} · p. {}", kind_label, page));
+                            if ui.button("x").clicked() {
+                                remove_item = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove_item {
+                        self.edit_items.remove(i);
+                    }
+                    if ui.button(at.edit_clear_all).clicked() {
+                        self.edit_items.clear();
+                    }
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.edit_form_heading);
+                    if ui.button(at.edit_detect_fields).clicked() {
+                        self.refresh_edit_form_fields();
+                    }
+                    let edit_field_names = self.edit_form_fields.clone();
+                    for name in edit_field_names {
+                        ui.horizontal(|ui| {
+                            ui.label(&name);
+                            let value = self
+                                .edit_form_values
+                                .entry(name.clone())
+                                .or_default();
+                            ui.text_edit_singleline(value);
+                        });
+                    }
+                }
+                // M21: Sign — a visible signature only, never a
+                // cryptographic digital signature. Type / Draw /
+                // Upload, plus Name/Initials/Date/Text fields placed
+                // on the pages.
+                "T-EDT-07" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    aligned_label(ui, rtl, at.sign_note);
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.sign_kind_label);
+                    ui.radio_value(&mut self.sign_kind, SignKindUi::Type, at.sign_type);
+                    ui.radio_value(&mut self.sign_kind, SignKindUi::Draw, at.sign_draw);
+                    ui.radio_value(&mut self.sign_kind, SignKindUi::Upload, at.sign_upload);
+                    match self.sign_kind {
+                        SignKindUi::Type => {
+                            aligned_label(ui, rtl, at.sign_name_label);
+                            ui.text_edit_singleline(&mut self.sign_name);
+                            aligned_label(ui, rtl, at.sign_font_label);
+                            egui::ComboBox::from_id_salt("sign_font")
+                                .selected_text(self.sign_font.pdf_name())
+                                .show_ui(ui, |ui| {
+                                    for font in [
+                                        pdf_core::SignatureFont::Script,
+                                        pdf_core::SignatureFont::Cursive,
+                                        pdf_core::SignatureFont::Print,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.sign_font,
+                                            font,
+                                            font.pdf_name(),
+                                        );
+                                    }
+                                });
+                        }
+                        SignKindUi::Draw => {
+                            let ink = pdf_core::parse_hex_color_m21(&self.sign_color)
+                                .map(|(r, g, b)| {
+                                    egui::Color32::from_rgb(
+                                        (r * 255.0) as u8,
+                                        (g * 255.0) as u8,
+                                        (b * 255.0) as u8,
+                                    )
+                                })
+                                .unwrap_or(egui::Color32::BLACK);
+                            draw_pad_widget(ui, &mut self.draw_pad, ink);
+                            if ui.button(at.sign_clear_pad).clicked() {
+                                self.draw_pad.clear();
+                            }
+                        }
+                        SignKindUi::Upload => {
+                            match &self.sign_image_path {
+                                Some(path) => {
+                                    ui.label(
+                                        path.file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_else(|| path.display().to_string()),
+                                    );
+                                }
+                                None => {
+                                    aligned_label(ui, rtl, at.watermark_no_image);
+                                }
+                            }
+                            if ui.button(at.watermark_choose_image).clicked() {
+                                self.open_sign_image_picker();
+                            }
+                        }
+                    }
+                    aligned_label(ui, rtl, at.sign_color_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.text_edit_singleline(&mut self.sign_color);
+                        for hex in ["#000000", "#0000FF", "#C00000"] {
+                            if ui.button(hex).clicked() {
+                                self.sign_color = hex.to_string();
+                            }
+                        }
+                    });
+                    aligned_label(ui, rtl, at.pos_page);
+                    ui.text_edit_singleline(&mut self.sign_page_text);
+                    aligned_label(ui, rtl, at.pos_x);
+                    ui.text_edit_singleline(&mut self.sign_x_text);
+                    aligned_label(ui, rtl, at.pos_y);
+                    ui.text_edit_singleline(&mut self.sign_y_text);
+                    aligned_label(ui, rtl, at.pos_w);
+                    ui.text_edit_singleline(&mut self.sign_width_text);
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.sign_fields_heading);
+                    egui::ComboBox::from_id_salt("sign_field_kind")
+                        .selected_text(sign_field_kind_label(self.sign_field_kind, at))
+                        .show_ui(ui, |ui| {
+                            for kind in [
+                                pdf_core::SignFieldKind::Name,
+                                pdf_core::SignFieldKind::Initials,
+                                pdf_core::SignFieldKind::Date,
+                                pdf_core::SignFieldKind::Text,
+                            ] {
+                                ui.selectable_value(
+                                    &mut self.sign_field_kind,
+                                    kind,
+                                    sign_field_kind_label(kind, at),
+                                );
+                            }
+                        });
+                    aligned_label(ui, rtl, at.pos_page);
+                    ui.text_edit_singleline(&mut self.sign_field_page_text);
+                    aligned_label(ui, rtl, at.pos_x);
+                    ui.text_edit_singleline(&mut self.sign_field_x_text);
+                    aligned_label(ui, rtl, at.pos_y);
+                    ui.text_edit_singleline(&mut self.sign_field_y_text);
+                    aligned_label(ui, rtl, at.pos_w);
+                    ui.text_edit_singleline(&mut self.sign_field_w_text);
+                    aligned_label(ui, rtl, at.edit_text_label);
+                    ui.text_edit_singleline(&mut self.sign_field_text);
+                    if ui.button(at.sign_add_field).clicked() {
+                        let page: u32 = self
+                            .sign_field_page_text
+                            .trim()
+                            .parse()
+                            .unwrap_or(1)
+                            .max(1);
+                        let x_mm: f32 = self
+                            .sign_field_x_text
+                            .trim()
+                            .parse::<f32>()
+                            .unwrap_or(20.0);
+                        let y_mm: f32 = self
+                            .sign_field_y_text
+                            .trim()
+                            .parse::<f32>()
+                            .unwrap_or(40.0);
+                        let width_mm: f32 = self
+                            .sign_field_w_text
+                            .trim()
+                            .parse::<f32>()
+                            .unwrap_or(60.0)
+                            .max(1.0);
+                        self.sign_fields.push(pdf_core::SignField {
+                            kind: self.sign_field_kind,
+                            page,
+                            x_mm,
+                            y_mm,
+                            width_mm,
+                            text: self.sign_field_text.clone(),
+                        });
+                    }
+                    let mut remove_field: Option<usize> = None;
+                    for (i, field) in self.sign_fields.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(format!(
+                                "{} · p. {}",
+                                sign_field_kind_label(field.kind, at),
+                                field.page
+                            ));
+                            if ui.button("x").clicked() {
+                                remove_field = Some(i);
+                            }
+                        });
+                    }
+                    if let Some(i) = remove_field {
+                        self.sign_fields.remove(i);
+                    }
+                }
                 _ => {
                     aligned_label(ui, rtl, t.no_options);
                 }
@@ -8113,7 +9394,7 @@ impl PdfApp {
             rtl,
             &i18n::files_status(lang, files.len(), tool.min_files),
         );
-        let order_matters = matches!(tool_id, "T-ORG-01" | "T-C2P-04" | "T-C2P-11"); // Merge is the defining case (§5.2); Images to PDF since M18 (reorder the pages).
+        let order_matters = matches!(tool_id, "T-ORG-01" | "T-C2P-04" | "T-C2P-11" | "T-C2P-35" | "T-VEW-02"); // Merge is the defining case (§5.2); Images to PDF since M18 (reorder the pages); Scan since M21 (reorder the pages); Compare since M21 (first file is the old version, second the new one).
         let mut move_up: Option<usize> = None;
         let mut move_down: Option<usize> = None;
         let mut remove: Option<usize> = None;

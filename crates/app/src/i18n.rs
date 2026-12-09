@@ -482,7 +482,7 @@ pub struct ToolText {
     pub run_label: &'static str,
 }
 
-/// Localised registry strings: all 34 tools plus the palette
+/// Localised registry strings: all 38 tools plus the palette
 /// headings that are not already in [`Strings`]. Category names
 /// reuse `Strings.categories` (same order as
 /// `registry::CATEGORIES`) and the "Most Popular" heading reuses
@@ -490,7 +490,7 @@ pub struct ToolText {
 pub struct RegistryStrings {
     /// (tool id, localised text) for all 34 registry tools, in
     /// registry order.
-    pub tools: [(&'static str, ToolText); 34],
+    pub tools: [(&'static str, ToolText); 38],
     /// "to PDF" direction heading (ui-spec §3.2).
     pub heading_to_pdf: &'static str,
     /// "from PDF" direction heading (ui-spec §3.2).
@@ -554,7 +554,7 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 name: "Edit PDF",
                 one_line: "Open a PDF to read it and mark it up.",
                 task_sentence: "Edit a PDF",
-                run_label: "Open Editor",
+                run_label: "Edit PDF",
             },
         ),
         (
@@ -809,6 +809,42 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 run_label: "Convert to PDF",
             },
         ),
+        (
+            "T-SEC-11",
+            ToolText {
+                name: "Redact PDF",
+                one_line: "Black out sensitive text and images — removed for good, not just covered.",
+                task_sentence: "Redact sensitive parts of a PDF",
+                run_label: "Redact PDF",
+            },
+        ),
+        (
+            "T-CMP-13",
+            ToolText {
+                name: "Repair PDF",
+                one_line: "Recover a damaged PDF so it opens again.",
+                task_sentence: "Repair a damaged PDF",
+                run_label: "Repair PDF",
+            },
+        ),
+        (
+            "T-VEW-02",
+            ToolText {
+                name: "Compare PDFs",
+                one_line: "Show what changed between two versions of a PDF.",
+                task_sentence: "Compare two PDFs",
+                run_label: "Compare PDFs",
+            },
+        ),
+        (
+            "T-C2P-35",
+            ToolText {
+                name: "Scan to PDF",
+                one_line: "Turn scanned pages and photos into a PDF.",
+                task_sentence: "Scan pages into a PDF",
+                run_label: "Convert to PDF",
+            },
+        ),
     ],
     heading_to_pdf: "to PDF",
     heading_from_pdf: "from PDF",
@@ -869,7 +905,7 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 name: "تحرير PDF",
                 one_line: "افتح ملف PDF لقراءته وإضافة ملاحظات إليه.",
                 task_sentence: "حرّر ملف PDF",
-                run_label: "فتح المحرر",
+                run_label: "تحرير PDF",
             },
         ),
         (
@@ -1124,6 +1160,42 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 run_label: "تحويل إلى PDF",
             },
         ),
+        (
+            "T-SEC-11",
+            ToolText {
+                name: "حجب PDF",
+                one_line: "احجب النصوص والصور الحساسة — تُزال نهائياً ولا تُغطى فقط.",
+                task_sentence: "احجب الأجزاء الحساسة من ملف PDF",
+                run_label: "حجب PDF",
+            },
+        ),
+        (
+            "T-CMP-13",
+            ToolText {
+                name: "إصلاح PDF",
+                one_line: "استعد ملف PDF تالفاً ليُفتح مجدداً.",
+                task_sentence: "أصلح ملف PDF تالفاً",
+                run_label: "إصلاح PDF",
+            },
+        ),
+        (
+            "T-VEW-02",
+            ToolText {
+                name: "مقارنة ملفات PDF",
+                one_line: "اعرض ما تغيّر بين نسختين من ملف PDF.",
+                task_sentence: "قارن بين ملفي PDF",
+                run_label: "مقارنة ملفات PDF",
+            },
+        ),
+        (
+            "T-C2P-35",
+            ToolText {
+                name: "مسح ضوئي إلى PDF",
+                one_line: "حوّل الصفحات الممسوحة والصور إلى PDF.",
+                task_sentence: "امسح الصفحات إلى PDF",
+                run_label: "تحويل إلى PDF",
+            },
+        ),
     ],
     heading_to_pdf: "إلى PDF",
     heading_from_pdf: "من PDF",
@@ -1184,7 +1256,7 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 name: "PDF-Datei bearbeiten",
                 one_line: "Öffnen Sie eine PDF-Datei, um sie zu lesen und mit Anmerkungen zu versehen.",
                 task_sentence: "PDF-Datei bearbeiten",
-                run_label: "Editor öffnen",
+                run_label: "PDF bearbeiten",
             },
         ),
         (
@@ -1436,6 +1508,42 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 name: "HTML zu PDF",
                 one_line: "Wandeln Sie eine Webseite oder HTML-Datei in eine PDF-Datei um.",
                 task_sentence: "HTML in PDF umwandeln",
+                run_label: "In PDF umwandeln",
+            },
+        ),
+        (
+            "T-SEC-11",
+            ToolText {
+                name: "PDF schwärzen",
+                one_line: "Schwärzen Sie vertrauliche Texte und Bilder — endgültig entfernt, nicht nur abgedeckt.",
+                task_sentence: "Vertrauliche Teile einer PDF-Datei schwärzen",
+                run_label: "PDF schwärzen",
+            },
+        ),
+        (
+            "T-CMP-13",
+            ToolText {
+                name: "PDF reparieren",
+                one_line: "Stellen Sie eine beschädigte PDF-Datei wieder her, damit sie sich wieder öffnen lässt.",
+                task_sentence: "Beschädigte PDF-Datei reparieren",
+                run_label: "PDF reparieren",
+            },
+        ),
+        (
+            "T-VEW-02",
+            ToolText {
+                name: "PDFs vergleichen",
+                one_line: "Zeigen Sie, was sich zwischen zwei Versionen einer PDF-Datei geändert hat.",
+                task_sentence: "Zwei PDF-Dateien vergleichen",
+                run_label: "PDFs vergleichen",
+            },
+        ),
+        (
+            "T-C2P-35",
+            ToolText {
+                name: "Scan zu PDF",
+                one_line: "Wandeln Sie gescannte Seiten und Fotos in eine PDF-Datei um.",
+                task_sentence: "Seiten in eine PDF-Datei scannen",
                 run_label: "In PDF umwandeln",
             },
         ),
@@ -1723,6 +1831,38 @@ pub struct JobStrings {
     /// M20 — Note: `Converted with LibreOffice {}.`
     /// (`{}` = engine version)
     pub office_note: &'static str,
+    /// M21 — `Redact needs one PDF file.`
+    pub redact_needs_one: &'static str,
+    /// M21 — `Redact takes exactly one PDF file.`
+    pub redact_needs_exactly_one: &'static str,
+    /// M21 — `Compare needs exactly two PDF files — the old version and the new version.`
+    pub compare_needs_two: &'static str,
+    /// M21 — `Repair needs one PDF file.`
+    pub repair_needs_one: &'static str,
+    /// M21 — `Repair takes exactly one PDF file.`
+    pub repair_needs_exactly_one: &'static str,
+    /// M21 — `Edit needs one PDF file.`
+    pub edit_needs_one: &'static str,
+    /// M21 — `Edit takes exactly one PDF file.`
+    pub edit_needs_exactly_one: &'static str,
+    /// M21 — `Sign needs one PDF file.`
+    pub sign_needs_one: &'static str,
+    /// M21 — `Sign takes exactly one PDF file.`
+    pub sign_needs_exactly_one: &'static str,
+    /// M21 — `Scan to PDF needs at least one image file.`
+    pub scan_needs_one: &'static str,
+    /// M21 — `Redacted {} matches on {} pages; {} text strings scrubbed from the file.`
+    pub redact_note: &'static str,
+    /// M21 — `{} matches were painted over, but their text could not be matched to a content string.`
+    pub redact_painted_only_note: &'static str,
+    /// M21 — `{} of {} page pairs differ; the report lists every change.`
+    pub compare_note: &'static str,
+    /// M21 — `Recovered {} of {} pages; lost pages: {}.`
+    pub repair_note: &'static str,
+    /// M21 — `Added {} items; filled {} form fields.`
+    pub edit_note: &'static str,
+    /// M21 — `Signature placed; {} fields placed.`
+    pub sign_note: &'static str,
 }
 
 const JOB_EN: JobStrings = JobStrings {
@@ -1798,6 +1938,22 @@ const JOB_EN: JobStrings = JobStrings {
     download_failed: "The download failed: {}",
     pdfa_note: "Saved as {}.",
     office_note: "Converted with LibreOffice {}.",
+    redact_needs_one: "Redact needs one PDF file.",
+    redact_needs_exactly_one: "Redact takes exactly one PDF file.",
+    compare_needs_two: "Compare needs exactly two PDF files — the old version and the new version.",
+    repair_needs_one: "Repair needs one PDF file.",
+    repair_needs_exactly_one: "Repair takes exactly one PDF file.",
+    edit_needs_one: "Edit needs one PDF file.",
+    edit_needs_exactly_one: "Edit takes exactly one PDF file.",
+    sign_needs_one: "Sign needs one PDF file.",
+    sign_needs_exactly_one: "Sign takes exactly one PDF file.",
+    scan_needs_one: "Scan to PDF needs at least one image file.",
+    redact_note: "Redacted {} matches on {} pages; {} text strings scrubbed from the file.",
+    redact_painted_only_note: "{} matches were painted over, but their text could not be matched to a content string.",
+    compare_note: "{} of {} page pairs differ; the report lists every change.",
+    repair_note: "Recovered {} of {} pages; lost pages: {}.",
+    edit_note: "Added {} items; filled {} form fields.",
+    sign_note: "Signature placed; {} fields placed.",
 };
 
 const JOB_AR: JobStrings = JobStrings {
@@ -1873,6 +2029,22 @@ const JOB_AR: JobStrings = JobStrings {
     download_failed: "فشل التنزيل: {}",
     pdfa_note: "تم الحفظ بتنسيق {}.",
     office_note: "تم التحويل باستخدام LibreOffice {}.",
+    redact_needs_one: "يتطلب الحجب ملف PDF واحداً.",
+    redact_needs_exactly_one: "الحجب يقبل ملف PDF واحداً فقط.",
+    compare_needs_two: "تتطلب المقارنة ملفي PDF بالضبط — النسخة القديمة والنسخة الجديدة.",
+    repair_needs_one: "يتطلب الإصلاح ملف PDF واحداً.",
+    repair_needs_exactly_one: "الإصلاح يقبل ملف PDF واحداً فقط.",
+    edit_needs_one: "يتطلب التحرير ملف PDF واحداً.",
+    edit_needs_exactly_one: "التحرير يقبل ملف PDF واحداً فقط.",
+    sign_needs_one: "يتطلب التوقيع ملف PDF واحداً.",
+    sign_needs_exactly_one: "التوقيع يقبل ملف PDF واحداً فقط.",
+    scan_needs_one: "يتطلب المسح الضوئي إلى PDF ملف صورة واحداً على الأقل.",
+    redact_note: "تم حجب {} نتيجة في {} صفحات؛ وأُزيلت {} سلسلة نصية من الملف.",
+    redact_painted_only_note: "تمت تغطية {} نتيجة بالطلاء، لكن تعذّرت مطابقة نصها مع سلسلة محتوى.",
+    compare_note: "تختلف {} من {} أزواج صفحات؛ والتقرير يسرد كل تغيير.",
+    repair_note: "تمت استعادة {} من {} صفحات؛ الصفحات المفقودة: {}.",
+    edit_note: "تمت إضافة {} عنصر؛ وتمت تعبئة {} حقل نموذج.",
+    sign_note: "تم وضع التوقيع؛ وتم وضع {} حقل.",
 };
 
 const JOB_DE: JobStrings = JobStrings {
@@ -1948,6 +2120,22 @@ const JOB_DE: JobStrings = JobStrings {
     download_failed: "Der Download ist fehlgeschlagen: {}",
     pdfa_note: "Gespeichert als {}.",
     office_note: "Konvertiert mit LibreOffice {}.",
+    redact_needs_one: "Für das Schwärzen wird eine PDF-Datei benötigt.",
+    redact_needs_exactly_one: "Schwärzen nimmt genau eine PDF-Datei.",
+    compare_needs_two: "Vergleichen benötigt genau zwei PDF-Dateien — die alte und die neue Version.",
+    repair_needs_one: "Für die Reparatur wird eine PDF-Datei benötigt.",
+    repair_needs_exactly_one: "Die Reparatur nimmt genau eine PDF-Datei.",
+    edit_needs_one: "Für das Bearbeiten wird eine PDF-Datei benötigt.",
+    edit_needs_exactly_one: "Bearbeiten nimmt genau eine PDF-Datei.",
+    sign_needs_one: "Für das Unterschreiben wird eine PDF-Datei benötigt.",
+    sign_needs_exactly_one: "Unterschreiben nimmt genau eine PDF-Datei.",
+    scan_needs_one: "Für Scan zu PDF wird mindestens eine Bilddatei benötigt.",
+    redact_note: "{} Treffer auf {} Seiten geschwärzt; {} Textzeichenketten aus der Datei entfernt.",
+    redact_painted_only_note: "{} Treffer wurden übermalt, ihr Text konnte jedoch keiner Textzeichenfolge zugeordnet werden.",
+    compare_note: "{} von {} Seitenpaaren unterscheiden sich; der Bericht listet jede Änderung auf.",
+    repair_note: "{} von {} Seiten wiederhergestellt; verlorene Seiten: {}.",
+    edit_note: "{} Elemente hinzugefügt; {} Formularfelder ausgefüllt.",
+    sign_note: "Unterschrift platziert; {} Felder platziert.",
 };
 
 /// The job string table for a language.
@@ -2054,6 +2242,49 @@ pub fn job_pdfa_note(lang: Language, produced: &str) -> String {
 /// M20 — Office conversion result note: the engine version used.
 pub fn job_office_note(lang: Language, version: &str) -> String {
     fill(job_strings(lang).office_note, &[version])
+}
+
+/// M21 — Redact result note: matches, pages touched, strings scrubbed.
+pub fn job_redact_note(lang: Language, matches: usize, pages: usize, scrubbed: usize) -> String {
+    fill(
+        job_strings(lang).redact_note,
+        &[&matches.to_string(), &pages.to_string(), &scrubbed.to_string()],
+    )
+}
+
+/// M21 — Redact painted-only warning: matches whose text could not be
+/// matched to a content string (painted over, not scrubbed).
+pub fn job_redact_painted_only_note(lang: Language, n: usize) -> String {
+    fill(job_strings(lang).redact_painted_only_note, &[&n.to_string()])
+}
+
+/// M21 — Compare result note: how many page pairs differ.
+pub fn job_compare_note(lang: Language, different: usize, total: usize) -> String {
+    fill(
+        job_strings(lang).compare_note,
+        &[&different.to_string(), &total.to_string()],
+    )
+}
+
+/// M21 — Repair result note: pages recovered vs total, lost pages listed.
+pub fn job_repair_note(lang: Language, recovered: usize, total: usize, lost: &str) -> String {
+    fill(
+        job_strings(lang).repair_note,
+        &[&recovered.to_string(), &total.to_string(), lost],
+    )
+}
+
+/// M21 — Edit result note: items added, form fields filled.
+pub fn job_edit_note(lang: Language, items: usize, fields: usize) -> String {
+    fill(
+        job_strings(lang).edit_note,
+        &[&items.to_string(), &fields.to_string()],
+    )
+}
+
+/// M21 — Sign result note: fields placed alongside the signature.
+pub fn job_sign_note(lang: Language, fields: usize) -> String {
+    fill(job_strings(lang).sign_note, &[&fields.to_string()])
 }
 
 /// Protect result note with the denied actions listed (M18): the
@@ -2826,6 +3057,120 @@ pub struct AppStrings {
     pub html_need_input: &'static str,
     /// M20 — HTML panel: `That web address could not be loaded: {}`
     pub html_bad_url: &'static str,
+    /// M21 — `Text to redact`
+    pub redact_search_label: &'static str,
+    /// M21 — `Match case`
+    pub redact_match_case: &'static str,
+    /// M21 — `Also find phone numbers`
+    pub redact_find_phone: &'static str,
+    /// M21 — `Also find email addresses`
+    pub redact_find_email: &'static str,
+    /// M21 — `Redact whole pages`
+    pub redact_whole_page: &'static str,
+    /// M21 — `Draw a rectangle to redact`
+    pub redact_rect_heading: &'static str,
+    /// M21 — `Add rectangle`
+    pub redact_add_rect: &'static str,
+    /// M21 — `Preview matches`
+    pub redact_preview_button: &'static str,
+    /// M21 — `No matches yet — press Preview matches to search the file.`
+    pub redact_preview_empty: &'static str,
+    /// M21 — `View mode`
+    pub compare_mode_label: &'static str,
+    /// M21 — `Side-by-side`
+    pub compare_side_by_side: &'static str,
+    /// M21 — `Content overlay`
+    pub compare_overlay: &'static str,
+    /// M21 — `Sensitivity`
+    pub compare_sensitivity: &'static str,
+    /// M21 — `Repair has no options — it recovers what it can from the damaged file.`
+    pub repair_no_options_note: &'static str,
+    /// M21 — `Scans come from image files here — a hardware scanner (WIA/TWAIN) is not connected in this version.`
+    pub scan_note: &'static str,
+    /// M21 — `Add to the page`
+    pub edit_add_heading: &'static str,
+    /// M21 — `What to add`
+    pub edit_kind_label: &'static str,
+    /// M21 — `Text to add`
+    pub edit_text_label: &'static str,
+    /// M21 — `Add`
+    pub edit_add_item: &'static str,
+    /// M21 — `Clear all added content`
+    pub edit_clear_all: &'static str,
+    /// M21 — `Fill in form fields`
+    pub edit_form_heading: &'static str,
+    /// M21 — `Detect form fields`
+    pub edit_detect_fields: &'static str,
+    /// M21 — `Signature type`
+    pub sign_kind_label: &'static str,
+    /// M21 — `Type`
+    pub sign_type: &'static str,
+    /// M21 — `Draw`
+    pub sign_draw: &'static str,
+    /// M21 — `Upload image`
+    pub sign_upload: &'static str,
+    /// M21 — `Your name`
+    pub sign_name_label: &'static str,
+    /// M21 — `Handwriting font`
+    pub sign_font_label: &'static str,
+    /// M21 — `Signature colour`
+    pub sign_color_label: &'static str,
+    /// M21 — `Fields`
+    pub sign_fields_heading: &'static str,
+    /// M21 — `Add field`
+    pub sign_add_field: &'static str,
+    /// M21 — `Clear drawing`
+    pub sign_clear_pad: &'static str,
+    /// M21 — `A visible signature only — not a cryptographic digital signature.`
+    pub sign_note: &'static str,
+    /// M21 — `Edit only adds content — the original text is never changed.`
+    pub edit_note: &'static str,
+    /// M21 — `Page`
+    pub pos_page: &'static str,
+    /// M21 — `X position (mm)`
+    pub pos_x: &'static str,
+    /// M21 — `Y position (mm)`
+    pub pos_y: &'static str,
+    /// M21 — `Width (mm)`
+    pub pos_w: &'static str,
+    /// M21 — `Height (mm)`
+    pub pos_h: &'static str,
+    /// M21 — `Font`
+    pub edit_font_label: &'static str,
+    /// M21 — `Size (pt)`
+    pub edit_size_label: &'static str,
+    /// M21 — `Colour`
+    pub edit_color_label: &'static str,
+    /// M21 — `Type text to redact, turn on phone/email search, add a rectangle, or redact whole pages.`
+    pub redact_need_work: &'static str,
+    /// M21 — `Add text, an image, a shape or a drawing first — or fill in a form field.`
+    pub edit_need_work: &'static str,
+    /// M21 — `Type, draw or upload a signature first — or add a field.`
+    pub sign_need_work: &'static str,
+    /// M21 — `Image`
+    pub edit_kind_image: &'static str,
+    /// M21 — `Rectangle`
+    pub edit_kind_rect: &'static str,
+    /// M21 — `Ellipse`
+    pub edit_kind_ellipse: &'static str,
+    /// M21 — `Line`
+    pub edit_kind_line: &'static str,
+    /// M21 — `Arrow`
+    pub edit_kind_arrow: &'static str,
+    /// M21 — `Freehand`
+    pub edit_kind_freehand: &'static str,
+    /// M21 — `Highlight`
+    pub edit_kind_highlight: &'static str,
+    /// M21 — `White-out`
+    pub edit_kind_whiteout: &'static str,
+    /// M21 — `Full name`
+    pub sign_field_fullname: &'static str,
+    /// M21 — `Initials`
+    pub sign_field_initials: &'static str,
+    /// M21 — `Date`
+    pub sign_field_date: &'static str,
+    /// M21 — `Custom text`
+    pub sign_field_text: &'static str,
 }
 
 const APP_EN: AppStrings = AppStrings {
@@ -3099,6 +3444,63 @@ const APP_EN: AppStrings = AppStrings {
     html_single_long: "Single long page (no page breaks)",
     html_need_input: "Enter a web address, choose an HTML file, or paste HTML first.",
     html_bad_url: "That web address could not be loaded: {}",
+    redact_search_label: "Text to redact",
+    redact_match_case: "Match case",
+    redact_find_phone: "Also find phone numbers",
+    redact_find_email: "Also find email addresses",
+    redact_whole_page: "Redact whole pages",
+    redact_rect_heading: "Draw a rectangle to redact",
+    redact_add_rect: "Add rectangle",
+    redact_preview_button: "Preview matches",
+    redact_preview_empty: "No matches yet — press Preview matches to search the file.",
+    compare_mode_label: "View mode",
+    compare_side_by_side: "Side-by-side",
+    compare_overlay: "Content overlay",
+    compare_sensitivity: "Sensitivity",
+    repair_no_options_note: "Repair has no options — it recovers what it can from the damaged file.",
+    scan_note: "Scans come from image files here — a hardware scanner (WIA/TWAIN) is not connected in this version.",
+    edit_add_heading: "Add to the page",
+    edit_kind_label: "What to add",
+    edit_text_label: "Text to add",
+    edit_add_item: "Add",
+    edit_clear_all: "Clear all added content",
+    edit_form_heading: "Fill in form fields",
+    edit_detect_fields: "Detect form fields",
+    sign_kind_label: "Signature type",
+    sign_type: "Type",
+    sign_draw: "Draw",
+    sign_upload: "Upload image",
+    sign_name_label: "Your name",
+    sign_font_label: "Handwriting font",
+    sign_color_label: "Signature colour",
+    sign_fields_heading: "Fields",
+    sign_add_field: "Add field",
+    sign_clear_pad: "Clear drawing",
+    sign_note: "A visible signature only — not a cryptographic digital signature.",
+    edit_note: "Edit only adds content — the original text is never changed.",
+    pos_page: "Page",
+    pos_x: "X position (mm)",
+    pos_y: "Y position (mm)",
+    pos_w: "Width (mm)",
+    pos_h: "Height (mm)",
+    edit_font_label: "Font",
+    edit_size_label: "Size (pt)",
+    edit_color_label: "Colour",
+    redact_need_work: "Type text to redact, turn on phone/email search, add a rectangle, or redact whole pages.",
+    edit_need_work: "Add text, an image, a shape or a drawing first — or fill in a form field.",
+    sign_need_work: "Type, draw or upload a signature first — or add a field.",
+    edit_kind_image: "Image",
+    edit_kind_rect: "Rectangle",
+    edit_kind_ellipse: "Ellipse",
+    edit_kind_line: "Line",
+    edit_kind_arrow: "Arrow",
+    edit_kind_freehand: "Freehand",
+    edit_kind_highlight: "Highlight",
+    edit_kind_whiteout: "White-out",
+    sign_field_fullname: "Full name",
+    sign_field_initials: "Initials",
+    sign_field_date: "Date",
+    sign_field_text: "Custom text",
 };
 
 const APP_AR: AppStrings = AppStrings {
@@ -3372,6 +3774,63 @@ const APP_AR: AppStrings = AppStrings {
     html_single_long: "صفحة طويلة واحدة (بدون فواصل صفحات)",
     html_need_input: "أدخل عنوان ويب أو اختر ملف HTML أو الصق HTML أولاً.",
     html_bad_url: "تعذّر تحميل عنوان الويب: {}",
+    redact_search_label: "النص المراد حجبه",
+    redact_match_case: "مطابقة حالة الأحرف",
+    redact_find_phone: "البحث عن أرقام الهواتف أيضاً",
+    redact_find_email: "البحث عن عناوين البريد الإلكتروني أيضاً",
+    redact_whole_page: "حجب صفحات كاملة",
+    redact_rect_heading: "ارسم مستطيلاً لحجبه",
+    redact_add_rect: "إضافة مستطيل",
+    redact_preview_button: "معاينة النتائج",
+    redact_preview_empty: "لا توجد نتائج بعد — اضغط معاينة النتائج للبحث في الملف.",
+    compare_mode_label: "وضع العرض",
+    compare_side_by_side: "جنباً إلى جنب",
+    compare_overlay: "تراكب المحتوى",
+    compare_sensitivity: "الحساسية",
+    repair_no_options_note: "الإصلاح بلا خيارات — يستعيد ما يمكن من الملف التالف.",
+    scan_note: "تأتي عمليات المسح هنا من ملفات صور — الماسحة الضوئية (WIA/TWAIN) غير متصلة في هذا الإصدار.",
+    edit_add_heading: "إضافة إلى الصفحة",
+    edit_kind_label: "ما الذي تريد إضافته",
+    edit_text_label: "النص المراد إضافته",
+    edit_add_item: "إضافة",
+    edit_clear_all: "مسح كل المحتوى المضاف",
+    edit_form_heading: "تعبئة حقول النموذج",
+    edit_detect_fields: "اكتشاف حقول النموذج",
+    sign_kind_label: "نوع التوقيع",
+    sign_type: "كتابة",
+    sign_draw: "رسم",
+    sign_upload: "رفع صورة",
+    sign_name_label: "اسمك",
+    sign_font_label: "خط اليد",
+    sign_color_label: "لون التوقيع",
+    sign_fields_heading: "حقول",
+    sign_add_field: "إضافة حقل",
+    sign_clear_pad: "مسح الرسم",
+    sign_note: "توقيع مرئي فقط — ليس توقيعاً رقمياً مشفراً.",
+    edit_note: "التحرير يضيف المحتوى فقط — لا يتم تغيير النص الأصلي أبداً.",
+    pos_page: "صفحة",
+    pos_x: "الموضع X (مم)",
+    pos_y: "الموضع Y (مم)",
+    pos_w: "العرض (مم)",
+    pos_h: "الارتفاع (مم)",
+    edit_font_label: "الخط",
+    edit_size_label: "الحجم (pt)",
+    edit_color_label: "اللون",
+    redact_need_work: "اكتب نصاً لحجبه، أو فعّل البحث عن الهواتف/البريد الإلكتروني، أو أضف مستطيلاً، أو احجب صفحات كاملة.",
+    edit_need_work: "أضف نصاً أو صورة أو شكلاً أو رسماً أولاً — أو املأ حقل نموذج.",
+    sign_need_work: "اكتب توقيعاً أو ارسمه أو ارفع صورة له أولاً — أو أضف حقلاً.",
+    edit_kind_image: "صورة",
+    edit_kind_rect: "مستطيل",
+    edit_kind_ellipse: "قطع ناقص",
+    edit_kind_line: "خط",
+    edit_kind_arrow: "سهم",
+    edit_kind_freehand: "رسم حر",
+    edit_kind_highlight: "تمييز",
+    edit_kind_whiteout: "تغطية بيضاء",
+    sign_field_fullname: "الاسم الكامل",
+    sign_field_initials: "الأحرف الأولى",
+    sign_field_date: "التاريخ",
+    sign_field_text: "نص مخصص",
 };
 
 const APP_DE: AppStrings = AppStrings {
@@ -3645,6 +4104,63 @@ const APP_DE: AppStrings = AppStrings {
     html_single_long: "Eine lange Seite (ohne Seitenumbrüche)",
     html_need_input: "Geben Sie zuerst eine Webadresse ein, wählen Sie eine HTML-Datei oder fügen Sie HTML ein.",
     html_bad_url: "Diese Webadresse konnte nicht geladen werden: {}",
+    redact_search_label: "Zu schwärzender Text",
+    redact_match_case: "Groß-/Kleinschreibung beachten",
+    redact_find_phone: "Auch Telefonnummern finden",
+    redact_find_email: "Auch E-Mail-Adressen finden",
+    redact_whole_page: "Ganze Seiten schwärzen",
+    redact_rect_heading: "Rechteck zum Schwärzen zeichnen",
+    redact_add_rect: "Rechteck hinzufügen",
+    redact_preview_button: "Treffer in der Vorschau anzeigen",
+    redact_preview_empty: "Noch keine Treffer — klicken Sie auf „Treffer in der Vorschau anzeigen“, um die Datei zu durchsuchen.",
+    compare_mode_label: "Ansichtsmodus",
+    compare_side_by_side: "Nebeneinander",
+    compare_overlay: "Inhaltsüberlagerung",
+    compare_sensitivity: "Empfindlichkeit",
+    repair_no_options_note: "Die Reparatur hat keine Optionen — sie stellt wieder her, was aus der beschädigten Datei möglich ist.",
+    scan_note: "Scans stammen hier aus Bilddateien — ein Hardware-Scanner (WIA/TWAIN) ist in dieser Version nicht angebunden.",
+    edit_add_heading: "Zur Seite hinzufügen",
+    edit_kind_label: "Was hinzugefügt wird",
+    edit_text_label: "Einzufügender Text",
+    edit_add_item: "Hinzufügen",
+    edit_clear_all: "Alle hinzugefügten Inhalte entfernen",
+    edit_form_heading: "Formularfelder ausfüllen",
+    edit_detect_fields: "Formularfelder erkennen",
+    sign_kind_label: "Signaturtyp",
+    sign_type: "Tippen",
+    sign_draw: "Zeichnen",
+    sign_upload: "Bild hochladen",
+    sign_name_label: "Ihr Name",
+    sign_font_label: "Handschrift-Schriftart",
+    sign_color_label: "Signaturfarbe",
+    sign_fields_heading: "Felder",
+    sign_add_field: "Feld hinzufügen",
+    sign_clear_pad: "Zeichnung löschen",
+    sign_note: "Nur eine sichtbare Unterschrift — keine kryptografische digitale Signatur.",
+    edit_note: "Bearbeiten fügt nur Inhalte hinzu — der Originaltext wird nie geändert.",
+    pos_page: "Seite",
+    pos_x: "X-Position (mm)",
+    pos_y: "Y-Position (mm)",
+    pos_w: "Breite (mm)",
+    pos_h: "Höhe (mm)",
+    edit_font_label: "Schriftart",
+    edit_size_label: "Größe (pt)",
+    edit_color_label: "Farbe",
+    redact_need_work: "Geben Sie zu schwärzenden Text ein, schalten Sie die Telefon-/E-Mail-Suche ein, fügen Sie ein Rechteck hinzu oder schwärzen Sie ganze Seiten.",
+    edit_need_work: "Fügen Sie zuerst Text, ein Bild, eine Form oder eine Zeichnung hinzu — oder füllen Sie ein Formularfeld aus.",
+    sign_need_work: "Geben Sie zuerst eine Unterschrift ein, zeichnen Sie eine oder laden Sie ein Bild hoch — oder fügen Sie ein Feld hinzu.",
+    edit_kind_image: "Bild",
+    edit_kind_rect: "Rechteck",
+    edit_kind_ellipse: "Ellipse",
+    edit_kind_line: "Linie",
+    edit_kind_arrow: "Pfeil",
+    edit_kind_freehand: "Freihand",
+    edit_kind_highlight: "Hervorhebung",
+    edit_kind_whiteout: "Weiß abdecken",
+    sign_field_fullname: "Vollständiger Name",
+    sign_field_initials: "Initialen",
+    sign_field_date: "Datum",
+    sign_field_text: "Freitext",
 };
 
 /// The app string table for a language.
@@ -4066,7 +4582,7 @@ mod tests {
     /// the registry it translates).
     #[test]
     fn registry_table_complete_for_all_tools() {
-        assert_eq!(crate::registry::TOOLS.len(), 34);
+        assert_eq!(crate::registry::TOOLS.len(), 38);
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 let text = tool_text(lang, tool.id)
@@ -4264,7 +4780,7 @@ mod tests {
     /// `job.rs` used before M11f.
     #[test]
     fn job_table_complete() {
-        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 69] {
+        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 85] {
             [
                 ("not_pdf", t.not_pdf),
                 ("unparseable", t.unparseable),
@@ -4365,6 +4881,22 @@ mod tests {
                 ("download_failed", t.download_failed),
                 ("pdfa_note", t.pdfa_note),
                 ("office_note", t.office_note),
+            ("redact_needs_one", t.redact_needs_one),
+            ("redact_needs_exactly_one", t.redact_needs_exactly_one),
+            ("compare_needs_two", t.compare_needs_two),
+            ("repair_needs_one", t.repair_needs_one),
+            ("repair_needs_exactly_one", t.repair_needs_exactly_one),
+            ("edit_needs_one", t.edit_needs_one),
+            ("edit_needs_exactly_one", t.edit_needs_exactly_one),
+            ("sign_needs_one", t.sign_needs_one),
+            ("sign_needs_exactly_one", t.sign_needs_exactly_one),
+            ("scan_needs_one", t.scan_needs_one),
+            ("redact_note", t.redact_note),
+            ("redact_painted_only_note", t.redact_painted_only_note),
+            ("compare_note", t.compare_note),
+            ("repair_note", t.repair_note),
+            ("edit_note", t.edit_note),
+            ("sign_note", t.sign_note),
             ]
         }
         for lang in ALL_LANGS {
@@ -4483,7 +5015,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 270] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 327] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -4764,6 +5296,63 @@ mod tests {
                 ("html_single_long", t.html_single_long),
                 ("html_need_input", t.html_need_input),
                 ("html_bad_url", t.html_bad_url),
+            ("redact_search_label", t.redact_search_label),
+            ("redact_match_case", t.redact_match_case),
+            ("redact_find_phone", t.redact_find_phone),
+            ("redact_find_email", t.redact_find_email),
+            ("redact_whole_page", t.redact_whole_page),
+            ("redact_rect_heading", t.redact_rect_heading),
+            ("redact_add_rect", t.redact_add_rect),
+            ("redact_preview_button", t.redact_preview_button),
+            ("redact_preview_empty", t.redact_preview_empty),
+            ("compare_mode_label", t.compare_mode_label),
+            ("compare_side_by_side", t.compare_side_by_side),
+            ("compare_overlay", t.compare_overlay),
+            ("compare_sensitivity", t.compare_sensitivity),
+            ("repair_no_options_note", t.repair_no_options_note),
+            ("scan_note", t.scan_note),
+            ("edit_add_heading", t.edit_add_heading),
+            ("edit_kind_label", t.edit_kind_label),
+            ("edit_text_label", t.edit_text_label),
+            ("edit_add_item", t.edit_add_item),
+            ("edit_clear_all", t.edit_clear_all),
+            ("edit_form_heading", t.edit_form_heading),
+            ("edit_detect_fields", t.edit_detect_fields),
+            ("sign_kind_label", t.sign_kind_label),
+            ("sign_type", t.sign_type),
+            ("sign_draw", t.sign_draw),
+            ("sign_upload", t.sign_upload),
+            ("sign_name_label", t.sign_name_label),
+            ("sign_font_label", t.sign_font_label),
+            ("sign_color_label", t.sign_color_label),
+            ("sign_fields_heading", t.sign_fields_heading),
+            ("sign_add_field", t.sign_add_field),
+            ("sign_clear_pad", t.sign_clear_pad),
+            ("sign_note", t.sign_note),
+            ("edit_note", t.edit_note),
+            ("pos_page", t.pos_page),
+            ("pos_x", t.pos_x),
+            ("pos_y", t.pos_y),
+            ("pos_w", t.pos_w),
+            ("pos_h", t.pos_h),
+            ("edit_font_label", t.edit_font_label),
+            ("edit_size_label", t.edit_size_label),
+            ("edit_color_label", t.edit_color_label),
+            ("redact_need_work", t.redact_need_work),
+            ("edit_need_work", t.edit_need_work),
+            ("sign_need_work", t.sign_need_work),
+            ("edit_kind_image", t.edit_kind_image),
+            ("edit_kind_rect", t.edit_kind_rect),
+            ("edit_kind_ellipse", t.edit_kind_ellipse),
+            ("edit_kind_line", t.edit_kind_line),
+            ("edit_kind_arrow", t.edit_kind_arrow),
+            ("edit_kind_freehand", t.edit_kind_freehand),
+            ("edit_kind_highlight", t.edit_kind_highlight),
+            ("edit_kind_whiteout", t.edit_kind_whiteout),
+            ("sign_field_fullname", t.sign_field_fullname),
+            ("sign_field_initials", t.sign_field_initials),
+            ("sign_field_date", t.sign_field_date),
+            ("sign_field_text", t.sign_field_text),
             ]
         }
         for lang in ALL_LANGS {
@@ -4866,7 +5455,7 @@ mod tests {
         // `osd`), the number-only `180°`, the standard name
         // `AES-128`, the unit suffix ` dpi`, and (German only)
         // the `%` suffix.
-        let identical_in_all: [&str; 7] = [
+        let identical_in_all: [&str; 8] = [
             "method_text_vote",
             "method_osd",
             "rotate_180",
@@ -4874,6 +5463,7 @@ mod tests {
             "dpi_suffix",
             "images_size_a4",
             "images_size_letter",
+            "edit_kind_ellipse",
         ];
         for lang in [Language::Arabic, Language::German] {
             let other = app_strings(lang);

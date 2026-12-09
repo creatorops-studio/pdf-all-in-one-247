@@ -42,6 +42,7 @@ pub mod create;
 pub mod document;
 pub mod error;
 pub mod export;
+pub mod m21;
 pub mod ocr;
 pub mod office;
 pub mod organize;
@@ -110,6 +111,19 @@ pub use stamp::{
     WatermarkOutcome, WatermarkPosition, WatermarkScope, base_font_from_name, crop_check,
     crop_pdf, header_footer_pdf, page_numbers_pdf, parse_hex_color, watermark_pdf,
 };
+
+/// M21 public API: Redact (T-SEC-11), Compare (T-VEW-02), Repair
+/// (T-CMP-13), Edit (T-EDT-01) and Sign (T-EDT-07). Scan to PDF
+/// (T-C2P-35) reuses the M18 Images-to-PDF engine, so it has no
+/// engine entry of its own here.
+pub use m21::{
+    CompareChangeKind, CompareMode, CompareOptions, CompareOutcome, EditItem, EditOptions,
+    EditOutcome, MM_TO_PT, PageChange, RedactKind, RedactMatch, RedactOptions, RedactOutcome,
+    RedactRect, RepairOutcome, SignField, SignFieldKind, SignOptions, SignOutcome, SignatureFont,
+    SignatureKind, SignaturePlacement, compare_pdfs, edit_pdf, find_redact_matches,
+    list_form_fields, parse_hex_color_m21, redact_pdf, repair_pdf, sign_pdf,
+};
+pub use render::{TextChar, page_text_chars};
 
 /// M20 public API: Office conversion via LibreOffice headless
 /// (T-CFP-07/08/16, T-C2P-01/02/03, T-C2P-34) and PDF/A (T-CMP-08).

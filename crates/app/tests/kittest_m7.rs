@@ -288,7 +288,15 @@ fn split_runs_in_m8() {
     harness.step();
     harness.state_mut().open_tool("T-ORG-02");
     harness.state_mut().add_paths("T-ORG-02", vec![pdf]);
-    harness.step();
+    // M21: wait for the Split panel state to become valid first.
+    // The default range (1, n) is only applied once the metadata
+    // worker reports the page count, so calling start_run after a
+    // single step flakes under parallel load (split_error is still
+    // "no ranges" when the worker is slow).
+    let ready = step_until(&mut harness, Duration::from_secs(30), |app| {
+        app.options_ready_for_test("T-ORG-02").is_none()
+    });
+    assert!(ready, "split panel did not become ready");
 
     assert!(harness.state_mut().start_run(), "Split must start in M8");
     let done = step_until(&mut harness, Duration::from_secs(60), |app| {

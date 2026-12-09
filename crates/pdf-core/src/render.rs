@@ -450,3 +450,76 @@ pub(crate) fn page_text_char_angles(
     }
     Ok(out)
 }
+
+/// One Unicode character on a page with its tight bounding box in
+/// PDF points (M21, Redact): origin bottom-left, as PDFium reports
+/// it for the page's unrotated coordinate space. `None` characters
+/// (no Unicode mapping) are skipped by the caller-facing helper —
+/// see [`page_text_chars`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextChar {
+    /// The character PDFium reports.
+    pub ch: char,
+    /// Tight bounding box, points, bottom-left origin.
+    pub left: f32,
+    /// Tight bounding box, points, bottom-left origin.
+    pub bottom: f32,
+    /// Tight bounding box, points, bottom-left origin.
+    pub right: f32,
+    /// Tight bounding box, points, bottom-left origin.
+    pub top: f32,
+}
+
+/// The Unicode text of one page together with one [`TextChar`] per
+/// character, in document order (M21, Redact).
+///
+/// The text is built from exactly the characters returned here, so
+/// a character index into the string is the same index into the
+/// bounds list — the caller can map a text match to its rectangle
+/// without re-aligning two different text sources. Characters with
+/// no Unicode mapping are omitted from both.
+///
+/// `page_index` is 0-based. Fails when the PDFium library is missing,
+/// the file cannot be loaded, or the page does not exist.
+pub fn page_text_chars(pdf: &Path, page_index: u32) -> Result<(String, Vec<TextChar>)> {
+    let gateway = pdfium_gateway()?;
+    let pdfium = gateway.lock().map_err(|_| {
+        PdfCoreError::Engine("PDFium gateway lock was poisoned".to_string())
+    })?;
+    let document = pdfium
+        .load_pdf_from_file(pdf, None)
+        .map_err(map_load_error)?;
+    let count = document.pages().len();
+    if page_index as i32 >= count {
+        return Err(PdfCoreError::PageOutOfRange(
+            page_index as usize,
+            count as usize,
+        ));
+    }
+    let page = document
+        .pages()
+        .get(page_index as i32)
+        .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
+    let text = page
+        .text()
+        .map_err(|e| PdfCoreError::Engine(format!("{:?}", e)))?;
+    let mut out_text = String::new();
+    let mut out_chars = Vec::new();
+    for ch in text.chars().iter() {
+        let Some(c) = ch.unicode_char() else {
+            continue;
+        };
+        let Ok(rect) = ch.tight_bounds() else {
+            continue;
+        };
+        out_text.push(c);
+        out_chars.push(TextChar {
+            ch: c,
+            left: rect.left().value,
+            bottom: rect.bottom().value,
+            right: rect.right().value,
+            top: rect.top().value,
+        });
+    }
+    Ok((out_text, out_chars))
+}
