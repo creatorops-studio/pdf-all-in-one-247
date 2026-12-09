@@ -313,7 +313,7 @@ pub fn strings(lang: Language) -> &'static Strings {
 
 /// Localised display name + one-line for a tool.
 ///
-/// M11f: every registry tool is localised (all 22), not just the six
+/// M11f: every registry tool is localised (all 28), not just the six
 /// Most Popular ones of the spike. Returns `None` for an unknown id;
 /// callers fall back to the registry's English name/one-line.
 pub fn tool_display(lang: Language, tool_id: &str) -> Option<(&'static str, &'static str)> {
@@ -322,7 +322,7 @@ pub fn tool_display(lang: Language, tool_id: &str) -> Option<(&'static str, &'st
 
 /// Localised Run-button label for a tool page.
 ///
-/// M11f: every registry tool is localised (all 22). Returns `None`
+/// M11f: every registry tool is localised (all 28). Returns `None`
 /// for an unknown id; callers fall back to the registry's English
 /// `run_label`.
 pub fn run_label(lang: Language, tool_id: &str) -> Option<&'static str> {
@@ -482,15 +482,15 @@ pub struct ToolText {
     pub run_label: &'static str,
 }
 
-/// Localised registry strings: all 22 tools plus the palette
+/// Localised registry strings: all 28 tools plus the palette
 /// headings that are not already in [`Strings`]. Category names
 /// reuse `Strings.categories` (same order as
 /// `registry::CATEGORIES`) and the "Most Popular" heading reuses
 /// `Strings.popular_heading`, so they are not duplicated here.
 pub struct RegistryStrings {
-    /// (tool id, localised text) for all 22 registry tools, in
+    /// (tool id, localised text) for all 28 registry tools, in
     /// registry order.
-    pub tools: [(&'static str, ToolText); 22],
+    pub tools: [(&'static str, ToolText); 28],
     /// "to PDF" direction heading (ui-spec §3.2).
     pub heading_to_pdf: &'static str,
     /// "from PDF" direction heading (ui-spec §3.2).
@@ -701,6 +701,60 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 run_label: "Convert to SVG",
             },
         ),
+        (
+            "T-EDT-04",
+            ToolText {
+                name: "Watermark PDF",
+                one_line: "Stamp text or an image across the pages of a PDF.",
+                task_sentence: "Add a watermark to a PDF",
+                run_label: "Add Watermark",
+            },
+        ),
+        (
+            "T-ORG-25",
+            ToolText {
+                name: "Page Numbers",
+                one_line: "Stamp page numbers onto the pages of a PDF.",
+                task_sentence: "Add page numbers to a PDF",
+                run_label: "Add Page Numbers",
+            },
+        ),
+        (
+            "T-ORG-06",
+            ToolText {
+                name: "Delete Pages",
+                one_line: "Remove chosen pages from a PDF and keep the rest.",
+                task_sentence: "Delete pages from a PDF",
+                run_label: "Delete Pages",
+            },
+        ),
+        (
+            "T-ORG-05",
+            ToolText {
+                name: "Extract Pages",
+                one_line: "Save selected pages of a PDF as new files.",
+                task_sentence: "Extract pages from a PDF",
+                run_label: "Extract Pages",
+            },
+        ),
+        (
+            "T-EDT-03",
+            ToolText {
+                name: "Crop PDF",
+                one_line: "Trim the margins of a PDF's pages.",
+                task_sentence: "Crop the margins of a PDF",
+                run_label: "Crop PDF",
+            },
+        ),
+        (
+            "T-EDT-06",
+            ToolText {
+                name: "Header & Footer",
+                one_line: "Add repeated header and footer text to the pages of a PDF.",
+                task_sentence: "Add a header and footer to a PDF",
+                run_label: "Add Header & Footer",
+            },
+        ),
     ],
     heading_to_pdf: "to PDF",
     heading_from_pdf: "from PDF",
@@ -906,6 +960,60 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 one_line: "احفظ كل صفحة من ملف PDF كرسم متجهي قابل للتوسيع.",
                 task_sentence: "احفظ صفحات PDF كرسوم SVG",
                 run_label: "التحويل إلى SVG",
+            },
+        ),
+        (
+            "T-EDT-04",
+            ToolText {
+                name: "علامة مائية",
+                one_line: "اختم نصًا أو صورة على صفحات ملف PDF.",
+                task_sentence: "أضف علامة مائية إلى ملف PDF",
+                run_label: "أضف علامة مائية",
+            },
+        ),
+        (
+            "T-ORG-25",
+            ToolText {
+                name: "أرقام الصفحات",
+                one_line: "اختم أرقام الصفحات على صفحات ملف PDF.",
+                task_sentence: "أضف أرقام الصفحات إلى ملف PDF",
+                run_label: "أضف أرقام الصفحات",
+            },
+        ),
+        (
+            "T-ORG-06",
+            ToolText {
+                name: "حذف الصفحات",
+                one_line: "احذف الصفحات المختارة من ملف PDF واحتفظ بالباقي.",
+                task_sentence: "احذف صفحات من ملف PDF",
+                run_label: "احذف الصفحات",
+            },
+        ),
+        (
+            "T-ORG-05",
+            ToolText {
+                name: "استخراج الصفحات",
+                one_line: "احفظ الصفحات المحددة من ملف PDF كملفات جديدة.",
+                task_sentence: "استخرج صفحات من ملف PDF",
+                run_label: "استخرج الصفحات",
+            },
+        ),
+        (
+            "T-EDT-03",
+            ToolText {
+                name: "قصّ PDF",
+                one_line: "قلّم هوامش صفحات ملف PDF.",
+                task_sentence: "قصّ هوامش ملف PDF",
+                run_label: "قصّ PDF",
+            },
+        ),
+        (
+            "T-EDT-06",
+            ToolText {
+                name: "الترويسة والتذييل",
+                one_line: "أضف نص ترويسة وتذييل مكررًا إلى صفحات ملف PDF.",
+                task_sentence: "أضف ترويسة وتذييلًا إلى ملف PDF",
+                run_label: "أضف الترويسة والتذييل",
             },
         ),
     ],
@@ -1115,6 +1223,60 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 run_label: "In SVG umwandeln",
             },
         ),
+        (
+            "T-EDT-04",
+            ToolText {
+                name: "Wasserzeichen",
+                one_line: "Stempeln Sie Text oder ein Bild auf die Seiten einer PDF-Datei.",
+                task_sentence: "Wasserzeichen zu einer PDF-Datei hinzufügen",
+                run_label: "Wasserzeichen hinzufügen",
+            },
+        ),
+        (
+            "T-ORG-25",
+            ToolText {
+                name: "Seitenzahlen",
+                one_line: "Stempeln Sie Seitenzahlen auf die Seiten einer PDF-Datei.",
+                task_sentence: "Seitenzahlen zu einer PDF-Datei hinzufügen",
+                run_label: "Seitenzahlen hinzufügen",
+            },
+        ),
+        (
+            "T-ORG-06",
+            ToolText {
+                name: "Seiten löschen",
+                one_line: "Entfernen Sie ausgewählte Seiten aus einer PDF-Datei und behalten Sie den Rest.",
+                task_sentence: "Seiten aus einer PDF-Datei löschen",
+                run_label: "Seiten löschen",
+            },
+        ),
+        (
+            "T-ORG-05",
+            ToolText {
+                name: "Seiten extrahieren",
+                one_line: "Speichern Sie ausgewählte Seiten einer PDF-Datei als neue Dateien.",
+                task_sentence: "Seiten aus einer PDF-Datei extrahieren",
+                run_label: "Seiten extrahieren",
+            },
+        ),
+        (
+            "T-EDT-03",
+            ToolText {
+                name: "PDF zuschneiden",
+                one_line: "Schneiden Sie die Ränder der Seiten einer PDF-Datei zu.",
+                task_sentence: "Ränder einer PDF-Datei zuschneiden",
+                run_label: "PDF zuschneiden",
+            },
+        ),
+        (
+            "T-EDT-06",
+            ToolText {
+                name: "Kopf- und Fußzeile",
+                one_line: "Fügen Sie den Seiten einer PDF-Datei wiederholten Kopf- und Fußzeilentext hinzu.",
+                task_sentence: "Kopf- und Fußzeile zu einer PDF-Datei hinzufügen",
+                run_label: "Kopf- & Fußzeile hinzufügen",
+            },
+        ),
     ],
     heading_to_pdf: "in PDF",
     heading_from_pdf: "aus PDF",
@@ -1294,6 +1456,30 @@ pub struct JobStrings {
     pub split_needs_one: &'static str,
     /// `Split needs exactly one input file.`
     pub split_needs_exactly_one: &'static str,
+    /// M19 — `Watermark needs one input file.`
+    pub watermark_needs_one: &'static str,
+    /// M19 — `Watermark needs exactly one input file.`
+    pub watermark_needs_exactly_one: &'static str,
+    /// M19 — `Page Numbers needs one input file.`
+    pub pagenumbers_needs_one: &'static str,
+    /// M19 — `Page Numbers needs exactly one input file.`
+    pub pagenumbers_needs_exactly_one: &'static str,
+    /// M19 — `Delete Pages needs one input file.`
+    pub delete_needs_one: &'static str,
+    /// M19 — `Delete Pages needs exactly one input file.`
+    pub delete_needs_exactly_one: &'static str,
+    /// M19 — `Extract Pages needs one input file.`
+    pub extract_needs_one: &'static str,
+    /// M19 — `Extract Pages needs exactly one input file.`
+    pub extract_needs_exactly_one: &'static str,
+    /// M19 — `Crop needs one input file.`
+    pub crop_needs_one: &'static str,
+    /// M19 — `Crop needs exactly one input file.`
+    pub crop_needs_exactly_one: &'static str,
+    /// M19 — `Header & Footer needs one input file.`
+    pub headerfooter_needs_one: &'static str,
+    /// M19 — `Header & Footer needs exactly one input file.`
+    pub headerfooter_needs_exactly_one: &'static str,
     /// Note: `{} could not be converted ({}).`
     /// (`{}` = file name, `{}` = engine reason, untranslated)
     pub image_convert_failed: &'static str,
@@ -1349,6 +1535,18 @@ const JOB_EN: JobStrings = JobStrings {
     enter_unlock_password: "Enter the current password to unlock this file.",
     split_needs_one: "Split needs one input file.",
     split_needs_exactly_one: "Split needs exactly one input file.",
+    watermark_needs_one: "Watermark needs one input file.",
+    watermark_needs_exactly_one: "Watermark needs exactly one input file.",
+    pagenumbers_needs_one: "Page Numbers needs one input file.",
+    pagenumbers_needs_exactly_one: "Page Numbers needs exactly one input file.",
+    delete_needs_one: "Delete Pages needs one input file.",
+    delete_needs_exactly_one: "Delete Pages needs exactly one input file.",
+    extract_needs_one: "Extract Pages needs one input file.",
+    extract_needs_exactly_one: "Extract Pages needs exactly one input file.",
+    crop_needs_one: "Crop needs one input file.",
+    crop_needs_exactly_one: "Crop needs exactly one input file.",
+    headerfooter_needs_one: "Header & Footer needs one input file.",
+    headerfooter_needs_exactly_one: "Header & Footer needs exactly one input file.",
     image_convert_failed: "{} could not be converted ({}).",
     compress_note: "Compressed from {} bytes to {} bytes ({}% smaller).",
     ocr_none_needed: "No page needed recognition — every page already has text.",
@@ -1393,6 +1591,18 @@ const JOB_AR: JobStrings = JobStrings {
     enter_unlock_password: "أدخل كلمة المرور الحالية لإلغاء قفل هذا الملف.",
     split_needs_one: "التقسيم يحتاج إلى ملف إدخال واحد.",
     split_needs_exactly_one: "التقسيم يحتاج إلى ملف إدخال واحد بالضبط.",
+    watermark_needs_one: "العلامة المائية تحتاج إلى ملف إدخال واحد.",
+    watermark_needs_exactly_one: "العلامة المائية تحتاج إلى ملف إدخال واحد بالضبط.",
+    pagenumbers_needs_one: "ترقيم الصفحات يحتاج إلى ملف إدخال واحد.",
+    pagenumbers_needs_exactly_one: "ترقيم الصفحات يحتاج إلى ملف إدخال واحد بالضبط.",
+    delete_needs_one: "حذف الصفحات يحتاج إلى ملف إدخال واحد.",
+    delete_needs_exactly_one: "حذف الصفحات يحتاج إلى ملف إدخال واحد بالضبط.",
+    extract_needs_one: "استخراج الصفحات يحتاج إلى ملف إدخال واحد.",
+    extract_needs_exactly_one: "استخراج الصفحات يحتاج إلى ملف إدخال واحد بالضبط.",
+    crop_needs_one: "القص يحتاج إلى ملف إدخال واحد.",
+    crop_needs_exactly_one: "القص يحتاج إلى ملف إدخال واحد بالضبط.",
+    headerfooter_needs_one: "الترويسة والتذييل تحتاج إلى ملف إدخال واحد.",
+    headerfooter_needs_exactly_one: "الترويسة والتذييل تحتاج إلى ملف إدخال واحد بالضبط.",
     image_convert_failed: "تعذّر تحويل \"{}\" ({}).",
     compress_note: "تم الضغط من {} بايت إلى {} بايت (أصغر بنسبة {}٪).",
     ocr_none_needed: "لا صفحة تحتاج إلى تعرف — كل صفحة تحتوي على نص بالفعل.",
@@ -1437,6 +1647,18 @@ const JOB_DE: JobStrings = JobStrings {
     enter_unlock_password: "Geben Sie das aktuelle Passwort ein, um diese Datei zu entsperren.",
     split_needs_one: "Aufteilen benötigt eine Eingabedatei.",
     split_needs_exactly_one: "Aufteilen benötigt genau eine Eingabedatei.",
+    watermark_needs_one: "Das Wasserzeichen benötigt eine Eingabedatei.",
+    watermark_needs_exactly_one: "Das Wasserzeichen benötigt genau eine Eingabedatei.",
+    pagenumbers_needs_one: "Seitenzahlen benötigen eine Eingabedatei.",
+    pagenumbers_needs_exactly_one: "Seitenzahlen benötigen genau eine Eingabedatei.",
+    delete_needs_one: "Seiten löschen benötigt eine Eingabedatei.",
+    delete_needs_exactly_one: "Seiten löschen benötigt genau eine Eingabedatei.",
+    extract_needs_one: "Seiten extrahieren benötigt eine Eingabedatei.",
+    extract_needs_exactly_one: "Seiten extrahieren benötigt genau eine Eingabedatei.",
+    crop_needs_one: "Zuschneiden benötigt eine Eingabedatei.",
+    crop_needs_exactly_one: "Zuschneiden benötigt genau eine Eingabedatei.",
+    headerfooter_needs_one: "Kopf- und Fußzeile benötigt eine Eingabedatei.",
+    headerfooter_needs_exactly_one: "Kopf- und Fußzeile benötigt genau eine Eingabedatei.",
     image_convert_failed: "\"{}\" konnte nicht umgewandelt werden ({}).",
     compress_note: "Von {} Byte auf {} Byte komprimiert ({} % kleiner).",
     ocr_none_needed: "Keine Seite musste erkannt werden — jede Seite enthält bereits Text.",
@@ -2076,6 +2298,160 @@ pub struct AppStrings {
     pub protect_allow_accessibility: &'static str,
     /// M18 — Protect panel: `Allow assembling (insert, rotate, delete pages)`
     pub protect_allow_assemble: &'static str,
+    /// M19 — `Font:`
+    pub font_label: &'static str,
+    /// M19 — `Font size:`
+    pub font_size_label: &'static str,
+    /// M19 — `Small`
+    pub size_small: &'static str,
+    /// M19 — `Medium`
+    pub size_medium: &'static str,
+    /// M19 — `Large`
+    pub size_large: &'static str,
+    /// M19 — `Text colour:`
+    pub text_color_label: &'static str,
+    /// M19 — `Background colour:`
+    pub bg_color_label: &'static str,
+    /// M19 — `No background`
+    pub bg_none: &'static str,
+    /// M19 — `Text shadow`
+    pub text_shadow: &'static str,
+    /// M19 — `Opacity:`
+    pub opacity_label: &'static str,
+    /// M19 — `Top`
+    pub pos_top: &'static str,
+    /// M19 — `Bottom`
+    pub pos_bottom: &'static str,
+    /// M19 — `Left`
+    pub pos_left: &'static str,
+    /// M19 — `Centre`
+    pub pos_center: &'static str,
+    /// M19 — `Right`
+    pub pos_right: &'static str,
+    /// M19 — `Pages (empty = all pages):`
+    pub pages_optional_label: &'static str,
+    /// M19 — `Pages (for example 1-3, 5):`
+    pub pages_required_label: &'static str,
+    /// M19 — `Watermark type:`
+    pub watermark_kind_label: &'static str,
+    /// M19 — `Text watermark`
+    pub watermark_kind_text: &'static str,
+    /// M19 — `Image watermark`
+    pub watermark_kind_image: &'static str,
+    /// M19 — `Watermark text:`
+    pub watermark_text_label: &'static str,
+    /// M19 — `Watermark image:`
+    pub watermark_image_label: &'static str,
+    /// M19 — `Choose image…`
+    pub watermark_choose_image: &'static str,
+    /// M19 — `No image chosen yet.`
+    pub watermark_no_image: &'static str,
+    /// M19 — `Transparency:`
+    pub watermark_transparency_label: &'static str,
+    /// M19 — `No transparency`
+    pub watermark_transparency_none: &'static str,
+    /// M19 — `Custom`
+    pub watermark_transparency_custom: &'static str,
+    /// M19 — `Position:`
+    pub watermark_position_label: &'static str,
+    /// M19 — `Mosaic (repeat across the page)`
+    pub watermark_position_mosaic: &'static str,
+    /// M19 — `Rotation:`
+    pub watermark_rotation_label: &'static str,
+    /// M19 — `Layer:`
+    pub watermark_layer_label: &'static str,
+    /// M19 — `Over the page content`
+    pub watermark_layer_over: &'static str,
+    /// M19 — `Below the page content`
+    pub watermark_layer_under: &'static str,
+    /// M19 — `All pages`
+    pub watermark_scope_all: &'static str,
+    /// M19 — `Page range:`
+    pub watermark_scope_pages: &'static str,
+    /// M19 — `First page only`
+    pub watermark_scope_first: &'static str,
+    /// M19 — `All pages except the first`
+    pub watermark_scope_all_but_first: &'static str,
+    /// M19 — `Type the watermark text first.`
+    pub watermark_need_text: &'static str,
+    /// M19 — `Choose a watermark image first.`
+    pub watermark_need_image: &'static str,
+    /// M19 — `Pages:`
+    pub pagenum_mode_label: &'static str,
+    /// M19 — `Single page`
+    pub pagenum_single: &'static str,
+    /// M19 — `Facing pages`
+    pub pagenum_facing: &'static str,
+    /// M19 — `First page is a cover (do not number it)`
+    pub pagenum_cover: &'static str,
+    /// M19 — `Margin:`
+    pub pagenum_margin_label: &'static str,
+    /// M19 — `Small`
+    pub pagenum_margin_small: &'static str,
+    /// M19 — `Recommended`
+    pub pagenum_margin_recommended: &'static str,
+    /// M19 — `Big`
+    pub pagenum_margin_big: &'static str,
+    /// M19 — `First number:`
+    pub pagenum_start_label: &'static str,
+    /// M19 — `Number format:`
+    pub pagenum_format_label: &'static str,
+    /// M19 — `Only the number`
+    pub pagenum_format_digits: &'static str,
+    /// M19 — `Page {n}`
+    pub pagenum_format_page_n: &'static str,
+    /// M19 — `Page {n} of {p}`
+    pub pagenum_format_page_n_of_p: &'static str,
+    /// M19 — `Custom`
+    pub pagenum_format_custom: &'static str,
+    /// M19 — `Custom text (use {n} for the page number, {p} for the total):`
+    pub pagenum_custom_label: &'static str,
+    /// M19 — `Type the custom number text first.`
+    pub pagenum_need_custom: &'static str,
+    /// M19 — `The first number must be a whole number.`
+    pub pagenum_bad_start: &'static str,
+    /// M19 — `Choose the pages to delete first.`
+    pub delete_no_pages: &'static str,
+    /// M19 — `Deleting every page would leave an empty document.`
+    pub delete_all_pages: &'static str,
+    /// M19 — `Output:`
+    pub extract_mode_label: &'static str,
+    /// M19 — `One file with all selected pages`
+    pub extract_mode_one: &'static str,
+    /// M19 — `One file per page`
+    pub extract_mode_per_page: &'static str,
+    /// M19 — `Choose the pages to extract first.`
+    pub extract_no_pages: &'static str,
+    /// M19 — `Top margin (mm):`
+    pub crop_top_label: &'static str,
+    /// M19 — `Bottom margin (mm):`
+    pub crop_bottom_label: &'static str,
+    /// M19 — `Left margin (mm):`
+    pub crop_left_label: &'static str,
+    /// M19 — `Right margin (mm):`
+    pub crop_right_label: &'static str,
+    /// M19 — `The same crop is applied to every selected page.`
+    pub crop_same_note: &'static str,
+    /// M19 — `Margins must be numbers 0 or larger.`
+    pub crop_bad_margin: &'static str,
+    /// M19 — `Header text:`
+    pub header_label: &'static str,
+    /// M19 — `Footer text:`
+    pub footer_label: &'static str,
+    /// M19 — `Header position:`
+    pub header_pos_label: &'static str,
+    /// M19 — `Footer position:`
+    pub footer_pos_label: &'static str,
+    /// M19 — `Margin from the edge (mm):`
+    pub header_footer_margin_label: &'static str,
+    /// M19 — `Different first page (no header or footer on page 1)`
+    pub header_footer_different_first: &'static str,
+    /// M19 — `Type a header or footer text first.`
+    pub header_footer_need_text: &'static str,
+    /// M19 — `The margin must be a number 0 or larger.`
+    pub header_footer_bad_margin: &'static str,
+    /// M19 — `That colour is not a #RRGGBB colour.`
+    pub bad_color: &'static str,
 }
 
 const APP_EN: AppStrings = AppStrings {
@@ -2233,6 +2609,83 @@ const APP_EN: AppStrings = AppStrings {
     protect_allow_fill: "Allow filling in forms",
     protect_allow_accessibility: "Allow text extraction for accessibility",
     protect_allow_assemble: "Allow assembling (insert, rotate, delete pages)",
+    font_label: "Font:",
+    font_size_label: "Font size:",
+    size_small: "Small",
+    size_medium: "Medium",
+    size_large: "Large",
+    text_color_label: "Text colour:",
+    bg_color_label: "Background colour:",
+    bg_none: "No background",
+    text_shadow: "Text shadow",
+    opacity_label: "Opacity:",
+    pos_top: "Top",
+    pos_bottom: "Bottom",
+    pos_left: "Left",
+    pos_center: "Centre",
+    pos_right: "Right",
+    pages_optional_label: "Pages (empty = all pages):",
+    pages_required_label: "Pages (for example 1-3, 5):",
+    watermark_kind_label: "Watermark type:",
+    watermark_kind_text: "Text watermark",
+    watermark_kind_image: "Image watermark",
+    watermark_text_label: "Watermark text:",
+    watermark_image_label: "Watermark image:",
+    watermark_choose_image: "Choose image…",
+    watermark_no_image: "No image chosen yet.",
+    watermark_transparency_label: "Transparency:",
+    watermark_transparency_none: "No transparency",
+    watermark_transparency_custom: "Custom",
+    watermark_position_label: "Position:",
+    watermark_position_mosaic: "Mosaic (repeat across the page)",
+    watermark_rotation_label: "Rotation:",
+    watermark_layer_label: "Layer:",
+    watermark_layer_over: "Over the page content",
+    watermark_layer_under: "Below the page content",
+    watermark_scope_all: "All pages",
+    watermark_scope_pages: "Page range:",
+    watermark_scope_first: "First page only",
+    watermark_scope_all_but_first: "All pages except the first",
+    watermark_need_text: "Type the watermark text first.",
+    watermark_need_image: "Choose a watermark image first.",
+    pagenum_mode_label: "Pages:",
+    pagenum_single: "Single page",
+    pagenum_facing: "Facing pages",
+    pagenum_cover: "First page is a cover (do not number it)",
+    pagenum_margin_label: "Margin:",
+    pagenum_margin_small: "Small",
+    pagenum_margin_recommended: "Recommended",
+    pagenum_margin_big: "Big",
+    pagenum_start_label: "First number:",
+    pagenum_format_label: "Number format:",
+    pagenum_format_digits: "Only the number",
+    pagenum_format_page_n: "Page {n}",
+    pagenum_format_page_n_of_p: "Page {n} of {p}",
+    pagenum_format_custom: "Custom",
+    pagenum_custom_label: "Custom text (use {n} for the page number, {p} for the total):",
+    pagenum_need_custom: "Type the custom number text first.",
+    pagenum_bad_start: "The first number must be a whole number.",
+    delete_no_pages: "Choose the pages to delete first.",
+    delete_all_pages: "Deleting every page would leave an empty document.",
+    extract_mode_label: "Output:",
+    extract_mode_one: "One file with all selected pages",
+    extract_mode_per_page: "One file per page",
+    extract_no_pages: "Choose the pages to extract first.",
+    crop_top_label: "Top margin (mm):",
+    crop_bottom_label: "Bottom margin (mm):",
+    crop_left_label: "Left margin (mm):",
+    crop_right_label: "Right margin (mm):",
+    crop_same_note: "The same crop is applied to every selected page.",
+    crop_bad_margin: "Margins must be numbers 0 or larger.",
+    header_label: "Header text:",
+    footer_label: "Footer text:",
+    header_pos_label: "Header position:",
+    footer_pos_label: "Footer position:",
+    header_footer_margin_label: "Margin from the edge (mm):",
+    header_footer_different_first: "Different first page (no header or footer on page 1)",
+    header_footer_need_text: "Type a header or footer text first.",
+    header_footer_bad_margin: "The margin must be a number 0 or larger.",
+    bad_color: "That colour is not a #RRGGBB colour.",
 };
 
 const APP_AR: AppStrings = AppStrings {
@@ -2390,6 +2843,83 @@ const APP_AR: AppStrings = AppStrings {
     protect_allow_fill: "السماح بتعبئة النماذج",
     protect_allow_accessibility: "السماح باستخراج النص لذوي الاحتياجات الخاصة",
     protect_allow_assemble: "السماح بالتجميع (إدراج الصفحات وتدويرها وحذفها)",
+    font_label: "الخط:",
+    font_size_label: "حجم الخط:",
+    size_small: "صغير",
+    size_medium: "متوسط",
+    size_large: "كبير",
+    text_color_label: "لون النص:",
+    bg_color_label: "لون الخلفية:",
+    bg_none: "بدون خلفية",
+    text_shadow: "ظل النص",
+    opacity_label: "التعتيم:",
+    pos_top: "أعلى",
+    pos_bottom: "أسفل",
+    pos_left: "يسار",
+    pos_center: "وسط",
+    pos_right: "يمين",
+    pages_optional_label: "الصفحات (فارغ = كل الصفحات):",
+    pages_required_label: "الصفحات (مثال: 1-3، 5):",
+    watermark_kind_label: "نوع العلامة المائية:",
+    watermark_kind_text: "علامة نصية",
+    watermark_kind_image: "علامة بصورة",
+    watermark_text_label: "نص العلامة المائية:",
+    watermark_image_label: "صورة العلامة المائية:",
+    watermark_choose_image: "اختر صورة…",
+    watermark_no_image: "لم يتم اختيار صورة بعد.",
+    watermark_transparency_label: "الشفافية:",
+    watermark_transparency_none: "بدون شفافية",
+    watermark_transparency_custom: "مخصص",
+    watermark_position_label: "الموضع:",
+    watermark_position_mosaic: "فسيفساء (تكرار عبر الصفحة)",
+    watermark_rotation_label: "التدوير:",
+    watermark_layer_label: "الطبقة:",
+    watermark_layer_over: "فوق محتوى الصفحة",
+    watermark_layer_under: "تحت محتوى الصفحة",
+    watermark_scope_all: "كل الصفحات",
+    watermark_scope_pages: "نطاق الصفحات:",
+    watermark_scope_first: "الصفحة الأولى فقط",
+    watermark_scope_all_but_first: "كل الصفحات ما عدا الأولى",
+    watermark_need_text: "اكتب نص العلامة المائية أولاً.",
+    watermark_need_image: "اختر صورة العلامة المائية أولاً.",
+    pagenum_mode_label: "الصفحات:",
+    pagenum_single: "صفحة مفردة",
+    pagenum_facing: "صفحات متقابلة",
+    pagenum_cover: "الصفحة الأولى غلاف (لا ترقّمها)",
+    pagenum_margin_label: "الهامش:",
+    pagenum_margin_small: "صغير",
+    pagenum_margin_recommended: "موصى به",
+    pagenum_margin_big: "كبير",
+    pagenum_start_label: "الرقم الأول:",
+    pagenum_format_label: "تنسيق الرقم:",
+    pagenum_format_digits: "الرقم فقط",
+    pagenum_format_page_n: "صفحة {n}",
+    pagenum_format_page_n_of_p: "صفحة {n} من {p}",
+    pagenum_format_custom: "مخصص",
+    pagenum_custom_label: "نص مخصص (استخدم {n} لرقم الصفحة و{p} للمجموع):",
+    pagenum_need_custom: "اكتب نص الترقيم المخصص أولاً.",
+    pagenum_bad_start: "يجب أن يكون الرقم الأول عددًا صحيحًا.",
+    delete_no_pages: "اختر الصفحات المراد حذفها أولاً.",
+    delete_all_pages: "حذف كل الصفحات سيترك مستندًا فارغًا.",
+    extract_mode_label: "الإخراج:",
+    extract_mode_one: "ملف واحد بكل الصفحات المحددة",
+    extract_mode_per_page: "ملف لكل صفحة",
+    extract_no_pages: "اختر الصفحات المراد استخراجها أولاً.",
+    crop_top_label: "الهامش العلوي (مم):",
+    crop_bottom_label: "الهامش السفلي (مم):",
+    crop_left_label: "الهامش الأيسر (مم):",
+    crop_right_label: "الهامش الأيمن (مم):",
+    crop_same_note: "يُطبَّق نفس القص على كل صفحة محددة.",
+    crop_bad_margin: "يجب أن تكون الهوامش أرقامًا 0 أو أكبر.",
+    header_label: "نص الترويسة:",
+    footer_label: "نص التذييل:",
+    header_pos_label: "موضع الترويسة:",
+    footer_pos_label: "موضع التذييل:",
+    header_footer_margin_label: "الهامش من الحافة (مم):",
+    header_footer_different_first: "صفحة أولى مختلفة (بدون ترويسة أو تذييل في الصفحة 1)",
+    header_footer_need_text: "اكتب نص ترويسة أو تذييل أولاً.",
+    header_footer_bad_margin: "يجب أن يكون الهامش رقمًا 0 أو أكبر.",
+    bad_color: "هذا اللون ليس لونًا بصيغة #RRGGBB.",
 };
 
 const APP_DE: AppStrings = AppStrings {
@@ -2547,6 +3077,83 @@ const APP_DE: AppStrings = AppStrings {
     protect_allow_fill: "Ausfüllen von Formularen erlauben",
     protect_allow_accessibility: "Textextraktion für Barrierefreiheit erlauben",
     protect_allow_assemble: "Zusammenstellen erlauben (Seiten einfügen, drehen, löschen)",
+    font_label: "Schriftart:",
+    font_size_label: "Schriftgröße:",
+    size_small: "Klein",
+    size_medium: "Mittel",
+    size_large: "Groß",
+    text_color_label: "Textfarbe:",
+    bg_color_label: "Hintergrundfarbe:",
+    bg_none: "Kein Hintergrund",
+    text_shadow: "Textschatten",
+    opacity_label: "Deckkraft:",
+    pos_top: "Oben",
+    pos_bottom: "Unten",
+    pos_left: "Links",
+    pos_center: "Mitte",
+    pos_right: "Rechts",
+    pages_optional_label: "Seiten (leer = alle Seiten):",
+    pages_required_label: "Seiten (zum Beispiel 1-3, 5):",
+    watermark_kind_label: "Art des Wasserzeichens:",
+    watermark_kind_text: "Text-Wasserzeichen",
+    watermark_kind_image: "Bild-Wasserzeichen",
+    watermark_text_label: "Wasserzeichen-Text:",
+    watermark_image_label: "Wasserzeichen-Bild:",
+    watermark_choose_image: "Bild wählen…",
+    watermark_no_image: "Noch kein Bild gewählt.",
+    watermark_transparency_label: "Transparenz:",
+    watermark_transparency_none: "Keine Transparenz",
+    watermark_transparency_custom: "Benutzerdefiniert",
+    watermark_position_label: "Platzierung:",
+    watermark_position_mosaic: "Mosaik (über die Seite wiederholen)",
+    watermark_rotation_label: "Drehung:",
+    watermark_layer_label: "Ebene:",
+    watermark_layer_over: "Über dem Seiteninhalt",
+    watermark_layer_under: "Unter dem Seiteninhalt",
+    watermark_scope_all: "Alle Seiten",
+    watermark_scope_pages: "Seitenbereich:",
+    watermark_scope_first: "Nur die erste Seite",
+    watermark_scope_all_but_first: "Alle Seiten außer der ersten",
+    watermark_need_text: "Geben Sie zuerst den Wasserzeichen-Text ein.",
+    watermark_need_image: "Wählen Sie zuerst ein Wasserzeichen-Bild.",
+    pagenum_mode_label: "Seiten:",
+    pagenum_single: "Einzelseite",
+    pagenum_facing: "Doppelseiten",
+    pagenum_cover: "Erste Seite ist ein Deckblatt (nicht nummerieren)",
+    pagenum_margin_label: "Rand:",
+    pagenum_margin_small: "Klein",
+    pagenum_margin_recommended: "Empfohlen",
+    pagenum_margin_big: "Groß",
+    pagenum_start_label: "Erste Nummer:",
+    pagenum_format_label: "Zahlenformat:",
+    pagenum_format_digits: "Nur die Nummer",
+    pagenum_format_page_n: "Seite {n}",
+    pagenum_format_page_n_of_p: "Seite {n} von {p}",
+    pagenum_format_custom: "Benutzerdefiniert",
+    pagenum_custom_label: "Eigener Text ({n} für die Seitenzahl, {p} für die Gesamtzahl):",
+    pagenum_need_custom: "Geben Sie zuerst den eigenen Nummerierungstext ein.",
+    pagenum_bad_start: "Die erste Nummer muss eine ganze Zahl sein.",
+    delete_no_pages: "Wählen Sie zuerst die zu löschenden Seiten.",
+    delete_all_pages: "Das Löschen aller Seiten würde ein leeres Dokument hinterlassen.",
+    extract_mode_label: "Ausgabe:",
+    extract_mode_one: "Eine Datei mit allen ausgewählten Seiten",
+    extract_mode_per_page: "Eine Datei pro Seite",
+    extract_no_pages: "Wählen Sie zuerst die zu extrahierenden Seiten.",
+    crop_top_label: "Oberer Rand (mm):",
+    crop_bottom_label: "Unterer Rand (mm):",
+    crop_left_label: "Linker Rand (mm):",
+    crop_right_label: "Rechter Rand (mm):",
+    crop_same_note: "Derselbe Zuschnitt gilt für jede ausgewählte Seite.",
+    crop_bad_margin: "Die Ränder müssen Zahlen ab 0 sein.",
+    header_label: "Kopfzeilentext:",
+    footer_label: "Fußzeilentext:",
+    header_pos_label: "Position der Kopfzeile:",
+    footer_pos_label: "Position der Fußzeile:",
+    header_footer_margin_label: "Abstand vom Rand (mm):",
+    header_footer_different_first: "Andere erste Seite (keine Kopf- oder Fußzeile auf Seite 1)",
+    header_footer_need_text: "Geben Sie zuerst einen Kopf- oder Fußzeilentext ein.",
+    header_footer_bad_margin: "Der Abstand muss eine Zahl ab 0 sein.",
+    bad_color: "Diese Farbe ist keine #RRGGBB-Farbe.",
 };
 
 /// The app string table for a language.
@@ -2968,7 +3575,7 @@ mod tests {
     /// the registry it translates).
     #[test]
     fn registry_table_complete_for_all_tools() {
-        assert_eq!(crate::registry::TOOLS.len(), 22);
+        assert_eq!(crate::registry::TOOLS.len(), 28);
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 let text = tool_text(lang, tool.id)
@@ -3013,7 +3620,7 @@ mod tests {
             let expected: Vec<&str> = crate::registry::TOOLS.iter().map(|t| t.id).collect();
             assert_eq!(ids, expected, "{lang:?}: tool table ids != registry");
         }
-        // tool_display / run_label now cover all 22 tools.
+        // tool_display / run_label now cover all 28 tools.
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 assert!(
@@ -3166,7 +3773,7 @@ mod tests {
     /// `job.rs` used before M11f.
     #[test]
     fn job_table_complete() {
-        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 38] {
+        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 50] {
             [
                 ("not_pdf", t.not_pdf),
                 ("unparseable", t.unparseable),
@@ -3204,6 +3811,18 @@ mod tests {
                 ("enter_unlock_password", t.enter_unlock_password),
                 ("split_needs_one", t.split_needs_one),
                 ("split_needs_exactly_one", t.split_needs_exactly_one),
+                ("watermark_needs_one", t.watermark_needs_one),
+                ("watermark_needs_exactly_one", t.watermark_needs_exactly_one),
+                ("pagenumbers_needs_one", t.pagenumbers_needs_one),
+                ("pagenumbers_needs_exactly_one", t.pagenumbers_needs_exactly_one),
+                ("delete_needs_one", t.delete_needs_one),
+                ("delete_needs_exactly_one", t.delete_needs_exactly_one),
+                ("extract_needs_one", t.extract_needs_one),
+                ("extract_needs_exactly_one", t.extract_needs_exactly_one),
+                ("crop_needs_one", t.crop_needs_one),
+                ("crop_needs_exactly_one", t.crop_needs_exactly_one),
+                ("headerfooter_needs_one", t.headerfooter_needs_one),
+                ("headerfooter_needs_exactly_one", t.headerfooter_needs_exactly_one),
                 ("image_convert_failed", t.image_convert_failed),
                 ("compress_note", t.compress_note),
                 ("ocr_none_needed", t.ocr_none_needed),
@@ -3327,7 +3946,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 154] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 231] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -3492,6 +4111,83 @@ mod tests {
                 ("protect_allow_fill", t.protect_allow_fill),
                 ("protect_allow_accessibility", t.protect_allow_accessibility),
                 ("protect_allow_assemble", t.protect_allow_assemble),
+                ("font_label", t.font_label),
+                ("font_size_label", t.font_size_label),
+                ("size_small", t.size_small),
+                ("size_medium", t.size_medium),
+                ("size_large", t.size_large),
+                ("text_color_label", t.text_color_label),
+                ("bg_color_label", t.bg_color_label),
+                ("bg_none", t.bg_none),
+                ("text_shadow", t.text_shadow),
+                ("opacity_label", t.opacity_label),
+                ("pos_top", t.pos_top),
+                ("pos_bottom", t.pos_bottom),
+                ("pos_left", t.pos_left),
+                ("pos_center", t.pos_center),
+                ("pos_right", t.pos_right),
+                ("pages_optional_label", t.pages_optional_label),
+                ("pages_required_label", t.pages_required_label),
+                ("watermark_kind_label", t.watermark_kind_label),
+                ("watermark_kind_text", t.watermark_kind_text),
+                ("watermark_kind_image", t.watermark_kind_image),
+                ("watermark_text_label", t.watermark_text_label),
+                ("watermark_image_label", t.watermark_image_label),
+                ("watermark_choose_image", t.watermark_choose_image),
+                ("watermark_no_image", t.watermark_no_image),
+                ("watermark_transparency_label", t.watermark_transparency_label),
+                ("watermark_transparency_none", t.watermark_transparency_none),
+                ("watermark_transparency_custom", t.watermark_transparency_custom),
+                ("watermark_position_label", t.watermark_position_label),
+                ("watermark_position_mosaic", t.watermark_position_mosaic),
+                ("watermark_rotation_label", t.watermark_rotation_label),
+                ("watermark_layer_label", t.watermark_layer_label),
+                ("watermark_layer_over", t.watermark_layer_over),
+                ("watermark_layer_under", t.watermark_layer_under),
+                ("watermark_scope_all", t.watermark_scope_all),
+                ("watermark_scope_pages", t.watermark_scope_pages),
+                ("watermark_scope_first", t.watermark_scope_first),
+                ("watermark_scope_all_but_first", t.watermark_scope_all_but_first),
+                ("watermark_need_text", t.watermark_need_text),
+                ("watermark_need_image", t.watermark_need_image),
+                ("pagenum_mode_label", t.pagenum_mode_label),
+                ("pagenum_single", t.pagenum_single),
+                ("pagenum_facing", t.pagenum_facing),
+                ("pagenum_cover", t.pagenum_cover),
+                ("pagenum_margin_label", t.pagenum_margin_label),
+                ("pagenum_margin_small", t.pagenum_margin_small),
+                ("pagenum_margin_recommended", t.pagenum_margin_recommended),
+                ("pagenum_margin_big", t.pagenum_margin_big),
+                ("pagenum_start_label", t.pagenum_start_label),
+                ("pagenum_format_label", t.pagenum_format_label),
+                ("pagenum_format_digits", t.pagenum_format_digits),
+                ("pagenum_format_page_n", t.pagenum_format_page_n),
+                ("pagenum_format_page_n_of_p", t.pagenum_format_page_n_of_p),
+                ("pagenum_format_custom", t.pagenum_format_custom),
+                ("pagenum_custom_label", t.pagenum_custom_label),
+                ("pagenum_need_custom", t.pagenum_need_custom),
+                ("pagenum_bad_start", t.pagenum_bad_start),
+                ("delete_no_pages", t.delete_no_pages),
+                ("delete_all_pages", t.delete_all_pages),
+                ("extract_mode_label", t.extract_mode_label),
+                ("extract_mode_one", t.extract_mode_one),
+                ("extract_mode_per_page", t.extract_mode_per_page),
+                ("extract_no_pages", t.extract_no_pages),
+                ("crop_top_label", t.crop_top_label),
+                ("crop_bottom_label", t.crop_bottom_label),
+                ("crop_left_label", t.crop_left_label),
+                ("crop_right_label", t.crop_right_label),
+                ("crop_same_note", t.crop_same_note),
+                ("crop_bad_margin", t.crop_bad_margin),
+                ("header_label", t.header_label),
+                ("footer_label", t.footer_label),
+                ("header_pos_label", t.header_pos_label),
+                ("footer_pos_label", t.footer_pos_label),
+                ("header_footer_margin_label", t.header_footer_margin_label),
+                ("header_footer_different_first", t.header_footer_different_first),
+                ("header_footer_need_text", t.header_footer_need_text),
+                ("header_footer_bad_margin", t.header_footer_bad_margin),
+                ("bad_color", t.bad_color),
             ]
         }
         for lang in ALL_LANGS {

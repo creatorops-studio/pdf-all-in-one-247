@@ -47,7 +47,7 @@
 //! 1. The size consts are exactly 800x500 default / 768x400 minimum
 //!    and the content cap is 1140 px.
 //! 2. Home fits at 800x500: first Most Popular card above the fold,
-//!    drop zone truly 120 px tall, all 22 Browse cards render.
+//!    drop zone truly 120 px tall, all 28 Browse cards render.
 //! 3. Merge fits at 800x500: Run 190x40 inside the viewport,
 //!    Options panel 320 px, file rows show the page count, the
 //!    search hint is not clipped.
@@ -304,13 +304,13 @@ fn home_fits_at_800x500() {
         "drop zone should be 120 px tall, got {:.0}",
         drop.height()
     );
-    // All 22 Browse cards render once every category is expanded.
+    // All 28 Browse cards render once every category is expanded.
     expand_all_browse(&mut harness, Language::English);
     let rendered = harness.state().measurements().browse_cards_rendered;
     eprintln!("M12 Home 800x500: Browse cards rendered, all open: {rendered}");
     assert_eq!(
-        rendered, 22,
-        "all six categories hold 22 tools, got {rendered}"
+        rendered, 28,
+        "all six categories hold 28 tools, got {rendered}"
     );
 }
 

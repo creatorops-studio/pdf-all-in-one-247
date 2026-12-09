@@ -227,6 +227,44 @@ pub struct JobRequest {
     /// `None` means the spec defaults (English, 300 dpi, all
     /// pages) until the M9 options panel supplies real options.
     pub ocr: Option<pdf_core::OcrOptions>,
+    /// Watermark (T-EDT-04, M19): text/image, font, size, colour,
+    /// opacity, position, rotation, layer and scope. `None` means
+    /// "no watermark content yet" — the runner refuses the run
+    /// until the options panel supplies one.
+    pub watermark: Option<pdf_core::WatermarkOptions>,
+    /// Page Numbers (T-ORG-25, M19): mode, cover, position,
+    /// margin, selection, start, format, font, colour, opacity.
+    /// `None` runs the spec defaults (plain digits from 1, bottom
+    /// centre, all pages).
+    pub page_numbers: Option<pdf_core::PageNumberOptions>,
+    /// Delete Pages (T-ORG-06, M19): the pages to remove.
+    /// `None` means "no pages chosen yet" — the runner refuses
+    /// the run until the options panel supplies a selection.
+    pub delete_selection: Option<pdf_core::PageSelection>,
+    /// Extract Pages (T-ORG-05, M19): the pages to pull out and
+    /// whether each gets its own file. `None` means "no pages
+    /// chosen yet" — the runner refuses the run until the options
+    /// panel supplies a selection.
+    pub extract: Option<ExtractRequest>,
+    /// Crop (T-EDT-03, M19): margins in millimetres and the pages
+    /// to crop. `None` runs with zero margins (a no-op crop).
+    pub crop: Option<pdf_core::CropOptions>,
+    /// Header & Footer (T-EDT-06, M19): header/footer text,
+    /// positions, size, colour, margin, pages, different-first.
+    /// `None` means "no text yet" — the runner refuses the run
+    /// until the options panel supplies at least one text.
+    pub header_footer: Option<pdf_core::HeaderFooterOptions>,
+}
+
+/// Extract Pages (T-ORG-05, M19): which pages to pull out, and
+/// whether each page gets its own output file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractRequest {
+    /// The pages to extract (1-based, in selection order).
+    pub selection: pdf_core::PageSelection,
+    /// One output file per page instead of one file holding all
+    /// selected pages.
+    pub per_page: bool,
 }
 
 /// A running job: its progress channel, its cancel flag, and its thread.
@@ -838,6 +876,9 @@ fn inputs_are_pdfs(tool_id: &str) -> bool {
     !matches!(tool_id, "T-C2P-04" | "T-C2P-11" | "T-SEC-01" | "T-SEC-02")
 }
 /// Whether the tool has a real job runner in this milestone.
+/// M19 adds Watermark (T-EDT-04), Page Numbers (T-ORG-25), Delete
+/// Pages (T-ORG-06), Extract Pages (T-ORG-05), Crop (T-EDT-03) and
+/// Header & Footer (T-EDT-06).
 /// M7: only Merge (T-ORG-01). M8 added Split (T-ORG-02) and Rotate
 /// (T-ORG-09). M9a added Organize (T-ORG-03/04). M9b adds Images to
 /// PDF (T-C2P-04/11). M9c adds PDF to Images (T-CFP-01..05) and PDF
@@ -869,6 +910,12 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-SEC-01"
             | "T-SEC-02"
             | "T-OCR-01"
+            | "T-EDT-04"
+            | "T-ORG-25"
+            | "T-ORG-06"
+            | "T-ORG-05"
+            | "T-EDT-03"
+            | "T-EDT-06"
     )
 }
 
@@ -910,6 +957,12 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-SEC-01" => ("-protected", "pdf"),  // Protect
         "T-SEC-02" => ("-unlocked", "pdf"),   // Unlock
         "T-OCR-01" => ("-ocr", "pdf"),        // OCR PDF
+        "T-EDT-04" => ("-watermarked", "pdf"), // Watermark
+        "T-ORG-25" => ("-numbered", "pdf"),   // Page Numbers
+        "T-ORG-06" => ("-deleted", "pdf"),    // Delete Pages
+        "T-ORG-05" => ("-extracted", "pdf"),  // Extract Pages
+        "T-EDT-03" => ("-cropped", "pdf"),    // Crop
+        "T-EDT-06" => ("-header-footer", "pdf"), // Header & Footer
         "T-CFP-12" => ("-text", "txt"),       // PDF to Text
         "T-C2P-04" | "T-C2P-11" => ("-images", "pdf"), // Images to PDF
         "T-CFP-01" => ("-1", "jpg"),         // PDF to JPG (first page)
@@ -1531,6 +1584,311 @@ fn run_organize(
     }
 }
 
+
+/// One single-input, single-output stamp run (Watermark, Page
+/// Numbers, Crop, Header & Footer — M19): the engine writes to a
+/// temporary file in the output folder and it is renamed into
+/// place only on success, so a failed or cancelled run never
+/// leaves a partial output behind. `needs` names the tool's
+/// guard strings; `engine` is the pdf-core call, returning the
+/// output page count.
+fn run_single_stamp(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+    needs_one: &str,
+    needs_exactly_one: &str,
+    engine: impl FnOnce(
+        &Path,
+        &Path,
+        &mut dyn FnMut(usize, usize),
+        &AtomicBool,
+    ) -> std::result::Result<usize, pdf_core::Error>,
+) -> Result<RunOk, RunEnd> {
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(needs_exactly_one.to_string()));
+    }
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match engine(input, &tmp_path, &mut on_progress, cancel) {
+        Ok(page_count) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            Ok(vec![JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(page_count),
+            )])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// Watermark (T-EDT-04, M19): stamp text or an image onto the
+/// chosen pages. No options in the request means "no watermark
+/// content yet" — the run is refused, never run on an empty stamp.
+fn run_watermark(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let Some(options) = req.watermark.clone() else {
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).watermark_needs_one.to_string(),
+        ));
+    };
+    let strings = i18n::job_strings(lang);
+    run_single_stamp(
+        req,
+        tx,
+        cancel,
+        lang,
+        strings.watermark_needs_one,
+        strings.watermark_needs_exactly_one,
+        |input, tmp, progress, cancel| {
+            pdf_core::watermark_pdf(input, tmp, &options, progress, cancel)
+                .map(|o| o.page_count)
+        },
+    )
+}
+
+/// Page Numbers (T-ORG-25, M19): stamp numbers onto the chosen
+/// pages. No options in the request runs the spec defaults (plain
+/// digits from 1, bottom centre, all pages).
+fn run_page_numbers(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let options = req.page_numbers.clone().unwrap_or_default();
+    let strings = i18n::job_strings(lang);
+    run_single_stamp(
+        req,
+        tx,
+        cancel,
+        lang,
+        strings.pagenumbers_needs_one,
+        strings.pagenumbers_needs_exactly_one,
+        |input, tmp, progress, cancel| {
+            pdf_core::page_numbers_pdf(input, tmp, &options, progress, cancel)
+                .map(|o| o.page_count)
+        },
+    )
+}
+
+/// Crop (T-EDT-03, M19): set the CropBox of the chosen pages. No
+/// options in the request runs with zero margins (a no-op crop).
+fn run_crop(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let options = req.crop.clone().unwrap_or_default();
+    let strings = i18n::job_strings(lang);
+    run_single_stamp(
+        req,
+        tx,
+        cancel,
+        lang,
+        strings.crop_needs_one,
+        strings.crop_needs_exactly_one,
+        |input, tmp, progress, cancel| {
+            pdf_core::crop_pdf(input, tmp, &options, progress, cancel).map(|o| o.page_count)
+        },
+    )
+}
+
+/// Header & Footer (T-EDT-06, M19): stamp repeated header/footer
+/// text onto the chosen pages. No options in the request means "no
+/// text yet" — the run is refused, never run on empty texts.
+fn run_header_footer(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let Some(options) = req.header_footer.clone() else {
+        return Err(RunEnd::Failed(
+            i18n::job_strings(lang).headerfooter_needs_one.to_string(),
+        ));
+    };
+    let strings = i18n::job_strings(lang);
+    run_single_stamp(
+        req,
+        tx,
+        cancel,
+        lang,
+        strings.headerfooter_needs_one,
+        strings.headerfooter_needs_exactly_one,
+        |input, tmp, progress, cancel| {
+            pdf_core::header_footer_pdf(input, tmp, &options, progress, cancel)
+                .map(|o| o.page_count)
+        },
+    )
+}
+
+/// Delete Pages (T-ORG-06, M19): keep every page except the
+/// selected ones, in original order, via the OrganizePlan the
+/// editor already uses — the run is the plan with the deleted
+/// pages absent. No selection in the request means "no pages
+/// chosen yet" — the run is refused. Deleting every page is
+/// refused by the engine (an empty working list is an error).
+fn run_delete(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.delete_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.delete_needs_exactly_one.to_string(),
+        ));
+    }
+    let Some(selection) = &req.delete_selection else {
+        return Err(RunEnd::Failed(strings.delete_needs_one.to_string()));
+    };
+    let info = pdf_core::open_and_validate(input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+    let selected = selection
+        .resolve(info.page_count as u32, input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+    let selected: std::collections::HashSet<u32> = selected.into_iter().collect();
+    let plan = pdf_core::OrganizePlan {
+        main: (1..=info.page_count as u32)
+            .filter(|p| !selected.contains(p))
+            .map(|p| pdf_core::OrganizeEntry::page(0, p))
+            .collect(),
+        extracts: Vec::new(),
+    };
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+    let tmp_path = req.output_dir.join(tmp_name);
+    let input_refs: Vec<&Path> = vec![input.as_path()];
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::organize_pages(&input_refs, &plan, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            Ok(vec![JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.page_count),
+            )])
+        }
+        Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
+    }
+}
+
+/// Extract Pages (T-ORG-05, M19): pull the selected pages out —
+/// one file holding all of them (in document order, each page
+/// once), or one file per page. No selection in the request means
+/// "no pages chosen yet" — the run is refused.
+fn run_extract(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let strings = i18n::job_strings(lang);
+    let Some(input) = req.inputs.first() else {
+        return Err(RunEnd::Failed(strings.extract_needs_one.to_string()));
+    };
+    if req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.extract_needs_exactly_one.to_string(),
+        ));
+    }
+    let Some(extract) = &req.extract else {
+        return Err(RunEnd::Failed(strings.extract_needs_one.to_string()));
+    };
+    let info = pdf_core::open_and_validate(input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+    // Resolve, then deduplicate into document order (spec T-ORG-05
+    // rules 1 and 5): overlapping ranges name a page once.
+    let resolved = extract
+        .selection
+        .resolve(info.page_count as u32, input)
+        .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+    let pages = pdf_core::dedupe_pages_sorted(&resolved);
+    let mut outputs: Vec<JobOutput> = Vec::new();
+    let mut created: Vec<PathBuf> = Vec::new();
+    let groups: Vec<Vec<u32>> = if extract.per_page {
+        pages.iter().map(|p| vec![*p]).collect()
+    } else {
+        vec![pages]
+    };
+    for (index, group) in groups.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            for path in &created {
+                let _ = fs::remove_file(path);
+            }
+            return Err(RunEnd::Cancelled);
+        }
+        let part_name = split_part_name(&req.output_name, index);
+        let final_path = resolve_output_path(&req.output_dir, &part_name);
+        let tmp_name = format!(".pdf-all-in-one-247-{}.tmp", temp_suffix());
+        let tmp_path = req.output_dir.join(tmp_name);
+        match pdf_core::extract_pages(input, group, &tmp_path, cancel) {
+            Ok(count) => {
+                match finish_output_in(&tmp_path, &final_path, lang) {
+                    Ok(size) => {
+                        created.push(final_path.clone());
+                        outputs.push(JobOutput::plain(
+                            display_name(&final_path),
+                            final_path,
+                            size,
+                            Some(count),
+                        ));
+                    }
+                    Err(message) => {
+                        for path in &created {
+                            let _ = fs::remove_file(path);
+                        }
+                        return Err(RunEnd::Failed(message));
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp_path);
+                for path in &created {
+                    let _ = fs::remove_file(path);
+                }
+                if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+                    return Err(RunEnd::Cancelled);
+                }
+                return Err(RunEnd::Failed(map_error_for_input_in(&e, input, lang)));
+            }
+        }
+        let _ = tx.send(JobMsg::Progress(
+            (index + 1) as f32 / groups.len() as f32,
+        ));
+    }
+    Ok(outputs)
+}
+
 /// Start a real job on a worker thread.
 ///
 /// The worker:
@@ -1629,6 +1987,12 @@ pub fn start_job_in(req: JobRequest, lang: Language) -> JobHandle {
             "T-SEC-01" => run_protect(&req, &tx, &cancel_worker, lang),
             "T-SEC-02" => run_unlock(&req, &tx, &cancel_worker, lang),
             "T-OCR-01" => run_ocr(&req, &tx, &cancel_worker, lang),
+            "T-EDT-04" => run_watermark(&req, &tx, &cancel_worker, lang),
+            "T-ORG-25" => run_page_numbers(&req, &tx, &cancel_worker, lang),
+            "T-ORG-06" => run_delete(&req, &tx, &cancel_worker, lang),
+            "T-ORG-05" => run_extract(&req, &tx, &cancel_worker, lang),
+            "T-EDT-03" => run_crop(&req, &tx, &cancel_worker, lang),
+            "T-EDT-06" => run_header_footer(&req, &tx, &cancel_worker, lang),
             // Guarded by `is_implemented` above.
             _ => unreachable!("unimplemented tool passed the is_implemented guard"),
         };
@@ -1885,6 +2249,12 @@ mod tests {
             protect: None,
             unlock_password: None,
             ocr: None,
+            watermark: None,
+            page_numbers: None,
+            delete_selection: None,
+            extract: None,
+            crop: None,
+            header_footer: None,
         }
     }
 

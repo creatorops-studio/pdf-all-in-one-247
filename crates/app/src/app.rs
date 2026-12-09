@@ -228,6 +228,111 @@ pub enum CompressModeUi {
     Target,
 }
 
+/// Watermark content picked in the M19 Watermark panel (T-EDT-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WatermarkKindUi {
+    /// Typed text.
+    #[default]
+    Text,
+    /// An image file.
+    Image,
+}
+
+/// Transparency preset picked in the M19 Watermark panel: the
+/// preset percentage IS the opacity (25% is the faintest). `Custom`
+/// means the opacity slider was set to a value no preset names —
+/// the spec default 30% starts here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WatermarkTransparencyUi {
+    /// Fully opaque (opacity 100%).
+    None,
+    /// Opacity 75%.
+    P75,
+    /// Opacity 50%.
+    P50,
+    /// Opacity 25% (faintest).
+    P25,
+    /// Any other opacity, set with the slider.
+    #[default]
+    Custom,
+}
+
+/// Watermark position picked in the M19 Watermark panel: one cell
+/// of the 3×3 grid, or Mosaic tiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WatermarkPositionUi {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    #[default]
+    Center,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+    Mosaic,
+}
+
+/// Which pages the M19 Watermark panel stamps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WatermarkScopeUi {
+    /// Every page.
+    #[default]
+    All,
+    /// The pages in the range field.
+    Pages,
+    /// The first page only.
+    FirstOnly,
+    /// Every page except the first.
+    AllButFirst,
+}
+
+/// Left / centre / right alignment, shared by the M19 Page Numbers
+/// and Header & Footer panels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StampAlignUi {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// Margin size picked in the M19 Page Numbers panel (Small /
+/// Recommended / Big — 36 / 54 / 72 pt, see pdf-core `stamp.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageNumberMarginUi {
+    Small,
+    #[default]
+    Recommended,
+    Big,
+}
+
+/// Number format picked in the M19 Page Numbers panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageNumberFormatUi {
+    /// Plain digits.
+    #[default]
+    Digits,
+    /// `Page {n}`.
+    PageN,
+    /// `Page {n} of {p}`.
+    PageNOfP,
+    /// The user's own text.
+    Custom,
+}
+
+/// Small / Medium / Large font size, shared by the M19 Page Numbers
+/// and Header & Footer panels (10 / 12 / 16 pt, see pdf-core
+/// `stamp.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StampSizeUi {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
 /// One entry of the M17 page editor working list (T-ORG-03/04).
 #[derive(Debug, Clone, PartialEq)]
 pub enum OrganizeEditorEntry {
@@ -293,6 +398,41 @@ pub fn format_size(bytes: u64) -> String {
     } else {
         format!("{} B", bytes)
     }
+}
+
+/// Format a [`pdf_core::PageSelection`] back to the typed notation
+/// ("1-3, 5"), for the M19 test setters. `All` formats as the empty
+/// string (the panels treat empty as all pages).
+pub fn format_page_selection(selection: &pdf_core::PageSelection) -> String {
+    match selection {
+        pdf_core::PageSelection::All => String::new(),
+        pdf_core::PageSelection::Ranges(ranges) => ranges
+            .iter()
+            .map(|(a, b)| {
+                if a == b {
+                    format!("{a}")
+                } else {
+                    format!("{a}-{b}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+/// Format a margin in millimetres back to the panel's text field:
+/// whole numbers without a decimal point ("20", not "20.0").
+pub fn trim_margin_text(mm: f32) -> String {
+    if mm == mm.trunc() {
+        format!("{}", mm as i64)
+    } else {
+        format!("{mm}")
+    }
+}
+
+/// Parse a page-range field where empty means all pages.
+fn parse_pages_field(text: &str) -> std::result::Result<pdf_core::PageSelection, String> {
+    pdf_core::PageSelection::parse(text)
 }
 
 // ---------------------------------------------------------------------------
@@ -1073,6 +1213,74 @@ pub struct PdfApp {
     images_margin: pdf_core::ImagesMargin,
     images_fit: pdf_core::ImagesFit,
     images_rotations: HashMap<PathBuf, u8>,
+    /// Watermark (T-EDT-04, M19) option state. Defaults are the
+    /// spec defaults: text, Arial, 48 pt, grey `#808080`, no
+    /// background, no shadow, 30% opacity, centred, 45° for text,
+    /// under the page content, all pages.
+    watermark_kind: WatermarkKindUi,
+    watermark_text: String,
+    watermark_font: String,
+    watermark_font_size: u32,
+    watermark_text_color: String,
+    watermark_bg_color: String,
+    watermark_shadow: bool,
+    watermark_opacity: u8,
+    watermark_transparency: WatermarkTransparencyUi,
+    watermark_position: WatermarkPositionUi,
+    watermark_rotation: u16,
+    watermark_layer_over: bool,
+    watermark_scope: WatermarkScopeUi,
+    watermark_pages_text: String,
+    watermark_image_path: Option<PathBuf>,
+    /// Receiver for the native image picker (Watermark image).
+    watermark_image_rx: Option<Receiver<Option<PathBuf>>>,
+    /// Page Numbers (T-ORG-25, M19) option state. Defaults are the
+    /// spec defaults: single pages, no cover, bottom centre,
+    /// Recommended margin, all pages, start at 1, plain digits,
+    /// Arial, Medium (12 pt), black, no background, no shadow,
+    /// fully opaque.
+    page_numbers_facing: bool,
+    page_numbers_cover: bool,
+    page_numbers_top: bool,
+    page_numbers_align: StampAlignUi,
+    page_numbers_margin: PageNumberMarginUi,
+    page_numbers_pages_text: String,
+    page_numbers_start_text: String,
+    page_numbers_format: PageNumberFormatUi,
+    page_numbers_custom: String,
+    page_numbers_font: String,
+    page_numbers_size: StampSizeUi,
+    page_numbers_color: String,
+    page_numbers_bg_color: String,
+    page_numbers_shadow: bool,
+    page_numbers_opacity: u8,
+    /// Delete Pages (T-ORG-06, M19): the pages to remove, typed as
+    /// a range ("1-3, 5"). Empty means nothing chosen yet.
+    delete_pages_text: String,
+    /// Extract Pages (T-ORG-05, M19): the pages to pull out, typed
+    /// as a range, plus one-file vs one-file-per-page.
+    extract_pages_text: String,
+    extract_per_page: bool,
+    /// Crop (T-EDT-03, M19): margins in millimetres (0 = no crop
+    /// until the user defines one, per the spec) and the pages to
+    /// crop (empty = all pages).
+    crop_top_text: String,
+    crop_bottom_text: String,
+    crop_left_text: String,
+    crop_right_text: String,
+    crop_pages_text: String,
+    /// Header & Footer (T-EDT-06, M19) option state. Defaults are
+    /// the spec defaults: centred header/footer, Small (10 pt),
+    /// black, 10 mm from the edge, all pages, same first page.
+    header_text: String,
+    footer_text: String,
+    header_align: StampAlignUi,
+    footer_align: StampAlignUi,
+    header_footer_size: StampSizeUi,
+    header_footer_color: String,
+    header_footer_margin_text: String,
+    header_footer_pages_text: String,
+    header_footer_different_first: bool,
     /// Cached Tesseract availability for the Rotate page (M11c A3):
     /// `Some(true)` when `tesseract --version` runs, `Some(false)`
     /// when it does not, `None` before the page was ever opened.
@@ -1264,6 +1472,54 @@ impl Default for PdfApp {
             images_margin: pdf_core::ImagesMargin::default(),
             images_fit: pdf_core::ImagesFit::default(),
             images_rotations: HashMap::new(),
+            watermark_kind: WatermarkKindUi::default(),
+            watermark_text: String::new(),
+            watermark_font: "Arial".to_string(),
+            watermark_font_size: 48,
+            watermark_text_color: "#808080".to_string(),
+            watermark_bg_color: String::new(),
+            watermark_shadow: false,
+            watermark_opacity: 30,
+            watermark_transparency: WatermarkTransparencyUi::default(),
+            watermark_position: WatermarkPositionUi::default(),
+            watermark_rotation: 45,
+            watermark_layer_over: false,
+            watermark_scope: WatermarkScopeUi::default(),
+            watermark_pages_text: String::new(),
+            watermark_image_path: None,
+            watermark_image_rx: None,
+            page_numbers_facing: false,
+            page_numbers_cover: false,
+            page_numbers_top: false,
+            page_numbers_align: StampAlignUi::default(),
+            page_numbers_margin: PageNumberMarginUi::default(),
+            page_numbers_pages_text: String::new(),
+            page_numbers_start_text: "1".to_string(),
+            page_numbers_format: PageNumberFormatUi::default(),
+            page_numbers_custom: String::new(),
+            page_numbers_font: "Arial".to_string(),
+            page_numbers_size: StampSizeUi::default(),
+            page_numbers_color: "#000000".to_string(),
+            page_numbers_bg_color: String::new(),
+            page_numbers_shadow: false,
+            page_numbers_opacity: 100,
+            delete_pages_text: String::new(),
+            extract_pages_text: String::new(),
+            extract_per_page: false,
+            crop_top_text: "0".to_string(),
+            crop_bottom_text: "0".to_string(),
+            crop_left_text: "0".to_string(),
+            crop_right_text: "0".to_string(),
+            crop_pages_text: String::new(),
+            header_text: String::new(),
+            footer_text: String::new(),
+            header_align: StampAlignUi::default(),
+            footer_align: StampAlignUi::default(),
+            header_footer_size: StampSizeUi::Small,
+            header_footer_color: "#000000".to_string(),
+            header_footer_margin_text: "10".to_string(),
+            header_footer_pages_text: String::new(),
+            header_footer_different_first: false,
             rotate_tesseract_available: None,
             split_mode_ui: SplitModeUi::default(),
             split_ranges: Vec::new(),
@@ -1736,6 +1992,12 @@ impl PdfApp {
         self.pdf_images_quality = jpeg_quality;
     }
 
+    /// Test hook (M19): expose `options_ready` so kittest can
+    /// assert the Run button is disabled for a given panel state.
+    pub fn options_ready_for_test(&self, tool_id: &str) -> Option<String> {
+        self.options_ready(tool_id)
+    }
+
     /// Test hook (M9g): set the Rotate mode and manual amount.
     /// `auto = true` picks Auto-Rotate, otherwise Manual.
     pub fn set_rotate_options_for_test(&mut self, auto: bool, amount: pdf_core::Rotation) {
@@ -1820,6 +2082,400 @@ impl PdfApp {
     ) {
         self.pdf_images_selection_text = selection.to_string();
         self.pdf_images_mode = mode;
+    }
+
+    /// Test hook (M19): set the Watermark panel state from engine
+    /// options, the way typing in the panel would. The transparency
+    /// preset follows the opacity when it names one (100/75/50/25),
+    /// otherwise Custom; the rotation for a text watermark defaults
+    /// to 45° in the panel, so a text watermark with rotation 0°
+    /// keeps 0° here because the options carry it explicitly.
+    pub fn set_watermark_options_for_test(&mut self, options: pdf_core::WatermarkOptions) {
+        match options.kind {
+            pdf_core::WatermarkKind::Text => {
+                self.watermark_kind = WatermarkKindUi::Text;
+                self.watermark_text = options.text.clone();
+            }
+            pdf_core::WatermarkKind::Image => {
+                self.watermark_kind = WatermarkKindUi::Image;
+                self.watermark_image_path = options.image_path.clone();
+            }
+        }
+        self.watermark_font = options.font.clone();
+        self.watermark_font_size = options.font_size_pt as u32;
+        self.watermark_text_color = options.text_color.clone();
+        self.watermark_bg_color = options.bg_color.clone().unwrap_or_default();
+        self.watermark_shadow = options.shadow;
+        self.watermark_opacity = (options.opacity * 100.0).round() as u8;
+        self.watermark_transparency = match self.watermark_opacity {
+            100 => WatermarkTransparencyUi::None,
+            75 => WatermarkTransparencyUi::P75,
+            50 => WatermarkTransparencyUi::P50,
+            25 => WatermarkTransparencyUi::P25,
+            _ => WatermarkTransparencyUi::Custom,
+        };
+        self.watermark_position = match options.position {
+            pdf_core::WatermarkPosition::TopLeft => WatermarkPositionUi::TopLeft,
+            pdf_core::WatermarkPosition::TopCenter => WatermarkPositionUi::TopCenter,
+            pdf_core::WatermarkPosition::TopRight => WatermarkPositionUi::TopRight,
+            pdf_core::WatermarkPosition::MiddleLeft => WatermarkPositionUi::MiddleLeft,
+            pdf_core::WatermarkPosition::Center => WatermarkPositionUi::Center,
+            pdf_core::WatermarkPosition::MiddleRight => WatermarkPositionUi::MiddleRight,
+            pdf_core::WatermarkPosition::BottomLeft => WatermarkPositionUi::BottomLeft,
+            pdf_core::WatermarkPosition::BottomCenter => WatermarkPositionUi::BottomCenter,
+            pdf_core::WatermarkPosition::BottomRight => WatermarkPositionUi::BottomRight,
+            pdf_core::WatermarkPosition::Mosaic => WatermarkPositionUi::Mosaic,
+        };
+        self.watermark_rotation = options.rotation_deg;
+        self.watermark_layer_over = matches!(options.layer, pdf_core::WatermarkLayer::Over);
+        match &options.scope {
+            pdf_core::WatermarkScope::All => {
+                self.watermark_scope = WatermarkScopeUi::All;
+                self.watermark_pages_text = String::new();
+            }
+            pdf_core::WatermarkScope::Pages(selection) => {
+                self.watermark_scope = WatermarkScopeUi::Pages;
+                self.watermark_pages_text = format_page_selection(selection);
+            }
+            pdf_core::WatermarkScope::FirstOnly => {
+                self.watermark_scope = WatermarkScopeUi::FirstOnly;
+                self.watermark_pages_text = String::new();
+            }
+            pdf_core::WatermarkScope::AllButFirst => {
+                self.watermark_scope = WatermarkScopeUi::AllButFirst;
+                self.watermark_pages_text = String::new();
+            }
+        }
+    }
+
+    /// Test hook (M19): set the Page Numbers panel state from engine
+    /// options.
+    pub fn set_page_numbers_options_for_test(&mut self, options: pdf_core::PageNumberOptions) {
+        self.page_numbers_facing =
+            matches!(options.mode, pdf_core::PageNumberMode::Facing);
+        self.page_numbers_cover = options.cover_first;
+        self.page_numbers_top =
+            matches!(options.valign, pdf_core::StampVAlign::Top);
+        self.page_numbers_align = match options.halign {
+            pdf_core::StampHAlign::Left => StampAlignUi::Left,
+            pdf_core::StampHAlign::Center => StampAlignUi::Center,
+            pdf_core::StampHAlign::Right => StampAlignUi::Right,
+        };
+        self.page_numbers_margin = match options.margin {
+            pdf_core::NumberMargin::Small => PageNumberMarginUi::Small,
+            pdf_core::NumberMargin::Recommended => PageNumberMarginUi::Recommended,
+            pdf_core::NumberMargin::Big => PageNumberMarginUi::Big,
+        };
+        self.page_numbers_pages_text = format_page_selection(&options.selection);
+        self.page_numbers_start_text = options.start.to_string();
+        match options.format {
+            pdf_core::NumberFormat::Digits => {
+                self.page_numbers_format = PageNumberFormatUi::Digits;
+                self.page_numbers_custom = String::new();
+            }
+            pdf_core::NumberFormat::PageN => {
+                self.page_numbers_format = PageNumberFormatUi::PageN;
+                self.page_numbers_custom = String::new();
+            }
+            pdf_core::NumberFormat::PageNOfP => {
+                self.page_numbers_format = PageNumberFormatUi::PageNOfP;
+                self.page_numbers_custom = String::new();
+            }
+            pdf_core::NumberFormat::Custom => {
+                self.page_numbers_format = PageNumberFormatUi::Custom;
+                self.page_numbers_custom = options.custom_text.clone();
+            }
+        }
+        self.page_numbers_font = options.font.clone();
+        self.page_numbers_size = match options.font_size {
+            pdf_core::StampFontSize::Small => StampSizeUi::Small,
+            pdf_core::StampFontSize::Medium => StampSizeUi::Medium,
+            pdf_core::StampFontSize::Large => StampSizeUi::Large,
+        };
+        self.page_numbers_color = options.text_color.clone();
+        self.page_numbers_bg_color = options.bg_color.clone().unwrap_or_default();
+        self.page_numbers_shadow = options.shadow;
+        self.page_numbers_opacity = (options.opacity * 100.0).round() as u8;
+    }
+
+    /// Test hook (M19): set the Delete Pages selection text.
+    pub fn set_delete_pages_for_test(&mut self, text: &str) {
+        self.delete_pages_text = text.to_string();
+    }
+
+    /// Test hook (M19): set the Extract Pages selection text and the
+    /// one-file-per-page toggle.
+    pub fn set_extract_pages_for_test(&mut self, text: &str, per_page: bool) {
+        self.extract_pages_text = text.to_string();
+        self.extract_per_page = per_page;
+    }
+
+    /// Test hook (M19): set the Crop panel state from engine options.
+    pub fn set_crop_options_for_test(&mut self, options: pdf_core::CropOptions) {
+        self.crop_top_text = trim_margin_text(options.margins_mm.top);
+        self.crop_bottom_text = trim_margin_text(options.margins_mm.bottom);
+        self.crop_left_text = trim_margin_text(options.margins_mm.left);
+        self.crop_right_text = trim_margin_text(options.margins_mm.right);
+        self.crop_pages_text = format_page_selection(&options.selection);
+    }
+
+    /// Test hook (M19): set the Header & Footer panel state from
+    /// engine options.
+    pub fn set_header_footer_options_for_test(&mut self, options: pdf_core::HeaderFooterOptions) {
+        self.header_text = options.header.clone();
+        self.footer_text = options.footer.clone();
+        self.header_align = match options.header_align {
+            pdf_core::StampHAlign::Left => StampAlignUi::Left,
+            pdf_core::StampHAlign::Center => StampAlignUi::Center,
+            pdf_core::StampHAlign::Right => StampAlignUi::Right,
+        };
+        self.footer_align = match options.footer_align {
+            pdf_core::StampHAlign::Left => StampAlignUi::Left,
+            pdf_core::StampHAlign::Center => StampAlignUi::Center,
+            pdf_core::StampHAlign::Right => StampAlignUi::Right,
+        };
+        self.header_footer_size = match options.font_size {
+            pdf_core::StampFontSize::Small => StampSizeUi::Small,
+            pdf_core::StampFontSize::Medium => StampSizeUi::Medium,
+            pdf_core::StampFontSize::Large => StampSizeUi::Large,
+        };
+        self.header_footer_color = options.color.clone();
+        self.header_footer_margin_text = trim_margin_text(options.margin_mm);
+        self.header_footer_pages_text = format_page_selection(&options.selection);
+        self.header_footer_different_first = options.different_first;
+    }
+
+    /// Watermark (M19): resolve the panel state to engine options.
+    /// `Err` carries the localised reason shown in the panel and on
+    /// the Run button — empty text with Text kind, no image with
+    /// Image kind, or a colour that is not `#RRGGBB`.
+    fn resolve_watermark(&self) -> Result<pdf_core::WatermarkOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let kind = match self.watermark_kind {
+            WatermarkKindUi::Text => {
+                if self.watermark_text.trim().is_empty() {
+                    return Err(at.watermark_need_text.to_string());
+                }
+                pdf_core::WatermarkKind::Text
+            }
+            WatermarkKindUi::Image => {
+                if self.watermark_image_path.is_none() {
+                    return Err(at.watermark_need_image.to_string());
+                }
+                pdf_core::WatermarkKind::Image
+            }
+        };
+        if pdf_core::parse_hex_color(&self.watermark_text_color).is_none() {
+            return Err(at.bad_color.to_string());
+        }
+        let bg_color = if self.watermark_bg_color.trim().is_empty() {
+            None
+        } else if pdf_core::parse_hex_color(&self.watermark_bg_color).is_some() {
+            Some(self.watermark_bg_color.trim().to_string())
+        } else {
+            return Err(at.bad_color.to_string());
+        };
+        let scope = match self.watermark_scope {
+            WatermarkScopeUi::All => pdf_core::WatermarkScope::All,
+            WatermarkScopeUi::Pages => {
+                pdf_core::WatermarkScope::Pages(parse_pages_field(&self.watermark_pages_text)?)
+            }
+            WatermarkScopeUi::FirstOnly => pdf_core::WatermarkScope::FirstOnly,
+            WatermarkScopeUi::AllButFirst => pdf_core::WatermarkScope::AllButFirst,
+        };
+        Ok(pdf_core::WatermarkOptions {
+            kind,
+            text: self.watermark_text.clone(),
+            image_path: self.watermark_image_path.clone(),
+            font: self.watermark_font.clone(),
+            font_size_pt: self.watermark_font_size as f32,
+            text_color: self.watermark_text_color.trim().to_string(),
+            bg_color,
+            shadow: self.watermark_shadow,
+            opacity: (self.watermark_opacity as f32 / 100.0).clamp(0.1, 1.0),
+            position: match self.watermark_position {
+                WatermarkPositionUi::TopLeft => pdf_core::WatermarkPosition::TopLeft,
+                WatermarkPositionUi::TopCenter => pdf_core::WatermarkPosition::TopCenter,
+                WatermarkPositionUi::TopRight => pdf_core::WatermarkPosition::TopRight,
+                WatermarkPositionUi::MiddleLeft => pdf_core::WatermarkPosition::MiddleLeft,
+                WatermarkPositionUi::Center => pdf_core::WatermarkPosition::Center,
+                WatermarkPositionUi::MiddleRight => pdf_core::WatermarkPosition::MiddleRight,
+                WatermarkPositionUi::BottomLeft => pdf_core::WatermarkPosition::BottomLeft,
+                WatermarkPositionUi::BottomCenter => pdf_core::WatermarkPosition::BottomCenter,
+                WatermarkPositionUi::BottomRight => pdf_core::WatermarkPosition::BottomRight,
+                WatermarkPositionUi::Mosaic => pdf_core::WatermarkPosition::Mosaic,
+            },
+            rotation_deg: self.watermark_rotation,
+            layer: if self.watermark_layer_over {
+                pdf_core::WatermarkLayer::Over
+            } else {
+                pdf_core::WatermarkLayer::Under
+            },
+            scope,
+            image_width_pct: 50.0,
+        })
+    }
+
+    /// Page Numbers (M19): resolve the panel state to engine
+    /// options. `Err` carries the localised reason: an empty custom
+    /// format, a start number that is not a whole number, or a
+    /// colour that is not `#RRGGBB`.
+    fn resolve_page_numbers(&self) -> Result<pdf_core::PageNumberOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let format = match self.page_numbers_format {
+            PageNumberFormatUi::Digits => pdf_core::NumberFormat::Digits,
+            PageNumberFormatUi::PageN => pdf_core::NumberFormat::PageN,
+            PageNumberFormatUi::PageNOfP => pdf_core::NumberFormat::PageNOfP,
+            PageNumberFormatUi::Custom => {
+                if self.page_numbers_custom.trim().is_empty() {
+                    return Err(at.pagenum_need_custom.to_string());
+                }
+                pdf_core::NumberFormat::Custom
+            }
+        };
+        let start: u32 = match self.page_numbers_start_text.trim().parse() {
+            Ok(n) => n,
+            Err(_) => return Err(at.pagenum_bad_start.to_string()),
+        };
+        if pdf_core::parse_hex_color(&self.page_numbers_color).is_none() {
+            return Err(at.bad_color.to_string());
+        }
+        let bg_color = if self.page_numbers_bg_color.trim().is_empty() {
+            None
+        } else if pdf_core::parse_hex_color(&self.page_numbers_bg_color).is_some() {
+            Some(self.page_numbers_bg_color.trim().to_string())
+        } else {
+            return Err(at.bad_color.to_string());
+        };
+        Ok(pdf_core::PageNumberOptions {
+            mode: if self.page_numbers_facing {
+                pdf_core::PageNumberMode::Facing
+            } else {
+                pdf_core::PageNumberMode::Single
+            },
+            cover_first: self.page_numbers_cover,
+            valign: if self.page_numbers_top {
+                pdf_core::StampVAlign::Top
+            } else {
+                pdf_core::StampVAlign::Bottom
+            },
+            halign: match self.page_numbers_align {
+                StampAlignUi::Left => pdf_core::StampHAlign::Left,
+                StampAlignUi::Center => pdf_core::StampHAlign::Center,
+                StampAlignUi::Right => pdf_core::StampHAlign::Right,
+            },
+            margin: match self.page_numbers_margin {
+                PageNumberMarginUi::Small => pdf_core::NumberMargin::Small,
+                PageNumberMarginUi::Recommended => pdf_core::NumberMargin::Recommended,
+                PageNumberMarginUi::Big => pdf_core::NumberMargin::Big,
+            },
+            selection: parse_pages_field(&self.page_numbers_pages_text)?,
+            start,
+            format,
+            custom_text: self.page_numbers_custom.clone(),
+            font: self.page_numbers_font.clone(),
+            font_size: match self.page_numbers_size {
+                StampSizeUi::Small => pdf_core::StampFontSize::Small,
+                StampSizeUi::Medium => pdf_core::StampFontSize::Medium,
+                StampSizeUi::Large => pdf_core::StampFontSize::Large,
+            },
+            text_color: self.page_numbers_color.trim().to_string(),
+            bg_color,
+            shadow: self.page_numbers_shadow,
+            opacity: (self.page_numbers_opacity as f32 / 100.0).clamp(0.1, 1.0),
+        })
+    }
+
+    /// Delete Pages (M19): resolve the typed range. Empty means
+    /// nothing chosen yet; a parse error carries the engine's plain
+    /// message, as the Split/Merge panels do.
+    fn resolve_delete_selection(&self) -> Result<pdf_core::PageSelection, String> {
+        let at = crate::i18n::app_strings(self.language());
+        if self.delete_pages_text.trim().is_empty() {
+            return Err(at.delete_no_pages.to_string());
+        }
+        pdf_core::PageSelection::parse(&self.delete_pages_text)
+    }
+
+    /// Extract Pages (M19): resolve the typed range, as above.
+    fn resolve_extract_selection(&self) -> Result<pdf_core::PageSelection, String> {
+        let at = crate::i18n::app_strings(self.language());
+        if self.extract_pages_text.trim().is_empty() {
+            return Err(at.extract_no_pages.to_string());
+        }
+        pdf_core::PageSelection::parse(&self.extract_pages_text)
+    }
+
+    /// Crop (M19): resolve the four margins and the page range.
+    /// Margins must be numbers 0 or larger; a negative or
+    /// non-numeric margin is rejected with the localised reason.
+    fn resolve_crop(&self) -> Result<pdf_core::CropOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let parse_margin = |text: &str| -> Result<f32, String> {
+            match text.trim().parse::<f32>() {
+                Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
+                _ => Err(at.crop_bad_margin.to_string()),
+            }
+        };
+        Ok(pdf_core::CropOptions {
+            margins_mm: pdf_core::CropMarginsMm {
+                top: parse_margin(&self.crop_top_text)?,
+                bottom: parse_margin(&self.crop_bottom_text)?,
+                left: parse_margin(&self.crop_left_text)?,
+                right: parse_margin(&self.crop_right_text)?,
+            },
+            selection: parse_pages_field(&self.crop_pages_text)?,
+        })
+    }
+
+    /// Header & Footer (M19): resolve the panel state to engine
+    /// options. Both texts empty is rejected; the margin must be a
+    /// number 0 or larger; the colour must be `#RRGGBB`.
+    fn resolve_header_footer(&self) -> Result<pdf_core::HeaderFooterOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        if self.header_text.trim().is_empty() && self.footer_text.trim().is_empty() {
+            return Err(at.header_footer_need_text.to_string());
+        }
+        let margin_mm = match self.header_footer_margin_text.trim().parse::<f32>() {
+            Ok(n) if n.is_finite() && n >= 0.0 => n,
+            _ => return Err(at.header_footer_bad_margin.to_string()),
+        };
+        if pdf_core::parse_hex_color(&self.header_footer_color).is_none() {
+            return Err(at.bad_color.to_string());
+        }
+        Ok(pdf_core::HeaderFooterOptions {
+            header: self.header_text.clone(),
+            footer: self.footer_text.clone(),
+            header_align: match self.header_align {
+                StampAlignUi::Left => pdf_core::StampHAlign::Left,
+                StampAlignUi::Center => pdf_core::StampHAlign::Center,
+                StampAlignUi::Right => pdf_core::StampHAlign::Right,
+            },
+            footer_align: match self.footer_align {
+                StampAlignUi::Left => pdf_core::StampHAlign::Left,
+                StampAlignUi::Center => pdf_core::StampHAlign::Center,
+                StampAlignUi::Right => pdf_core::StampHAlign::Right,
+            },
+            font_size: match self.header_footer_size {
+                StampSizeUi::Small => pdf_core::StampFontSize::Small,
+                StampSizeUi::Medium => pdf_core::StampFontSize::Medium,
+                StampSizeUi::Large => pdf_core::StampFontSize::Large,
+            },
+            color: self.header_footer_color.trim().to_string(),
+            margin_mm,
+            selection: parse_pages_field(&self.header_footer_pages_text)?,
+            different_first: self.header_footer_different_first,
+        })
+    }
+
+    /// Watermark (M19): open the native image picker for the stamp
+    /// image. The result lands in `watermark_image_path` via
+    /// `poll_channels`.
+    fn open_watermark_image_picker(&mut self) {
+        if self.watermark_image_rx.is_some() {
+            return; // A picker is already open.
+        }
+        self.watermark_image_rx = Some(dialogs::pick_image_file_async());
     }
 
     /// Split (M17): the first input's known page count, from the
@@ -2501,6 +3157,19 @@ impl PdfApp {
                 push_tool(&mut out, "T-SEC-01");
                 push_tool(&mut out, "T-ORG-02");
             }
+            // After Watermark / Page Numbers: the stamped file is
+            // ready for the same finishing steps as after Merge.
+            "T-EDT-04" | "T-ORG-25" => {
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-CMP-01");
+            }
+            // After Delete / Extract / Crop / Header & Footer: the
+            // trimmed file can be compressed, protected, or merged.
+            "T-ORG-06" | "T-ORG-05" | "T-EDT-03" | "T-EDT-06" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-01");
+            }
             // After Protect: only Unlock — a locked file cannot be
             // fed to the other tools without unlocking first.
             "T-SEC-01" => {
@@ -2760,6 +3429,91 @@ impl PdfApp {
                 return false;
             }
         }
+        // M19 (second line of defence — the button is already
+        // disabled by `options_ready`, but direct callers bypass
+        // it): the six new tools refuse to start with an invalid
+        // panel state. Crop also runs `crop_check` against the
+        // first input, which is the page-size-aware zero-crop block
+        // (a crop that leaves no width or height on any selected
+        // page); Delete resolves the selection against the real
+        // page count, which refuses a range past the end of the
+        // file and deleting every page.
+        if tool_id == "T-EDT-04" {
+            if let Err(reason) = self.resolve_watermark() {
+                self.notice = reason;
+                return false;
+            }
+        }
+        if tool_id == "T-ORG-25" {
+            if let Err(reason) = self.resolve_page_numbers() {
+                self.notice = reason;
+                return false;
+            }
+        }
+        if tool_id == "T-ORG-06" {
+            match self.resolve_delete_selection() {
+                Err(reason) => {
+                    self.notice = reason;
+                    return false;
+                }
+                Ok(selection) => match inputs.first() {
+                    Some(first) => match pdf_core::open_and_validate(first) {
+                        Ok(doc) => {
+                            let count = doc.page_count as u32;
+                            match selection.resolve(count, first) {
+                                Ok(pages) => {
+                                    let selected: std::collections::HashSet<u32> =
+                                        pages.into_iter().collect();
+                                    if (count as usize) <= selected.len() {
+                                        self.notice = i18n::app_strings(self.language())
+                                            .delete_all_pages
+                                            .to_string();
+                                        return false;
+                                    }
+                                }
+                                Err(err) => {
+                                    self.notice = err.to_string();
+                                    return false;
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            self.notice = err.to_string();
+                            return false;
+                        }
+                    },
+                    None => return false,
+                },
+            }
+        }
+        if tool_id == "T-ORG-05" {
+            if let Err(reason) = self.resolve_extract_selection() {
+                self.notice = reason;
+                return false;
+            }
+        }
+        if tool_id == "T-EDT-03" {
+            match self.resolve_crop() {
+                Err(reason) => {
+                    self.notice = reason;
+                    return false;
+                }
+                Ok(options) => {
+                    if let Some(first) = inputs.first() {
+                        if let Err(err) = pdf_core::crop_check(first, &options) {
+                            self.notice = err.to_string();
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        if tool_id == "T-EDT-06" {
+            if let Err(reason) = self.resolve_header_footer() {
+                self.notice = reason;
+                return false;
+            }
+        }
         let protect = if tool_id == "T-SEC-01" {
             Some(job::ProtectRequest {
                 password: std::mem::take(&mut self.protect_password),
@@ -2921,6 +3675,44 @@ impl PdfApp {
             protect,
             unlock_password,
             ocr,
+            // M19: the six new tools feed the runner from their
+            // panels; the resolvers above already validated the
+            // state, so `.ok()` here cannot fail in practice.
+            watermark: if tool_id == "T-EDT-04" {
+                self.resolve_watermark().ok()
+            } else {
+                None
+            },
+            page_numbers: if tool_id == "T-ORG-25" {
+                self.resolve_page_numbers().ok()
+            } else {
+                None
+            },
+            delete_selection: if tool_id == "T-ORG-06" {
+                self.resolve_delete_selection().ok()
+            } else {
+                None
+            },
+            extract: if tool_id == "T-ORG-05" {
+                self.resolve_extract_selection()
+                    .ok()
+                    .map(|selection| job::ExtractRequest {
+                        selection,
+                        per_page: self.extract_per_page,
+                    })
+            } else {
+                None
+            },
+            crop: if tool_id == "T-EDT-03" {
+                self.resolve_crop().ok()
+            } else {
+                None
+            },
+            header_footer: if tool_id == "T-EDT-06" {
+                self.resolve_header_footer().ok()
+            } else {
+                None
+            },
         };
         self.job = Some(RunningJob {
             tool_id,
@@ -2948,6 +3740,13 @@ impl PdfApp {
     /// cached `split_error`, refreshed in `show_tool_page` before
     /// this is read) and Organize with an empty working list (spec
     /// T-ORG-03 rule 10).
+    ///
+    /// M19 adds six more blockers, one per new tool: Watermark with
+    /// empty text / no image, Page Numbers with an empty custom
+    /// format or a bad start number, Delete with no pages chosen or
+    /// every page chosen, Extract with no pages chosen, Crop with a
+    /// bad margin, Header & Footer with both texts empty or a bad
+    /// margin — each resolver returns the localised reason.
     fn options_ready(&self, tool_id: &str) -> Option<String> {
         // The reason is shown beside the Run button, so it is in the
         // interface language (M11f). The Tesseract message repeats
@@ -2987,6 +3786,42 @@ impl PdfApp {
                     None
                 }
             }
+            // M19: the resolver already returns the localised reason.
+            "T-EDT-04" => self.resolve_watermark().err(),
+            "T-ORG-25" => self.resolve_page_numbers().err(),
+            "T-ORG-06" => match self.resolve_delete_selection() {
+                Err(reason) => Some(reason),
+                Ok(selection) => {
+                    // Deleting every page leaves an empty document —
+                    // block it once the page count is known. A
+                    // selection past the end of the file is left to
+                    // the engine, which refuses it at run time.
+                    let count = self.split_page_count(tool_id);
+                    let path = self.files_for(tool_id).first().map(|f| f.path.clone());
+                    match (count, path) {
+                        (Some(count), Some(path)) => match selection.resolve(count, &path) {
+                            Ok(pages) => {
+                                let selected: std::collections::HashSet<u32> =
+                                    pages.into_iter().collect();
+                                if (count as usize) <= selected.len() {
+                                    Some(
+                                        i18n::app_strings(lang)
+                                            .delete_all_pages
+                                            .to_string(),
+                                    )
+                                } else {
+                                    None
+                                }
+                            }
+                            Err(_) => None,
+                        },
+                        _ => None,
+                    }
+                }
+            },
+            "T-ORG-05" => self.resolve_extract_selection().err(),
+            "T-EDT-03" => self.resolve_crop().err(),
+            "T-EDT-06" => self.resolve_header_footer().err(),
             _ => None,
         }
     }
@@ -3222,6 +4057,24 @@ impl PdfApp {
                 Err(TryRecvError::Disconnected) => {
                     self.save_as_rx = None;
                     self.save_as_for = None;
+                }
+            }
+        }
+
+        // Native image picker result (Watermark stamp image, M19).
+        if let Some(rx) = &self.watermark_image_rx {
+            match rx.try_recv() {
+                Ok(Some(path)) => {
+                    self.watermark_image_path = Some(path);
+                    self.watermark_image_rx = None;
+                }
+                Ok(None) => {
+                    // User cancelled the dialog — not an error.
+                    self.watermark_image_rx = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.watermark_image_rx = None;
                 }
             }
         }
@@ -5429,6 +6282,541 @@ impl PdfApp {
                                 *rotation = (*rotation + 1) % 4;
                             }
                         });
+                    }
+                }
+                "T-EDT-04" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M19: Watermark (T-EDT-04) — 13 options. The
+                    // transparency preset IS the opacity (25% is the
+                    // faintest); moving the slider switches the preset
+                    // to Custom. Colour presets show their hex value,
+                    // which is language-neutral.
+                    ui.radio_value(
+                        &mut self.watermark_kind,
+                        WatermarkKindUi::Text,
+                        at.watermark_kind_text,
+                    );
+                    ui.radio_value(
+                        &mut self.watermark_kind,
+                        WatermarkKindUi::Image,
+                        at.watermark_kind_image,
+                    );
+                    if self.watermark_kind == WatermarkKindUi::Text {
+                        aligned_label(ui, rtl, at.watermark_text_label);
+                        ui.text_edit_singleline(&mut self.watermark_text);
+                    } else {
+                        aligned_label(ui, rtl, at.watermark_image_label);
+                        match &self.watermark_image_path {
+                            Some(path) => {
+                                ui.label(
+                                    path.file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| path.display().to_string()),
+                                );
+                            }
+                            None => {
+                                aligned_label(ui, rtl, at.watermark_no_image);
+                            }
+                        }
+                        if ui.button(at.watermark_choose_image).clicked() {
+                            self.open_watermark_image_picker();
+                        }
+                    }
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.font_label);
+                    egui::ComboBox::from_id_salt("watermark_font")
+                        .selected_text(self.watermark_font.clone())
+                        .show_ui(ui, |ui| {
+                            for name in ["Arial", "Times New Roman", "Courier", "Verdana", "Impact"] {
+                                ui.selectable_value(
+                                    &mut self.watermark_font,
+                                    name.to_string(),
+                                    name,
+                                );
+                            }
+                        });
+                    aligned_label(ui, rtl, at.font_size_label);
+                    ui.add(egui::Slider::new(&mut self.watermark_font_size, 12..=120).text("pt"));
+                    aligned_label(ui, rtl, at.text_color_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.text_edit_singleline(&mut self.watermark_text_color);
+                        for hex in ["#000000", "#808080", "#C00000", "#2563EB", "#15803D", "#FFFFFF"] {
+                            if ui.button(hex).clicked() {
+                                self.watermark_text_color = hex.to_string();
+                            }
+                        }
+                    });
+                    aligned_label(ui, rtl, at.bg_color_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.text_edit_singleline(&mut self.watermark_bg_color);
+                        if ui.button(at.bg_none).clicked() {
+                            self.watermark_bg_color.clear();
+                        }
+                        for hex in ["#FFFFFF", "#FFFFCC", "#F5F5F5", "#E8F0FE"] {
+                            if ui.button(hex).clicked() {
+                                self.watermark_bg_color = hex.to_string();
+                            }
+                        }
+                    });
+                    ui.checkbox(&mut self.watermark_shadow, at.text_shadow);
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.watermark_transparency_label);
+                    let wm_trans_label = match self.watermark_transparency {
+                        WatermarkTransparencyUi::None => at.watermark_transparency_none.to_string(),
+                        WatermarkTransparencyUi::P75 => "75%".to_string(),
+                        WatermarkTransparencyUi::P50 => "50%".to_string(),
+                        WatermarkTransparencyUi::P25 => "25%".to_string(),
+                        WatermarkTransparencyUi::Custom => {
+                            at.watermark_transparency_custom.to_string()
+                        }
+                    };
+                    egui::ComboBox::from_id_salt("watermark_transparency")
+                        .selected_text(wm_trans_label)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_value(
+                                    &mut self.watermark_transparency,
+                                    WatermarkTransparencyUi::None,
+                                    at.watermark_transparency_none,
+                                )
+                                .clicked()
+                            {
+                                self.watermark_opacity = 100;
+                            }
+                            if ui
+                                .selectable_value(
+                                    &mut self.watermark_transparency,
+                                    WatermarkTransparencyUi::P75,
+                                    "75%",
+                                )
+                                .clicked()
+                            {
+                                self.watermark_opacity = 75;
+                            }
+                            if ui
+                                .selectable_value(
+                                    &mut self.watermark_transparency,
+                                    WatermarkTransparencyUi::P50,
+                                    "50%",
+                                )
+                                .clicked()
+                            {
+                                self.watermark_opacity = 50;
+                            }
+                            if ui
+                                .selectable_value(
+                                    &mut self.watermark_transparency,
+                                    WatermarkTransparencyUi::P25,
+                                    "25%",
+                                )
+                                .clicked()
+                            {
+                                self.watermark_opacity = 25;
+                            }
+                            ui.selectable_value(
+                                &mut self.watermark_transparency,
+                                WatermarkTransparencyUi::Custom,
+                                at.watermark_transparency_custom,
+                            );
+                        });
+                    aligned_label(ui, rtl, at.opacity_label);
+                    if ui
+                        .add(egui::Slider::new(&mut self.watermark_opacity, 10..=100).suffix("%"))
+                        .changed()
+                    {
+                        self.watermark_transparency = WatermarkTransparencyUi::Custom;
+                    }
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.watermark_position_label);
+                    let wm_pos_label = match self.watermark_position {
+                        WatermarkPositionUi::TopLeft => {
+                            format!("{} {}", at.pos_top, at.pos_left)
+                        }
+                        WatermarkPositionUi::TopCenter => {
+                            format!("{} {}", at.pos_top, at.pos_center)
+                        }
+                        WatermarkPositionUi::TopRight => {
+                            format!("{} {}", at.pos_top, at.pos_right)
+                        }
+                        WatermarkPositionUi::MiddleLeft => at.pos_left.to_string(),
+                        WatermarkPositionUi::Center => at.pos_center.to_string(),
+                        WatermarkPositionUi::MiddleRight => at.pos_right.to_string(),
+                        WatermarkPositionUi::BottomLeft => {
+                            format!("{} {}", at.pos_bottom, at.pos_left)
+                        }
+                        WatermarkPositionUi::BottomCenter => {
+                            format!("{} {}", at.pos_bottom, at.pos_center)
+                        }
+                        WatermarkPositionUi::BottomRight => {
+                            format!("{} {}", at.pos_bottom, at.pos_right)
+                        }
+                        WatermarkPositionUi::Mosaic => {
+                            at.watermark_position_mosaic.to_string()
+                        }
+                    };
+                    egui::ComboBox::from_id_salt("watermark_position")
+                        .selected_text(wm_pos_label)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::TopLeft,
+                                format!("{} {}", at.pos_top, at.pos_left),
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::TopCenter,
+                                format!("{} {}", at.pos_top, at.pos_center),
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::TopRight,
+                                format!("{} {}", at.pos_top, at.pos_right),
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::MiddleLeft,
+                                at.pos_left,
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::Center,
+                                at.pos_center,
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::MiddleRight,
+                                at.pos_right,
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::BottomLeft,
+                                format!("{} {}", at.pos_bottom, at.pos_left),
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::BottomCenter,
+                                format!("{} {}", at.pos_bottom, at.pos_center),
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::BottomRight,
+                                format!("{} {}", at.pos_bottom, at.pos_right),
+                            );
+                            ui.selectable_value(
+                                &mut self.watermark_position,
+                                WatermarkPositionUi::Mosaic,
+                                at.watermark_position_mosaic,
+                            );
+                        });
+                    aligned_label(ui, rtl, at.watermark_rotation_label);
+                    ui.horizontal_wrapped(|ui| {
+                        for deg in [0u16, 45, 90, 180, 270] {
+                            ui.radio_value(
+                                &mut self.watermark_rotation,
+                                deg,
+                                format!("{}°", deg),
+                            );
+                        }
+                    });
+                    aligned_label(ui, rtl, at.watermark_layer_label);
+                    ui.radio_value(
+                        &mut self.watermark_layer_over,
+                        true,
+                        at.watermark_layer_over,
+                    );
+                    ui.radio_value(
+                        &mut self.watermark_layer_over,
+                        false,
+                        at.watermark_layer_under,
+                    );
+                    ui.add_space(4.0);
+                    ui.radio_value(
+                        &mut self.watermark_scope,
+                        WatermarkScopeUi::All,
+                        at.watermark_scope_all,
+                    );
+                    ui.radio_value(
+                        &mut self.watermark_scope,
+                        WatermarkScopeUi::Pages,
+                        at.watermark_scope_pages,
+                    );
+                    if self.watermark_scope == WatermarkScopeUi::Pages {
+                        ui.text_edit_singleline(&mut self.watermark_pages_text);
+                    }
+                    ui.radio_value(
+                        &mut self.watermark_scope,
+                        WatermarkScopeUi::FirstOnly,
+                        at.watermark_scope_first,
+                    );
+                    ui.radio_value(
+                        &mut self.watermark_scope,
+                        WatermarkScopeUi::AllButFirst,
+                        at.watermark_scope_all_but_first,
+                    );
+                    if let Some(err) = self.resolve_watermark().err() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
+                }
+                "T-ORG-25" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M19: Page Numbers (T-ORG-25) — 14 options.
+                    aligned_label(ui, rtl, at.pagenum_mode_label);
+                    ui.radio_value(&mut self.page_numbers_facing, false, at.pagenum_single);
+                    ui.radio_value(&mut self.page_numbers_facing, true, at.pagenum_facing);
+                    ui.checkbox(&mut self.page_numbers_cover, at.pagenum_cover);
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut self.page_numbers_top, true, at.pos_top);
+                        ui.radio_value(&mut self.page_numbers_top, false, at.pos_bottom);
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(
+                            &mut self.page_numbers_align,
+                            StampAlignUi::Left,
+                            at.pos_left,
+                        );
+                        ui.radio_value(
+                            &mut self.page_numbers_align,
+                            StampAlignUi::Center,
+                            at.pos_center,
+                        );
+                        ui.radio_value(
+                            &mut self.page_numbers_align,
+                            StampAlignUi::Right,
+                            at.pos_right,
+                        );
+                    });
+                    aligned_label(ui, rtl, at.pagenum_margin_label);
+                    ui.radio_value(
+                        &mut self.page_numbers_margin,
+                        PageNumberMarginUi::Small,
+                        at.pagenum_margin_small,
+                    );
+                    ui.radio_value(
+                        &mut self.page_numbers_margin,
+                        PageNumberMarginUi::Recommended,
+                        at.pagenum_margin_recommended,
+                    );
+                    ui.radio_value(
+                        &mut self.page_numbers_margin,
+                        PageNumberMarginUi::Big,
+                        at.pagenum_margin_big,
+                    );
+                    aligned_label(ui, rtl, at.pages_optional_label);
+                    ui.text_edit_singleline(&mut self.page_numbers_pages_text);
+                    aligned_label(ui, rtl, at.pagenum_start_label);
+                    ui.text_edit_singleline(&mut self.page_numbers_start_text);
+                    aligned_label(ui, rtl, at.pagenum_format_label);
+                    ui.radio_value(
+                        &mut self.page_numbers_format,
+                        PageNumberFormatUi::Digits,
+                        at.pagenum_format_digits,
+                    );
+                    ui.radio_value(
+                        &mut self.page_numbers_format,
+                        PageNumberFormatUi::PageN,
+                        at.pagenum_format_page_n,
+                    );
+                    ui.radio_value(
+                        &mut self.page_numbers_format,
+                        PageNumberFormatUi::PageNOfP,
+                        at.pagenum_format_page_n_of_p,
+                    );
+                    ui.radio_value(
+                        &mut self.page_numbers_format,
+                        PageNumberFormatUi::Custom,
+                        at.pagenum_format_custom,
+                    );
+                    if self.page_numbers_format == PageNumberFormatUi::Custom {
+                        aligned_label(ui, rtl, at.pagenum_custom_label);
+                        ui.text_edit_singleline(&mut self.page_numbers_custom);
+                    }
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.font_label);
+                    egui::ComboBox::from_id_salt("pagenum_font")
+                        .selected_text(self.page_numbers_font.clone())
+                        .show_ui(ui, |ui| {
+                            for name in ["Arial", "Times New Roman", "Courier", "Verdana", "Impact"] {
+                                ui.selectable_value(
+                                    &mut self.page_numbers_font,
+                                    name.to_string(),
+                                    name,
+                                );
+                            }
+                        });
+                    aligned_label(ui, rtl, at.font_size_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(
+                            &mut self.page_numbers_size,
+                            StampSizeUi::Small,
+                            at.size_small,
+                        );
+                        ui.radio_value(
+                            &mut self.page_numbers_size,
+                            StampSizeUi::Medium,
+                            at.size_medium,
+                        );
+                        ui.radio_value(
+                            &mut self.page_numbers_size,
+                            StampSizeUi::Large,
+                            at.size_large,
+                        );
+                    });
+                    aligned_label(ui, rtl, at.text_color_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.text_edit_singleline(&mut self.page_numbers_color);
+                        for hex in ["#000000", "#808080", "#C00000", "#2563EB", "#15803D", "#FFFFFF"] {
+                            if ui.button(hex).clicked() {
+                                self.page_numbers_color = hex.to_string();
+                            }
+                        }
+                    });
+                    aligned_label(ui, rtl, at.bg_color_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.text_edit_singleline(&mut self.page_numbers_bg_color);
+                        if ui.button(at.bg_none).clicked() {
+                            self.page_numbers_bg_color.clear();
+                        }
+                        for hex in ["#FFFFFF", "#FFFFCC", "#F5F5F5", "#E8F0FE"] {
+                            if ui.button(hex).clicked() {
+                                self.page_numbers_bg_color = hex.to_string();
+                            }
+                        }
+                    });
+                    ui.checkbox(&mut self.page_numbers_shadow, at.text_shadow);
+                    aligned_label(ui, rtl, at.opacity_label);
+                    ui.add(egui::Slider::new(&mut self.page_numbers_opacity, 10..=100).suffix("%"));
+                    if let Some(err) = self.resolve_page_numbers().err() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
+                }
+                "T-ORG-06" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M19: Delete Pages (T-ORG-06) — one range field.
+                    // The run stays disabled until a page is chosen,
+                    // and deleting every page is refused (see
+                    // `options_ready`).
+                    aligned_label(ui, rtl, at.pages_required_label);
+                    ui.text_edit_singleline(&mut self.delete_pages_text);
+                    if let Some(err) = self.options_ready(tool_id) {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
+                }
+                "T-ORG-05" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M19: Extract Pages (T-ORG-05) — one range field
+                    // plus one file vs one file per page. Overlapping
+                    // ranges yield each page once (engine dedupes).
+                    aligned_label(ui, rtl, at.pages_required_label);
+                    ui.text_edit_singleline(&mut self.extract_pages_text);
+                    aligned_label(ui, rtl, at.extract_mode_label);
+                    ui.radio_value(
+                        &mut self.extract_per_page,
+                        false,
+                        at.extract_mode_one,
+                    );
+                    ui.radio_value(
+                        &mut self.extract_per_page,
+                        true,
+                        at.extract_mode_per_page,
+                    );
+                    if let Some(err) = self.resolve_extract_selection().err() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
+                }
+                "T-EDT-03" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M19: Crop (T-EDT-03) — margins in millimetres,
+                    // the same crop for every selected page. The
+                    // CropBox is set; the MediaBox and the content
+                    // outside the kept region stay in the file.
+                    aligned_label(ui, rtl, at.crop_top_label);
+                    ui.text_edit_singleline(&mut self.crop_top_text);
+                    aligned_label(ui, rtl, at.crop_bottom_label);
+                    ui.text_edit_singleline(&mut self.crop_bottom_text);
+                    aligned_label(ui, rtl, at.crop_left_label);
+                    ui.text_edit_singleline(&mut self.crop_left_text);
+                    aligned_label(ui, rtl, at.crop_right_label);
+                    ui.text_edit_singleline(&mut self.crop_right_text);
+                    aligned_label(ui, rtl, at.pages_optional_label);
+                    ui.text_edit_singleline(&mut self.crop_pages_text);
+                    aligned_label(ui, rtl, at.crop_same_note);
+                    if let Some(err) = self.resolve_crop().err() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
+                }
+                "T-EDT-06" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M19: Header & Footer (T-EDT-06) — at least one
+                    // of the two texts is required. `{n}` is the page
+                    // number, `{p}` the total page count.
+                    aligned_label(ui, rtl, at.header_label);
+                    ui.text_edit_singleline(&mut self.header_text);
+                    aligned_label(ui, rtl, at.footer_label);
+                    ui.text_edit_singleline(&mut self.footer_text);
+                    aligned_label(ui, rtl, at.header_pos_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut self.header_align, StampAlignUi::Left, at.pos_left);
+                        ui.radio_value(
+                            &mut self.header_align,
+                            StampAlignUi::Center,
+                            at.pos_center,
+                        );
+                        ui.radio_value(&mut self.header_align, StampAlignUi::Right, at.pos_right);
+                    });
+                    aligned_label(ui, rtl, at.footer_pos_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut self.footer_align, StampAlignUi::Left, at.pos_left);
+                        ui.radio_value(
+                            &mut self.footer_align,
+                            StampAlignUi::Center,
+                            at.pos_center,
+                        );
+                        ui.radio_value(&mut self.footer_align, StampAlignUi::Right, at.pos_right);
+                    });
+                    aligned_label(ui, rtl, at.font_size_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(
+                            &mut self.header_footer_size,
+                            StampSizeUi::Small,
+                            at.size_small,
+                        );
+                        ui.radio_value(
+                            &mut self.header_footer_size,
+                            StampSizeUi::Medium,
+                            at.size_medium,
+                        );
+                        ui.radio_value(
+                            &mut self.header_footer_size,
+                            StampSizeUi::Large,
+                            at.size_large,
+                        );
+                    });
+                    aligned_label(ui, rtl, at.text_color_label);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.text_edit_singleline(&mut self.header_footer_color);
+                        for hex in ["#000000", "#808080", "#C00000", "#2563EB", "#15803D", "#FFFFFF"] {
+                            if ui.button(hex).clicked() {
+                                self.header_footer_color = hex.to_string();
+                            }
+                        }
+                    });
+                    aligned_label(ui, rtl, at.header_footer_margin_label);
+                    ui.text_edit_singleline(&mut self.header_footer_margin_text);
+                    aligned_label(ui, rtl, at.pages_optional_label);
+                    ui.text_edit_singleline(&mut self.header_footer_pages_text);
+                    ui.checkbox(
+                        &mut self.header_footer_different_first,
+                        at.header_footer_different_first,
+                    );
+                    if let Some(err) = self.resolve_header_footer().err() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
                     }
                 }
                 _ => {

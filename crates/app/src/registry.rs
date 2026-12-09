@@ -22,7 +22,8 @@
 //! and listing (spec/architecture-spec.md §2.2, spec/ui-spec.md §3.7).
 //!
 //! Scope (M7): 22 tools — the 12 prototype tools plus the 10 missing
-//! MVP entries. Every entry carries the fields the UI needs: spec id,
+//! MVP entries — plus the 6 M19 tools (T-EDT-04, T-ORG-25, T-ORG-06,
+//! T-ORG-05, T-EDT-03, T-EDT-06), 28 in total. Every entry carries the fields the UI needs: spec id,
 //! display name, category (verified against ui-spec §2.7), one-line
 //! description, task sentence (plain task language, not a restatement
 //! of the tool name), keywords, synonyms, input/output file types, and
@@ -741,6 +742,197 @@ pub static TOOLS: &[Tool] = &[
         run_label: "Convert to SVG",
         glyph: '▣',
     },
+    Tool {
+        id: "T-EDT-04",
+        name: "Watermark PDF",
+        category: "Edit & Annotate",
+        one_line: "Stamp text or an image across the pages of a PDF.",
+        task_sentence: "Add a watermark to a PDF",
+        keywords: &[
+            "watermark",
+            "stamp",
+            "draft",
+            "confidential",
+            "overlay",
+            "pdf",
+            "dong dau",
+            "dau mo",
+            "chu mo",
+            "đóng dấu",
+            "dấu mờ",
+            "chữ mờ",
+        ],
+        synonyms: &[
+            "add watermark",
+            "stamp pdf",
+            "mark as draft",
+            "watermark pages",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Add Watermark",
+        glyph: '◍',
+    },
+    Tool {
+        id: "T-ORG-25",
+        name: "Page Numbers",
+        category: "Organize Pages",
+        one_line: "Stamp page numbers onto the pages of a PDF.",
+        task_sentence: "Add page numbers to a PDF",
+        keywords: &[
+            "page",
+            "numbers",
+            "numbering",
+            "number",
+            "pdf",
+            "danh so trang",
+            "so trang",
+            "đánh số trang",
+            "số trang",
+        ],
+        synonyms: &[
+            "add page numbers",
+            "number pages",
+            "stamp page numbers",
+            "paginate pdf",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Add Page Numbers",
+        glyph: '№',
+    },
+    Tool {
+        id: "T-ORG-06",
+        name: "Delete Pages",
+        category: "Organize Pages",
+        one_line: "Remove chosen pages from a PDF and keep the rest.",
+        task_sentence: "Delete pages from a PDF",
+        keywords: &[
+            "delete",
+            "remove",
+            "pages",
+            "pdf",
+            "xoa",
+            "xoa trang",
+            "go bo",
+            "xóa",
+            "xóa trang",
+            "gỡ bỏ",
+        ],
+        synonyms: &[
+            "remove pages",
+            "delete pdf pages",
+            "drop pages",
+            "take pages out",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Delete Pages",
+        glyph: '✕',
+    },
+    Tool {
+        id: "T-ORG-05",
+        name: "Extract Pages",
+        category: "Organize Pages",
+        one_line: "Save selected pages of a PDF as new files.",
+        task_sentence: "Extract pages from a PDF",
+        keywords: &[
+            "extract",
+            "pages",
+            "pull",
+            "save",
+            "pdf",
+            "trich",
+            "tach trang",
+            "lay trang",
+            "trích",
+            "tách trang",
+            "lấy trang",
+        ],
+        synonyms: &[
+            "extract pdf pages",
+            "pull pages out",
+            "save selected pages",
+            "take pages out",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Extract Pages",
+        glyph: '⤴',
+    },
+    Tool {
+        id: "T-EDT-03",
+        name: "Crop PDF",
+        category: "Edit & Annotate",
+        one_line: "Trim the margins of a PDF's pages.",
+        task_sentence: "Crop the margins of a PDF",
+        keywords: &[
+            "crop",
+            "trim",
+            "margins",
+            "cut",
+            "pdf",
+            "cat",
+            "cat le",
+            "cat vien",
+            "cắt",
+            "cắt lề",
+            "cắt viền",
+        ],
+        synonyms: &[
+            "crop pdf pages",
+            "trim margins",
+            "cut off margins",
+            "crop pages",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Crop PDF",
+        glyph: '◧',
+    },
+    Tool {
+        id: "T-EDT-06",
+        name: "Header & Footer",
+        category: "Edit & Annotate",
+        one_line: "Add repeated header and footer text to the pages of a PDF.",
+        task_sentence: "Add a header and footer to a PDF",
+        keywords: &[
+            "header",
+            "footer",
+            "top",
+            "bottom",
+            "title",
+            "pdf",
+            "tieu de",
+            "chan trang",
+            "dau trang",
+            "tiêu đề",
+            "chân trang",
+            "đầu trang",
+        ],
+        synonyms: &[
+            "add header footer",
+            "page header",
+            "page footer",
+            "add running title",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Add Header & Footer",
+        glyph: '☰',
+    },
 ];
 
 /// The six Most Popular tools, in the fixed order of ui-spec §4.5.
@@ -1457,7 +1649,7 @@ mod tests {
     /// geometric glyphs (see the `glyph` field docs).
     #[test]
     fn every_tool_has_a_glyph() {
-        assert_eq!(TOOLS.len(), 22);
+        assert_eq!(TOOLS.len(), 28);
         for tool in TOOLS {
             assert!(
                 tool.glyph != ' ' && tool.glyph != '\0',
@@ -1497,6 +1689,12 @@ mod tests {
         ("T-CFP-04", "Convert from PDF"),
         ("T-CFP-05", "Convert from PDF"),
         ("T-CFP-06", "Convert from PDF"),
+        ("T-EDT-04", "Edit & Annotate"),
+        ("T-ORG-25", "Organize Pages"),
+        ("T-ORG-06", "Organize Pages"),
+        ("T-ORG-05", "Organize Pages"),
+        ("T-EDT-03", "Edit & Annotate"),
+        ("T-EDT-06", "Edit & Annotate"),
     ];
 
     #[test]
@@ -1780,14 +1978,24 @@ mod tests {
             .iter()
             .find(|g| g.heading == "Organize Pages")
             .expect("Organize Pages group missing");
-        assert_eq!(ids(&cat.tools), vec!["T-ORG-01", "T-ORG-02", "T-ORG-09"]);
+        assert_eq!(
+            ids(&cat.tools),
+            vec![
+                "T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-25", "T-ORG-06", "T-ORG-05"
+            ]
+        );
         // Prefix of the name.
         let groups = search_tools_grouped("organize", 8, &[], &[]);
         let cat = groups
             .iter()
             .find(|g| g.heading == "Organize Pages")
             .expect("prefix 'organize' should name the category");
-        assert_eq!(ids(&cat.tools), vec!["T-ORG-01", "T-ORG-02", "T-ORG-09"]);
+        assert_eq!(
+            ids(&cat.tools),
+            vec![
+                "T-ORG-01", "T-ORG-02", "T-ORG-09", "T-ORG-25", "T-ORG-06", "T-ORG-05"
+            ]
+        );
         // One typo in a word of the name.
         for query in ["organize pagse", "orgnize pages"] {
             let groups = search_tools_grouped(query, 8, &[], &[]);

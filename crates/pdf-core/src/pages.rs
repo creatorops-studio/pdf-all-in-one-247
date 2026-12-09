@@ -639,6 +639,17 @@ pub fn split_unselected_pages(
         .collect())
 }
 
+/// Deduplicate a resolved page list into document order, keeping
+/// each page once (M19, T-ORG-05 rule 5: overlapping ranges name a
+/// page once; the output never contains the same source page twice
+/// from a single selection).
+pub fn dedupe_pages_sorted(pages: &[u32]) -> Vec<u32> {
+    let mut out: Vec<u32> = pages.to_vec();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Write exactly the listed pages of one PDF to a new file, in the
 /// order listed (T-ORG-02 / T-ORG-05 primitive, M8).
 ///

@@ -183,8 +183,8 @@ fn browse_grid_shows_at_least_18_cards() {
         "expected at least 18 Browse cards at once, got {rendered}"
     );
     assert_eq!(
-        rendered, 22,
-        "all six categories hold 22 tools in total, got {rendered}"
+        rendered, 28,
+        "all six categories hold 28 tools in total, got {rendered}"
     );
 }
 

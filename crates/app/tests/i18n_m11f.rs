@@ -95,6 +95,12 @@ fn base_request(tool_id: &'static str, inputs: Vec<PathBuf>, dir: &Path) -> JobR
         protect: None,
         unlock_password: None,
         ocr: None,
+        watermark: None,
+        page_numbers: None,
+        delete_selection: None,
+        extract: None,
+        crop: None,
+        header_footer: None,
     }
 }
 

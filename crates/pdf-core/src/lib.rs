@@ -48,6 +48,7 @@ pub mod pages;
 pub mod process;
 pub mod render;
 pub mod security;
+pub mod stamp;
 pub mod text;
 
 /// M7 public API: document validation, merge, and the typed error.
@@ -55,8 +56,9 @@ pub use document::{DocumentInfo, open_and_validate, page_size_pt};
 pub use error::Error;
 pub use pages::{
     MergeInput, MergeOptions, MergeOutcome, PageOrientation, PageSelection, RotateOutcome,
-    RotatePageFilter, Rotation, SplitMode, extract_pages, merge_pdfs, merge_pdfs_with_options,
-    page_orientations, rotate_pdf, rotate_pdf_per_page, split_plan, split_unselected_pages,
+    RotatePageFilter, Rotation, SplitMode, dedupe_pages_sorted, extract_pages, merge_pdfs,
+    merge_pdfs_with_options, page_orientations, rotate_pdf, rotate_pdf_per_page, split_plan,
+    split_unselected_pages,
 };
 
 /// M8 public API: Auto-Rotate (T-ORG-09 rules 5–13).
@@ -96,6 +98,16 @@ pub use security::{
 
 /// M9 public API: OCR PDF (T-OCR-01).
 pub use ocr::{OcrOptions, OcrOutcome, available_languages, ocr_pdf};
+
+/// M19 public API: Watermark (T-EDT-04), Page Numbers (T-ORG-25),
+/// Crop (T-EDT-03), Header & Footer (T-EDT-06).
+pub use stamp::{
+    BaseFont, CropMarginsMm, CropOptions, CropOutcome, HeaderFooterOptions, HeaderFooterOutcome,
+    NumberFormat, NumberMargin, PageNumberMode, PageNumberOptions, PageNumberOutcome,
+    StampFontSize, StampHAlign, StampVAlign, WatermarkKind, WatermarkLayer, WatermarkOptions,
+    WatermarkOutcome, WatermarkPosition, WatermarkScope, base_font_from_name, crop_check,
+    crop_pdf, header_footer_pdf, page_numbers_pdf, parse_hex_color, watermark_pdf,
+};
 
 /// Crate version (matches the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
