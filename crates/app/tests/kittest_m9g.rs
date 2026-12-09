@@ -180,6 +180,7 @@ fn unlock_panel_round_trip() {
             "panel-test-pw",
             None,
             pdf_core::EncryptionStrength::Aes256,
+            &pdf_core::ProtectRestrictions::default(),
             None,
             &protected,
             &mut progress,

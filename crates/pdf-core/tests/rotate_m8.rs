@@ -63,7 +63,7 @@ fn run_rotate(
     let mut calls = Vec::new();
     let result = {
         let mut progress = |done: usize, total: usize| calls.push((done, total));
-        rotate_pdf(input, &output, amount, selection, &mut progress, &cancel)
+        rotate_pdf(input, &output, amount, selection, pdf_core::RotatePageFilter::All, &mut progress, &cancel)
     };
     if result.is_ok() {
         let total = pdf_core::open_and_validate(input)
@@ -200,6 +200,7 @@ fn rotate_errors_and_cancel() {
         &output,
         Rotation::Cw90,
         &PageSelection::Ranges(vec![]),
+        pdf_core::RotatePageFilter::All,
         &mut noop,
         &cancel,
     )
@@ -216,6 +217,7 @@ fn rotate_errors_and_cancel() {
         &output,
         Rotation::Cw90,
         &PageSelection::parse("1-9").unwrap(),
+        pdf_core::RotatePageFilter::All,
         &mut noop,
         &cancel,
     )
@@ -230,6 +232,7 @@ fn rotate_errors_and_cancel() {
         &output,
         Rotation::Cw90,
         &PageSelection::All,
+        pdf_core::RotatePageFilter::All,
         &mut noop,
         &cancelled,
     )

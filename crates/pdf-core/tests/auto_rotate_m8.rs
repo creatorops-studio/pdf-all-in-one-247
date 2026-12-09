@@ -401,11 +401,13 @@ fn damaged_middle_fixture(dir: &Path) -> PathBuf {
         MergeInput {
             path: text4.clone(),
             pages: pdf_core::PageSelection::parse("2").unwrap(),
+            rotation: 0,
         },
         MergeInput::all(&damaged),
         MergeInput {
             path: text4,
             pages: pdf_core::PageSelection::parse("4").unwrap(),
+            rotation: 0,
         },
     ];
     let out = dir.join("vector5.pdf");

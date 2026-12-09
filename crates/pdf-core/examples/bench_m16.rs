@@ -43,6 +43,7 @@ fn main() {
         &out,
         pdf_core::Rotation::Cw90,
         &pdf_core::PageSelection::All,
+        pdf_core::RotatePageFilter::All,
         &mut |_done, _total| {
             progress_gaps.push(last_progress.elapsed().as_millis());
             last_progress = Instant::now();
@@ -58,7 +59,7 @@ fn main() {
     let out4 = tmp_out("manual-4p.pdf");
     let t = Instant::now();
     let _ = pdf_core::rotate_pdf(&four, &out4, pdf_core::Rotation::Cw90,
-        &pdf_core::PageSelection::All, &mut |_, _| {}, &cancel);
+        &pdf_core::PageSelection::All, pdf_core::RotatePageFilter::All, &mut |_, _| {}, &cancel);
     println!("manual rotate 4p CW90: {} ms", t.elapsed().as_millis());
 
     // --- auto detect, text pages (text-vote path) ---

@@ -197,6 +197,10 @@ pub struct MergeInput {
     pub path: PathBuf,
     /// Pages to take from it ([`PageSelection::All`] = the whole file).
     pub pages: PageSelection,
+    /// Extra quarter-turns clockwise applied to every page taken
+    /// from this file (M18: rotate one file inside the merge
+    /// screen). 0 = no extra turn; values are taken mod 4.
+    pub rotation: u8,
 }
 
 impl MergeInput {
@@ -205,6 +209,21 @@ impl MergeInput {
         MergeInput {
             path: path.into(),
             pages: PageSelection::All,
+            rotation: 0,
+        }
+    }
+
+    /// An input that takes `pages` of `path`, rotating each taken
+    /// page by `rotation` extra quarter-turns clockwise (M18).
+    pub fn with_rotation(
+        path: impl Into<PathBuf>,
+        pages: PageSelection,
+        rotation: u8,
+    ) -> Self {
+        MergeInput {
+            path: path.into(),
+            pages,
+            rotation: rotation % 4,
         }
     }
 }
@@ -311,6 +330,7 @@ pub fn merge_pdfs_with_options(
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
         }
+        let appended_before = all_pages.len();
         let mut doc = load_validated_document(&input.path)?;
         append_part(
             &mut merged,
@@ -321,6 +341,17 @@ pub fn merge_pdfs_with_options(
             &mut all_pages,
             &mut first_catalog,
         )?;
+        // M18: rotate this file's pages inside the merge. The pages
+        // were materialised by `append_part`, so each carries its own
+        // `/Rotate` (default 0); a stored value that is not a multiple
+        // of 90° is left unchanged (U-04 policy, same as `rotate_pdf`
+        // and the Organize editor's extra turns).
+        let turns = input.rotation % 4;
+        if turns != 0 {
+            for page_id in &all_pages[appended_before..] {
+                apply_extra_rotation(&mut merged, *page_id, turns as i16);
+            }
+        }
         if options.blank_separator && index + 1 < total {
             insert_blank_separator(&mut merged, &mut all_pages, &mut max_id)?;
         }
@@ -368,6 +399,21 @@ fn insert_blank_separator(
             ])
         });
     insert_blank_page(merged, all_pages, max_id, media)
+}
+
+/// Add extra quarter-turns to an appended page's stored `/Rotate`
+/// (M18, T-ORG-01 per-file rotation in the merge screen; same rule
+/// as the Organize editor's extra turns in `organize.rs`): new =
+/// (stored + 90 * turns) mod 360. A page whose stored `/Rotate` is
+/// not a multiple of 90° is left unchanged (U-04 policy, same as
+/// `rotate_pdf`).
+fn apply_extra_rotation(merged: &mut Document, page_id: ObjectId, extra_quarter_turns: i16) {
+    let stored = crate::document::page_stored_rotation(merged, page_id).rem_euclid(360);
+    if stored % 90 != 0 {
+        return;
+    }
+    let new = (stored + 90 * extra_quarter_turns as i64).rem_euclid(360);
+    let _ = crate::document::set_page_rotation(merged, page_id, new);
 }
 
 /// Insert one blank page with an explicit MediaBox (M9, T-ORG-07):
@@ -673,6 +719,91 @@ impl Rotation {
     }
 }
 
+/// Which pages a Rotate run applies to (M18, T-ORG-09 bulk
+/// choice): every selected page, or only the portrait / landscape
+/// ones among them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RotatePageFilter {
+    /// Every selected page.
+    #[default]
+    All,
+    /// Only selected pages whose effective orientation is portrait.
+    PortraitOnly,
+    /// Only selected pages whose effective orientation is landscape.
+    LandscapeOnly,
+}
+
+/// Effective orientation of one page (M18, T-ORG-09): the MediaBox
+/// size with the stored `/Rotate` applied, so a portrait page
+/// stored rotated 90° reads as landscape. A square page is
+/// `Square` — neither bulk filter matches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageOrientation {
+    Portrait,
+    Landscape,
+    Square,
+}
+
+/// Effective orientation of every page of one PDF, in document
+/// order (M18, T-ORG-09 bulk filter). A page with no readable
+/// MediaBox reads as `Square` (never matched by a bulk filter)
+/// rather than failing the whole run — the document was already
+/// validated, so this cannot happen for a valid input.
+pub fn page_orientations(input: &Path) -> std::result::Result<Vec<PageOrientation>, Error> {
+    let info = open_and_validate(input)?;
+    let doc = load_validated_document(input)?;
+    let pages = doc.get_pages();
+    let mut out = Vec::with_capacity(info.page_count);
+    for number in 1..=info.page_count as u32 {
+        let Some(page_id) = pages.get(&number) else {
+            out.push(PageOrientation::Square);
+            continue;
+        };
+        let orientation = match page_media_size(&doc, *page_id) {
+            Some((w, h)) => {
+                let stored = crate::document::page_stored_rotation(&doc, *page_id).rem_euclid(360);
+                let (w, h) = if stored == 90 || stored == 270 {
+                    (h, w)
+                } else {
+                    (w, h)
+                };
+                if w < h {
+                    PageOrientation::Portrait
+                } else if w > h {
+                    PageOrientation::Landscape
+                } else {
+                    PageOrientation::Square
+                }
+            }
+            None => PageOrientation::Square,
+        };
+        out.push(orientation);
+    }
+    Ok(out)
+}
+
+/// MediaBox size (width, height) of one page, resolving inheritance
+/// (M18 helper for [`page_orientations`]). `None` when the page has
+/// no readable four-number MediaBox.
+fn page_media_size(doc: &Document, page_id: ObjectId) -> Option<(f32, f32)> {
+    let media = inherited_attr(doc, page_id, b"MediaBox")?;
+    let (_, obj) = doc.dereference(&media).ok()?;
+    let numbers = obj.as_array().ok()?;
+    if numbers.len() != 4 {
+        return None;
+    }
+    let value = |o: &Object| match o {
+        Object::Integer(n) => Some(*n as f32),
+        Object::Real(r) => Some(*r),
+        _ => None,
+    };
+    let x0 = value(&numbers[0])?;
+    let y0 = value(&numbers[1])?;
+    let x1 = value(&numbers[2])?;
+    let y1 = value(&numbers[3])?;
+    Some((x1 - x0, y1 - y0))
+}
+
 /// Outcome of a manual rotation run (T-ORG-09, M8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RotateOutcome {
@@ -693,6 +824,9 @@ pub struct RotateOutcome {
 /// - A selected page's stored `/Rotate` becomes
 ///   `(stored + amount) mod 360`; unselected pages are copied
 ///   unchanged. A page with no stored `/Rotate` counts as 0.
+/// - `filter` (M18) narrows the selected pages further: only the
+///   portrait / landscape ones among them turn. A square page
+///   matches neither filter.
 /// - Only the `/Rotate` entry changes: page content is never
 ///   re-encoded and no page is re-rendered, so the page count is
 ///   unchanged and the file size barely moves.
@@ -709,6 +843,7 @@ pub fn rotate_pdf(
     output: &Path,
     amount: Rotation,
     selection: &PageSelection,
+    filter: RotatePageFilter,
     progress: &mut dyn FnMut(usize, usize),
     cancel: &AtomicBool,
 ) -> std::result::Result<RotateOutcome, Error> {
@@ -716,22 +851,105 @@ pub fn rotate_pdf(
     let page_count = info.page_count as u32;
     // Fail fast on a bad selection (empty, or a page past the end).
     let _ = selection.resolve(page_count, input)?;
+    let orientations = if filter == RotatePageFilter::All {
+        Vec::new()
+    } else {
+        page_orientations(input)?
+    };
+    let decide = |page: u32, orientation: PageOrientation| -> Option<Rotation> {
+        if !selection.contains(page) {
+            return None;
+        }
+        match filter {
+            RotatePageFilter::All => Some(amount),
+            RotatePageFilter::PortraitOnly => {
+                if orientation == PageOrientation::Portrait {
+                    Some(amount)
+                } else {
+                    None
+                }
+            }
+            RotatePageFilter::LandscapeOnly => {
+                if orientation == PageOrientation::Landscape {
+                    Some(amount)
+                } else {
+                    None
+                }
+            }
+        }
+    };
+    rotate_pdf_with(input, page_count, &orientations, &decide, output, progress, cancel)
+}
+
+/// Rotate individual pages of one PDF, each by its own quarter-turn
+/// amount (M18, T-ORG-09 per-page mode): `angles` maps 1-based page
+/// numbers to the amount for that page; a page named twice takes the
+/// last amount listed for it; unlisted pages are copied unchanged.
+/// A page past the end of the document, or page 0, fails the run
+/// before anything is written. The quarter-turn, skip and
+/// cancellation contract is the same as [`rotate_pdf`].
+pub fn rotate_pdf_per_page(
+    input: &Path,
+    output: &Path,
+    angles: &[(u32, Rotation)],
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<RotateOutcome, Error> {
+    let info = open_and_validate(input)?;
+    let page_count = info.page_count as u32;
+    // Fail fast on a bad page number, before anything is written.
+    let mut by_page: std::collections::HashMap<u32, Rotation> = std::collections::HashMap::new();
+    for (page, amount) in angles {
+        if *page == 0 || *page > page_count {
+            return Err(Error::Unparseable {
+                path: input.to_path_buf(),
+                detail: format!(
+                    "page {page} is beyond the end of the document ({page_count} pages)"
+                ),
+            });
+        }
+        by_page.insert(*page, *amount);
+    }
+    let orientations = Vec::new();
+    let decide = |page: u32, _orientation: PageOrientation| -> Option<Rotation> {
+        by_page.get(&page).copied()
+    };
+    rotate_pdf_with(input, page_count, &orientations, &decide, output, progress, cancel)
+}
+
+/// Shared rotation loop for [`rotate_pdf`] and
+/// [`rotate_pdf_per_page`]: `decide` names the amount for a page
+/// (or `None` to leave it unchanged). `orientations` is the
+/// per-page orientation list when the caller needs it (empty
+/// otherwise — indexed by page number only when non-empty).
+fn rotate_pdf_with(
+    input: &Path,
+    page_count: u32,
+    orientations: &[PageOrientation],
+    decide: &dyn Fn(u32, PageOrientation) -> Option<Rotation>,
+    output: &Path,
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<RotateOutcome, Error> {
     let mut doc = load_validated_document(input)?;
     let pages = doc.get_pages();
-    let step = amount.degrees_cw() as i64;
     let mut rotated: Vec<u32> = Vec::new();
     let mut skipped: Vec<u32> = Vec::new();
     for (number, page_id) in &pages {
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
         }
-        if selection.contains(*number) {
+        let orientation = orientations
+            .get((*number as usize).saturating_sub(1))
+            .copied()
+            .unwrap_or(PageOrientation::Square);
+        if let Some(amount) = decide(*number, orientation) {
             let stored = crate::document::page_stored_rotation(&doc, *page_id);
             let stored = stored.rem_euclid(360);
             if stored % 90 != 0 {
                 skipped.push(*number);
             } else {
-                let new = (stored + step) % 360;
+                let new = (stored + amount.degrees_cw() as i64) % 360;
                 crate::document::set_page_rotation(&mut doc, *page_id, new)?;
                 rotated.push(*number);
             }

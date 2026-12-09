@@ -469,6 +469,7 @@ fn ocr01_encrypted_input_fails_before_recognition() {
             "pw",
             None,
             EncryptionStrength::Aes256,
+            &pdf_core::ProtectRestrictions::default(),
             None,
             &input,
             &mut progress,

@@ -71,6 +71,7 @@ fn run_protect(
     pw: &str,
     owner: Option<&str>,
     strength: EncryptionStrength,
+    restrictions: &pdf_core::ProtectRestrictions,
     current: Option<&str>,
     out: &Path,
 ) -> pdf_core::ProtectOutcome {
@@ -80,6 +81,7 @@ fn run_protect(
         pw,
         owner,
         strength,
+        restrictions,
         current,
         out,
         &mut no_progress(),
@@ -108,7 +110,7 @@ fn sec01_protect_aes256_round_trip() {
     let dir = unique_temp_dir("sec01");
     let input = fixture("spike-b-base-3page.pdf");
     let out = dir.join("protected.pdf");
-    let outcome = run_protect(&input, USER_PW, None, EncryptionStrength::Aes256, None, &out);
+    let outcome = run_protect(&input, USER_PW, None, EncryptionStrength::Aes256, &pdf_core::ProtectRestrictions::default(), None, &out);
     assert_eq!(outcome.page_count, 3);
     assert_eq!(outcome.strength, EncryptionStrength::Aes256);
     // Fresh reader: asks for the password (encrypted), refuses a
@@ -138,7 +140,7 @@ fn sec01_protect_aes128_round_trip() {
     let dir = unique_temp_dir("sec01-128");
     let input = fixture("spike-b-base-3page.pdf");
     let out = dir.join("protected128.pdf");
-    let outcome = run_protect(&input, USER_PW, None, EncryptionStrength::Aes128, None, &out);
+    let outcome = run_protect(&input, USER_PW, None, EncryptionStrength::Aes128, &pdf_core::ProtectRestrictions::default(), None, &out);
     assert_eq!(outcome.strength, EncryptionStrength::Aes128);
     assert!(is_protected(&out).unwrap());
     assert_wrong_password_refused(&out);
@@ -159,7 +161,15 @@ fn sec01_protect_aes256_encrypt_dict_is_v5() {
     let dir = unique_temp_dir("sec01-v5");
     let input = fixture("spike-b-base-3page.pdf");
     let out = dir.join("protected256.pdf");
-    run_protect(&input, USER_PW, None, EncryptionStrength::Aes256, None, &out);
+    run_protect(
+        &input,
+        USER_PW,
+        None,
+        EncryptionStrength::Aes256,
+        &pdf_core::ProtectRestrictions::default(),
+        None,
+        &out,
+    );
     // V=5, R=6 (AES-256 R6), read from a plain load — a password
     // load strips /Encrypt from the trailer.
     let plain = Document::load(&out).expect("plain load of a protected file");
@@ -180,6 +190,7 @@ fn sec01_protect_with_separate_owner_password() {
         USER_PW,
         Some(OWNER_PW),
         EncryptionStrength::Aes256,
+        &pdf_core::ProtectRestrictions::default(),
         None,
         &out,
     );
@@ -201,6 +212,7 @@ fn sec01_empty_password_refused() {
         "",
         None,
         EncryptionStrength::Aes256,
+        &pdf_core::ProtectRestrictions::default(),
         None,
         &out,
         &mut no_progress(),
@@ -216,7 +228,7 @@ fn sec01_reprotect_with_current_password() {
     let dir = unique_temp_dir("sec01-re");
     let input = fixture("spike-b-base-3page.pdf");
     let once = dir.join("once.pdf");
-    run_protect(&input, USER_PW, None, EncryptionStrength::Aes256, None, &once);
+    run_protect(&input, USER_PW, None, EncryptionStrength::Aes256, &pdf_core::ProtectRestrictions::default(), None, &once);
     // Correct current password: re-protect with a new one.
     let twice = dir.join("twice.pdf");
     let outcome = run_protect(
@@ -224,6 +236,7 @@ fn sec01_reprotect_with_current_password() {
         NEW_PW,
         None,
         EncryptionStrength::Aes256,
+        &pdf_core::ProtectRestrictions::default(),
         Some(USER_PW),
         &twice,
     );
@@ -243,6 +256,7 @@ fn sec01_reprotect_with_current_password() {
         NEW_PW,
         None,
         EncryptionStrength::Aes256,
+        &pdf_core::ProtectRestrictions::default(),
         Some(WRONG_PW),
         &failed,
         &mut no_progress(),
@@ -261,6 +275,7 @@ fn sec01_reprotect_with_current_password() {
         NEW_PW,
         None,
         EncryptionStrength::Aes256,
+        &pdf_core::ProtectRestrictions::default(),
         None,
         &failed2,
         &mut no_progress(),
@@ -276,7 +291,7 @@ fn sec02_unlock_round_trip() {
     let dir = unique_temp_dir("sec02");
     let input = fixture("spike-b-base-3page.pdf");
     let protected = dir.join("protected.pdf");
-    run_protect(&input, USER_PW, None, EncryptionStrength::Aes256, None, &protected);
+    run_protect(&input, USER_PW, None, EncryptionStrength::Aes256, &pdf_core::ProtectRestrictions::default(), None, &protected);
     let out = dir.join("unlocked.pdf");
     let outcome = run_unlock(&protected, USER_PW, &out);
     assert_eq!(outcome.page_count, 3);
@@ -302,7 +317,7 @@ fn sec02_unlock_wrong_password_refused() {
     let dir = unique_temp_dir("sec02-wrong");
     let input = fixture("spike-b-base-3page.pdf");
     let protected = dir.join("protected.pdf");
-    run_protect(&input, USER_PW, None, EncryptionStrength::Aes128, None, &protected);
+    run_protect(&input, USER_PW, None, EncryptionStrength::Aes128, &pdf_core::ProtectRestrictions::default(), None, &protected);
     let out = dir.join("unlocked.pdf");
     let cancel = AtomicBool::new(false);
     let err = unlock_pdf(&protected, WRONG_PW, &out, &mut no_progress(), &cancel)
@@ -345,6 +360,7 @@ fn sec01_cancel_writes_nothing() {
         USER_PW,
         None,
         EncryptionStrength::Aes256,
+        &pdf_core::ProtectRestrictions::default(),
         None,
         &out,
         &mut no_progress(),

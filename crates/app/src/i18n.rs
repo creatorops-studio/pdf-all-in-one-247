@@ -127,8 +127,6 @@ pub struct Strings {
     pub options_heading: &'static str,
     pub merge_blank: &'static str,
     pub merge_blank_expl: &'static str,
-    pub compress_smaller: &'static str,
-    pub compress_smaller_expl: &'static str,
     pub no_options: &'static str,
     pub output_name_label: &'static str,
     pub output_folder_label: &'static str,
@@ -183,9 +181,7 @@ const EN: Strings = Strings {
     options_heading: "Options",
     merge_blank: "Insert a blank page between documents",
     merge_blank_expl: "Keeps each original document visually separate in the merged file.",
-    compress_smaller: "Prefer a smaller file over quality",
-    compress_smaller_expl: "A stronger squeeze: smaller output, visibly lower quality.",
-    no_options: "This tool has no extra options in the prototype — the defaults already give a good result.",
+    no_options: "This tool has no extra options — the defaults already give a good result.",
     output_name_label: "Output file name",
     output_folder_label: "Output folder: same folder as the input.",
     run_merge: "Merge PDFs",
@@ -240,9 +236,7 @@ const AR: Strings = Strings {
     options_heading: "الخيارات",
     merge_blank: "أدرج صفحة فارغة بين المستندات",
     merge_blank_expl: "يبقي كل مستند أصلي منفصلاً بصرياً في الملف المدمج.",
-    compress_smaller: "فضّل ملفاً أصغر على الجودة",
-    compress_smaller_expl: "ضغط أقوى: ملف أصغر بجودة أقل وضوحاً.",
-    no_options: "لا خيارات إضافية لهذه الأداة في النموذج — الإعدادات الافتراضية تعطي نتيجة جيدة.",
+    no_options: "لا خيارات إضافية لهذه الأداة — الإعدادات الافتراضية تعطي نتيجة جيدة.",
     output_name_label: "اسم ملف الإخراج",
     output_folder_label: "مجلد الإخراج: نفس مجلد الإدخال.",
     run_merge: "دمج ملفات PDF",
@@ -296,9 +290,7 @@ const DE: Strings = Strings {
     options_heading: "Optionen",
     merge_blank: "Leere Seite zwischen den Dokumenten einfügen",
     merge_blank_expl: "Hält jedes Originaldokument im zusammengeführten Dokument optisch getrennt.",
-    compress_smaller: "Kleinere Datei statt Qualität bevorzugen",
-    compress_smaller_expl: "Stärkere Komprimierung: kleinere Ausgabedatei bei sichtbar geringerer Qualität.",
-    no_options: "Dieses Werkzeug hat in diesem Prototyp keine weiteren Optionen — die Standardeinstellungen liefern bereits ein gutes Ergebnis.",
+    no_options: "Dieses Werkzeug hat keine weiteren Optionen — die Standardeinstellungen liefern bereits ein gutes Ergebnis.",
     output_name_label: "Name der Ausgabedatei",
     output_folder_label: "Ausgabeordner: derselbe Ordner wie die Eingabedatei.",
     run_merge: "PDF-Dateien zusammenführen",
@@ -1312,6 +1304,13 @@ pub struct JobStrings {
     /// Note: `The output is password-protected ({}).`
     /// (`{}` = strength name, e.g. `AES-256`)
     pub protect_note: &'static str,
+    /// Note: `The output is password-protected ({}). Not allowed: {}.`
+    /// (`{}` = strength name, `{}` = denied actions, localised)
+    pub protect_note_denied: &'static str,
+    /// `No embedded images were found in this PDF.`
+    pub extract_no_images: &'static str,
+    /// Note: `{} embedded image(s) could not be extracted.`
+    pub extract_skipped: &'static str,
     /// Note: `The output is no longer password-protected.`
     pub unlock_note: &'static str,
 }
@@ -1354,6 +1353,9 @@ const JOB_EN: JobStrings = JobStrings {
     compress_note: "Compressed from {} bytes to {} bytes ({}% smaller).",
     ocr_none_needed: "No page needed recognition — every page already has text.",
     protect_note: "The output is password-protected ({}).",
+    protect_note_denied: "The output is password-protected ({}). Not allowed: {}.",
+    extract_no_images: "No embedded images were found in this PDF.",
+    extract_skipped: "{} embedded image(s) could not be extracted.",
     unlock_note: "The output is no longer password-protected.",
 };
 
@@ -1395,6 +1397,9 @@ const JOB_AR: JobStrings = JobStrings {
     compress_note: "تم الضغط من {} بايت إلى {} بايت (أصغر بنسبة {}٪).",
     ocr_none_needed: "لا صفحة تحتاج إلى تعرف — كل صفحة تحتوي على نص بالفعل.",
     protect_note: "الإخراج محمي بكلمة مرور ({}).",
+    protect_note_denied: "الإخراج محمي بكلمة مرور ({}). غير مسموح به: {}.",
+    extract_no_images: "لم يتم العثور على صور مضمّنة في ملف PDF هذا.",
+    extract_skipped: "تعذّر استخراج {} صورة (صور) مضمّنة.",
     unlock_note: "الإخراج لم يعد محمياً بكلمة مرور.",
 };
 
@@ -1436,6 +1441,9 @@ const JOB_DE: JobStrings = JobStrings {
     compress_note: "Von {} Byte auf {} Byte komprimiert ({} % kleiner).",
     ocr_none_needed: "Keine Seite musste erkannt werden — jede Seite enthält bereits Text.",
     protect_note: "Die Ausgabe ist passwortgeschützt ({}).",
+    protect_note_denied: "Die Ausgabe ist passwortgeschützt ({}). Nicht erlaubt: {}.",
+    extract_no_images: "In dieser PDF-Datei wurden keine eingebetteten Bilder gefunden.",
+    extract_skipped: "{} eingebettete(s) Bild(er) konnte(n) nicht extrahiert werden.",
     unlock_note: "Die Ausgabe ist nicht mehr passwortgeschützt.",
 };
 
@@ -1528,6 +1536,55 @@ pub fn job_compress_note(
 }
 pub fn job_protect_note(lang: Language, strength: &str) -> String {
     fill(job_strings(lang).protect_note, &[strength])
+}
+
+/// Protect result note with the denied actions listed (M18): the
+/// note names what the output forbids, so the panel states the
+/// restrictions instead of only the strength. `denied` are the
+/// localised short names from [`protect_restriction_name`].
+pub fn job_protect_note_restricted(lang: Language, strength: &str, denied: &str) -> String {
+    fill(job_strings(lang).protect_note_denied, &[strength, denied])
+}
+
+/// Extract result note: how many embedded images could not be
+/// extracted (M18).
+pub fn job_extract_skipped_note(lang: Language, n: usize) -> String {
+    fill(
+        job_strings(lang).extract_skipped,
+        &[&n.to_string()],
+    )
+}
+
+/// Localised short name of one denied Protect action (M18), for the
+/// result note's denied list.
+pub fn protect_restriction_name(
+    lang: Language,
+    kind: pdf_core::ProtectRestriction,
+) -> &'static str {
+    use pdf_core::ProtectRestriction::*;
+    match (lang, kind) {
+        (Language::English, Print) => "printing",
+        (Language::English, Modify) => "modifying",
+        (Language::English, Copy) => "copying",
+        (Language::English, Annotate) => "comments",
+        (Language::English, FillForms) => "filling in forms",
+        (Language::English, AccessibilityExtract) => "accessibility extraction",
+        (Language::English, Assemble) => "assembling",
+        (Language::Arabic, Print) => "الطباعة",
+        (Language::Arabic, Modify) => "التعديل",
+        (Language::Arabic, Copy) => "النسخ",
+        (Language::Arabic, Annotate) => "التعليقات",
+        (Language::Arabic, FillForms) => "تعبئة النماذج",
+        (Language::Arabic, AccessibilityExtract) => "استخراج النص لذوي الاحتياجات الخاصة",
+        (Language::Arabic, Assemble) => "التجميع",
+        (Language::German, Print) => "Drucken",
+        (Language::German, Modify) => "Ändern",
+        (Language::German, Copy) => "Kopieren",
+        (Language::German, Annotate) => "Kommentare",
+        (Language::German, FillForms) => "Ausfüllen von Formularen",
+        (Language::German, AccessibilityExtract) => "Textextraktion für Barrierefreiheit",
+        (Language::German, Assemble) => "Zusammenstellen",
+    }
 }
 
 /// PDF-to-Text result note: which pages had no text layer, as ONE
@@ -1911,6 +1968,114 @@ pub struct AppStrings {
     /// M17 — Organize run blocker: `All pages were deleted — add
     /// pages back or reset to run.`
     pub organize_all_deleted: &'static str,
+    /// M18 — Compress panel: `Quality level`
+    pub compress_mode_quality: &'static str,
+    /// M18 — Compress panel: `Target size`
+    pub compress_mode_target: &'static str,
+    /// M18 — Compress panel: `High (best quality)`
+    pub compress_high: &'static str,
+    /// M18 — Compress panel: `Medium`
+    pub compress_medium: &'static str,
+    /// M18 — Compress panel: `Low (smallest file)`
+    pub compress_low: &'static str,
+    /// M18 — Compress panel: `Custom`
+    pub compress_custom: &'static str,
+    /// M18 — Compress panel: `Quality:`
+    pub compress_quality_label: &'static str,
+    /// M18 — Compress panel: `Maximum image resolution:`
+    pub compress_dpi_label: &'static str,
+    /// M18 — Compress panel: `Remove unused objects`
+    pub compress_remove_unused: &'static str,
+    /// M18 — Compress panel: `Keep document metadata`
+    pub compress_keep_metadata: &'static str,
+    /// M18 — Compress panel: `Keep embedded files`
+    pub compress_keep_attachments: &'static str,
+    /// M18 — Compress panel: `Target file size:`
+    pub compress_target_label: &'static str,
+    /// M18 — Merge panel: `Sort A–Z`
+    pub merge_sort_az: &'static str,
+    /// M18 — Merge panel: `Pages and rotation per file:`
+    pub merge_pages_heading: &'static str,
+    /// M18 — Merge panel: `Empty means all pages (e.g. 1-3, 5).`
+    pub merge_pages_hint: &'static str,
+    /// M18 — Rotate panel: `Pages (e.g. 1-3, 5; empty = all):`
+    pub rotate_pages_label: &'static str,
+    /// M18 — Rotate panel: `Apply to:`
+    pub rotate_scope_label: &'static str,
+    /// M18 — Rotate panel: `All pages`
+    pub rotate_scope_all: &'static str,
+    /// M18 — Rotate panel: `Portrait pages only`
+    pub rotate_scope_portrait: &'static str,
+    /// M18 — Rotate panel: `Landscape pages only`
+    pub rotate_scope_landscape: &'static str,
+    /// M18 — Rotate panel: `Per page (set each page's angle)`
+    pub rotate_per_page: &'static str,
+    /// M18 — Rotate panel: `Set all pages to the angle above`
+    pub rotate_set_all: &'static str,
+    /// M18 — Rotate panel: `Portrait pages to the angle above`
+    pub rotate_set_portrait: &'static str,
+    /// M18 — Rotate panel: `Landscape pages to the angle above`
+    pub rotate_set_landscape: &'static str,
+    /// M18 — Images-to-PDF panel: `Page size:`
+    pub images_page_size_label: &'static str,
+    /// M18 — Images-to-PDF panel: `Fit to image`
+    pub images_size_fit: &'static str,
+    /// M18 — Images-to-PDF panel: `A4` (standard name, same in all languages)
+    pub images_size_a4: &'static str,
+    /// M18 — Images-to-PDF panel: `US Letter` (standard name, same in all languages)
+    pub images_size_letter: &'static str,
+    /// M18 — Images-to-PDF panel: `Orientation:`
+    pub images_orientation_label: &'static str,
+    /// M18 — Images-to-PDF panel: `Portrait`
+    pub images_portrait: &'static str,
+    /// M18 — Images-to-PDF panel: `Landscape`
+    pub images_landscape: &'static str,
+    /// M18 — Images-to-PDF panel: `Margins:`
+    pub images_margin_label: &'static str,
+    /// M18 — Images-to-PDF panel: `No margins`
+    pub images_margin_none: &'static str,
+    /// M18 — Images-to-PDF panel: `Small`
+    pub images_margin_small: &'static str,
+    /// M18 — Images-to-PDF panel: `Big`
+    pub images_margin_big: &'static str,
+    /// M18 — Images-to-PDF panel: `Image fit:`
+    pub images_fit_label: &'static str,
+    /// M18 — Images-to-PDF panel: `Fit (whole image visible)`
+    pub images_fit_fit: &'static str,
+    /// M18 — Images-to-PDF panel: `Fill (covers the page)`
+    pub images_fit_fill: &'static str,
+    /// M18 — Images-to-PDF panel: `Rotation per file:`
+    pub images_rotation_heading: &'static str,
+    /// M18 — PDF-to-Images panel: `Mode:`
+    pub pdf_images_mode_label: &'static str,
+    /// M18 — PDF-to-Images panel: `Render pages as images`
+    pub pdf_images_mode_render: &'static str,
+    /// M18 — PDF-to-Images panel: `Extract embedded images`
+    pub pdf_images_mode_extract: &'static str,
+    /// M18 — PDF-to-Images panel: `Quality preset:`
+    pub pdf_images_quality_preset_label: &'static str,
+    /// M18 — PDF-to-Images panel: `Normal`
+    pub pdf_images_quality_normal: &'static str,
+    /// M18 — PDF-to-Images panel: `Recommended`
+    pub pdf_images_quality_recommended: &'static str,
+    /// M18 — PDF-to-Images panel: `High`
+    pub pdf_images_quality_high: &'static str,
+    /// M18 — Protect panel: `Allowed actions:`
+    pub protect_restrictions_heading: &'static str,
+    /// M18 — Protect panel: `Allow printing`
+    pub protect_allow_print: &'static str,
+    /// M18 — Protect panel: `Allow modifying`
+    pub protect_allow_modify: &'static str,
+    /// M18 — Protect panel: `Allow copying text and images`
+    pub protect_allow_copy: &'static str,
+    /// M18 — Protect panel: `Allow comments and annotations`
+    pub protect_allow_annotate: &'static str,
+    /// M18 — Protect panel: `Allow filling in forms`
+    pub protect_allow_fill: &'static str,
+    /// M18 — Protect panel: `Allow text extraction for accessibility`
+    pub protect_allow_accessibility: &'static str,
+    /// M18 — Protect panel: `Allow assembling (insert, rotate, delete pages)`
+    pub protect_allow_assemble: &'static str,
 }
 
 const APP_EN: AppStrings = AppStrings {
@@ -2014,6 +2179,60 @@ const APP_EN: AppStrings = AppStrings {
     organize_delete: "Delete",
     organize_blank_label: "Blank",
     organize_all_deleted: "All pages were deleted — add pages back or reset to run.",
+    compress_mode_quality: "Quality level",
+    compress_mode_target: "Target size",
+    compress_high: "High (best quality)",
+    compress_medium: "Medium",
+    compress_low: "Low (smallest file)",
+    compress_custom: "Custom",
+    compress_quality_label: "Quality:",
+    compress_dpi_label: "Maximum image resolution:",
+    compress_remove_unused: "Remove unused objects",
+    compress_keep_metadata: "Keep document metadata",
+    compress_keep_attachments: "Keep embedded files",
+    compress_target_label: "Target file size:",
+    merge_sort_az: "Sort A–Z",
+    merge_pages_heading: "Pages and rotation per file:",
+    merge_pages_hint: "Empty means all pages (e.g. 1-3, 5).",
+    rotate_pages_label: "Pages (e.g. 1-3, 5; empty = all):",
+    rotate_scope_label: "Apply to:",
+    rotate_scope_all: "All pages",
+    rotate_scope_portrait: "Portrait pages only",
+    rotate_scope_landscape: "Landscape pages only",
+    rotate_per_page: "Per page (set each page's angle)",
+    rotate_set_all: "Set all pages to the angle above",
+    rotate_set_portrait: "Portrait pages to the angle above",
+    rotate_set_landscape: "Landscape pages to the angle above",
+    images_page_size_label: "Page size:",
+    images_size_fit: "Fit to image",
+    images_size_a4: "A4",
+    images_size_letter: "US Letter",
+    images_orientation_label: "Orientation:",
+    images_portrait: "Portrait",
+    images_landscape: "Landscape",
+    images_margin_label: "Margins:",
+    images_margin_none: "No margins",
+    images_margin_small: "Small",
+    images_margin_big: "Big",
+    images_fit_label: "Image fit:",
+    images_fit_fit: "Fit (whole image visible)",
+    images_fit_fill: "Fill (covers the page)",
+    images_rotation_heading: "Rotation per file:",
+    pdf_images_mode_label: "Mode:",
+    pdf_images_mode_render: "Render pages as images",
+    pdf_images_mode_extract: "Extract embedded images",
+    pdf_images_quality_preset_label: "Quality preset:",
+    pdf_images_quality_normal: "Normal",
+    pdf_images_quality_recommended: "Recommended",
+    pdf_images_quality_high: "High",
+    protect_restrictions_heading: "Allowed actions:",
+    protect_allow_print: "Allow printing",
+    protect_allow_modify: "Allow modifying",
+    protect_allow_copy: "Allow copying text and images",
+    protect_allow_annotate: "Allow comments and annotations",
+    protect_allow_fill: "Allow filling in forms",
+    protect_allow_accessibility: "Allow text extraction for accessibility",
+    protect_allow_assemble: "Allow assembling (insert, rotate, delete pages)",
 };
 
 const APP_AR: AppStrings = AppStrings {
@@ -2117,6 +2336,60 @@ const APP_AR: AppStrings = AppStrings {
     organize_delete: "حذف",
     organize_blank_label: "فارغة",
     organize_all_deleted: "تم حذف كل الصفحات — أعد إضافة صفحات أو أعد التعيين للتشغيل.",
+    compress_mode_quality: "مستوى الجودة",
+    compress_mode_target: "الحجم المستهدف",
+    compress_high: "عالٍ (أفضل جودة)",
+    compress_medium: "متوسط",
+    compress_low: "منخفض (أصغر ملف)",
+    compress_custom: "مخصص",
+    compress_quality_label: "الجودة:",
+    compress_dpi_label: "أقصى دقة للصور:",
+    compress_remove_unused: "إزالة العناصر غير المستخدمة",
+    compress_keep_metadata: "الاحتفاظ ببيانات المستند",
+    compress_keep_attachments: "الاحتفاظ بالملفات المضمّنة",
+    compress_target_label: "حجم الملف المستهدف:",
+    merge_sort_az: "ترتيب أ–ي",
+    merge_pages_heading: "الصفحات والتدوير لكل ملف:",
+    merge_pages_hint: "فارغ يعني كل الصفحات (مثال: 1-3، 5).",
+    rotate_pages_label: "الصفحات (مثال: 1-3، 5؛ فارغ = الكل):",
+    rotate_scope_label: "تطبيق على:",
+    rotate_scope_all: "كل الصفحات",
+    rotate_scope_portrait: "الصفحات العمودية فقط",
+    rotate_scope_landscape: "الصفحات الأفقية فقط",
+    rotate_per_page: "لكل صفحة (حدد زاوية كل صفحة)",
+    rotate_set_all: "تعيين كل الصفحات إلى الزاوية أعلاه",
+    rotate_set_portrait: "الصفحات العمودية إلى الزاوية أعلاه",
+    rotate_set_landscape: "الصفحات الأفقية إلى الزاوية أعلاه",
+    images_page_size_label: "حجم الصفحة:",
+    images_size_fit: "ملاءمة للصورة",
+    images_size_a4: "A4",
+    images_size_letter: "US Letter",
+    images_orientation_label: "الاتجاه:",
+    images_portrait: "عمودي",
+    images_landscape: "أفقي",
+    images_margin_label: "الهوامش:",
+    images_margin_none: "بدون هوامش",
+    images_margin_small: "صغيرة",
+    images_margin_big: "كبيرة",
+    images_fit_label: "ملاءمة الصورة:",
+    images_fit_fit: "ملاءمة (الصورة كاملة ظاهرة)",
+    images_fit_fill: "ملء (يغطي الصفحة)",
+    images_rotation_heading: "التدوير لكل ملف:",
+    pdf_images_mode_label: "الوضع:",
+    pdf_images_mode_render: "تحويل الصفحات إلى صور",
+    pdf_images_mode_extract: "استخراج الصور المضمّنة",
+    pdf_images_quality_preset_label: "إعداد الجودة المسبق:",
+    pdf_images_quality_normal: "عادي",
+    pdf_images_quality_recommended: "موصى به",
+    pdf_images_quality_high: "عالٍ",
+    protect_restrictions_heading: "الإجراءات المسموح بها:",
+    protect_allow_print: "السماح بالطباعة",
+    protect_allow_modify: "السماح بالتعديل",
+    protect_allow_copy: "السماح بنسخ النص والصور",
+    protect_allow_annotate: "السماح بالتعليقات والملاحظات",
+    protect_allow_fill: "السماح بتعبئة النماذج",
+    protect_allow_accessibility: "السماح باستخراج النص لذوي الاحتياجات الخاصة",
+    protect_allow_assemble: "السماح بالتجميع (إدراج الصفحات وتدويرها وحذفها)",
 };
 
 const APP_DE: AppStrings = AppStrings {
@@ -2220,6 +2493,60 @@ const APP_DE: AppStrings = AppStrings {
     organize_delete: "Löschen",
     organize_blank_label: "Leer",
     organize_all_deleted: "Alle Seiten wurden gelöscht — fügen Sie Seiten wieder hinzu oder setzen Sie zurück, um auszuführen.",
+    compress_mode_quality: "Qualitätsstufe",
+    compress_mode_target: "Zielgröße",
+    compress_high: "Hoch (beste Qualität)",
+    compress_medium: "Mittel",
+    compress_low: "Niedrig (kleinste Datei)",
+    compress_custom: "Benutzerdefiniert",
+    compress_quality_label: "Qualität:",
+    compress_dpi_label: "Maximale Bildauflösung:",
+    compress_remove_unused: "Unbenutzte Objekte entfernen",
+    compress_keep_metadata: "Dokumentmetadaten behalten",
+    compress_keep_attachments: "Eingebettete Dateien behalten",
+    compress_target_label: "Zieldateigröße:",
+    merge_sort_az: "A–Z sortieren",
+    merge_pages_heading: "Seiten und Drehung pro Datei:",
+    merge_pages_hint: "Leer bedeutet alle Seiten (z. B. 1-3, 5).",
+    rotate_pages_label: "Seiten (z. B. 1-3, 5; leer = alle):",
+    rotate_scope_label: "Anwenden auf:",
+    rotate_scope_all: "Alle Seiten",
+    rotate_scope_portrait: "Nur Hochformatseiten",
+    rotate_scope_landscape: "Nur Querformatseiten",
+    rotate_per_page: "Pro Seite (Winkel jeder Seite festlegen)",
+    rotate_set_all: "Alle Seiten auf den obigen Winkel setzen",
+    rotate_set_portrait: "Hochformatseiten auf den obigen Winkel",
+    rotate_set_landscape: "Querformatseiten auf den obigen Winkel",
+    images_page_size_label: "Seitengröße:",
+    images_size_fit: "An Bild anpassen",
+    images_size_a4: "A4",
+    images_size_letter: "US Letter",
+    images_orientation_label: "Ausrichtung:",
+    images_portrait: "Hochformat",
+    images_landscape: "Querformat",
+    images_margin_label: "Ränder:",
+    images_margin_none: "Keine Ränder",
+    images_margin_small: "Klein",
+    images_margin_big: "Groß",
+    images_fit_label: "Bildanpassung:",
+    images_fit_fit: "Einpassen (ganzes Bild sichtbar)",
+    images_fit_fill: "Füllen (deckt die Seite ab)",
+    images_rotation_heading: "Drehung pro Datei:",
+    pdf_images_mode_label: "Modus:",
+    pdf_images_mode_render: "Seiten als Bilder rendern",
+    pdf_images_mode_extract: "Eingebettete Bilder extrahieren",
+    pdf_images_quality_preset_label: "Qualitätsvoreinstellung:",
+    pdf_images_quality_normal: "Normal",
+    pdf_images_quality_recommended: "Empfohlen",
+    pdf_images_quality_high: "Hoch",
+    protect_restrictions_heading: "Erlaubte Aktionen:",
+    protect_allow_print: "Drucken erlauben",
+    protect_allow_modify: "Ändern erlauben",
+    protect_allow_copy: "Kopieren von Text und Bildern erlauben",
+    protect_allow_annotate: "Kommentare und Anmerkungen erlauben",
+    protect_allow_fill: "Ausfüllen von Formularen erlauben",
+    protect_allow_accessibility: "Textextraktion für Barrierefreiheit erlauben",
+    protect_allow_assemble: "Zusammenstellen erlauben (Seiten einfügen, drehen, löschen)",
 };
 
 /// The app string table for a language.
@@ -3000,7 +3327,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 100] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 154] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -3111,6 +3438,60 @@ mod tests {
                 ("organize_delete", t.organize_delete),
                 ("organize_blank_label", t.organize_blank_label),
                 ("organize_all_deleted", t.organize_all_deleted),
+                ("compress_mode_quality", t.compress_mode_quality),
+                ("compress_mode_target", t.compress_mode_target),
+                ("compress_high", t.compress_high),
+                ("compress_medium", t.compress_medium),
+                ("compress_low", t.compress_low),
+                ("compress_custom", t.compress_custom),
+                ("compress_quality_label", t.compress_quality_label),
+                ("compress_dpi_label", t.compress_dpi_label),
+                ("compress_remove_unused", t.compress_remove_unused),
+                ("compress_keep_metadata", t.compress_keep_metadata),
+                ("compress_keep_attachments", t.compress_keep_attachments),
+                ("compress_target_label", t.compress_target_label),
+                ("merge_sort_az", t.merge_sort_az),
+                ("merge_pages_heading", t.merge_pages_heading),
+                ("merge_pages_hint", t.merge_pages_hint),
+                ("rotate_pages_label", t.rotate_pages_label),
+                ("rotate_scope_label", t.rotate_scope_label),
+                ("rotate_scope_all", t.rotate_scope_all),
+                ("rotate_scope_portrait", t.rotate_scope_portrait),
+                ("rotate_scope_landscape", t.rotate_scope_landscape),
+                ("rotate_per_page", t.rotate_per_page),
+                ("rotate_set_all", t.rotate_set_all),
+                ("rotate_set_portrait", t.rotate_set_portrait),
+                ("rotate_set_landscape", t.rotate_set_landscape),
+                ("images_page_size_label", t.images_page_size_label),
+                ("images_size_fit", t.images_size_fit),
+                ("images_size_a4", t.images_size_a4),
+                ("images_size_letter", t.images_size_letter),
+                ("images_orientation_label", t.images_orientation_label),
+                ("images_portrait", t.images_portrait),
+                ("images_landscape", t.images_landscape),
+                ("images_margin_label", t.images_margin_label),
+                ("images_margin_none", t.images_margin_none),
+                ("images_margin_small", t.images_margin_small),
+                ("images_margin_big", t.images_margin_big),
+                ("images_fit_label", t.images_fit_label),
+                ("images_fit_fit", t.images_fit_fit),
+                ("images_fit_fill", t.images_fit_fill),
+                ("images_rotation_heading", t.images_rotation_heading),
+                ("pdf_images_mode_label", t.pdf_images_mode_label),
+                ("pdf_images_mode_render", t.pdf_images_mode_render),
+                ("pdf_images_mode_extract", t.pdf_images_mode_extract),
+                ("pdf_images_quality_preset_label", t.pdf_images_quality_preset_label),
+                ("pdf_images_quality_normal", t.pdf_images_quality_normal),
+                ("pdf_images_quality_recommended", t.pdf_images_quality_recommended),
+                ("pdf_images_quality_high", t.pdf_images_quality_high),
+                ("protect_restrictions_heading", t.protect_restrictions_heading),
+                ("protect_allow_print", t.protect_allow_print),
+                ("protect_allow_modify", t.protect_allow_modify),
+                ("protect_allow_copy", t.protect_allow_copy),
+                ("protect_allow_annotate", t.protect_allow_annotate),
+                ("protect_allow_fill", t.protect_allow_fill),
+                ("protect_allow_accessibility", t.protect_allow_accessibility),
+                ("protect_allow_assemble", t.protect_allow_assemble),
             ]
         }
         for lang in ALL_LANGS {
@@ -3172,6 +3553,18 @@ mod tests {
         assert_eq!(en.organize_rotate, "Rotate");
         assert_eq!(en.organize_duplicate, "Duplicate");
         assert_eq!(en.organize_delete, "Delete");
+        // M18 spot-checks: the Compress / Rotate / Protect panel strings.
+        assert_eq!(en.compress_high, "High (best quality)");
+        assert_eq!(en.compress_low, "Low (smallest file)");
+        assert_eq!(en.compress_target_label, "Target file size:");
+        assert_eq!(en.merge_sort_az, "Sort A–Z");
+        assert_eq!(en.rotate_per_page, "Per page (set each page's angle)");
+        assert_eq!(en.rotate_scope_portrait, "Portrait pages only");
+        assert_eq!(en.images_size_a4, "A4");
+        assert_eq!(en.pdf_images_mode_extract, "Extract embedded images");
+        assert_eq!(en.protect_allow_print, "Allow printing");
+        assert_eq!(en.protect_allow_assemble, "Allow assembling (insert, rotate, delete pages)");
+
         assert_eq!(
             en.cannot_use_here,
             "\"{}\" cannot be used here — this tool accepts {}."
@@ -3201,12 +3594,14 @@ mod tests {
         // `osd`), the number-only `180°`, the standard name
         // `AES-128`, the unit suffix ` dpi`, and (German only)
         // the `%` suffix.
-        let identical_in_all: [&str; 5] = [
+        let identical_in_all: [&str; 7] = [
             "method_text_vote",
             "method_osd",
             "rotate_180",
             "aes128",
             "dpi_suffix",
+            "images_size_a4",
+            "images_size_letter",
         ];
         for lang in [Language::Arabic, Language::German] {
             let other = app_strings(lang);
@@ -3219,6 +3614,10 @@ mod tests {
                 }
                 // "Beta" is the same channel name in German.
                 if lang == Language::German && field == "settings_channel_beta" {
+                    continue;
+                }
+                // "Normal" is the same word in German.
+                if lang == Language::German && field == "pdf_images_quality_normal" {
                     continue;
                 }
                 let other_value = fields(other)

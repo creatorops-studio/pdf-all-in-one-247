@@ -95,6 +95,12 @@ pub struct JobResult {
     /// note is lost, the way the merged table (M11e) keeps every
     /// file's rows instead of only the first file's.
     pub notes_by_file: Option<Vec<(String, String)>>,
+    /// All output file paths, in run order (M18). The headline
+    /// fields above describe the first output only; "Continue
+    /// with" carries every path to a next tool that takes
+    /// multiple files (e.g. Split → Merge), and only the first
+    /// path to a single-file tool.
+    pub all_paths: Vec<PathBuf>,
 }
 
 /// A running job: the worker handle plus the progress shown so far.
@@ -195,6 +201,31 @@ impl SplitSizeUnit {
         };
         (value * per_unit).round().clamp(0.0, u64::MAX as f64) as u64
     }
+}
+
+/// Rotate mode picked in the M18 Rotate panel (T-ORG-09): the
+/// one-click Auto-Rotate detection pipeline, one quarter-turn for
+/// the selected pages, or a different quarter-turn per page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RotateModeUi {
+    /// One quarter-turn for the selected pages (M8 behaviour).
+    #[default]
+    Manual,
+    /// A different quarter-turn per page (M18).
+    PerPage,
+    /// The Auto-Rotate detection pipeline (M11c).
+    Auto,
+}
+
+/// Compress mode picked in the M18 Compress panel (T-CMP-01):
+/// compress by quality level, or shrink towards a target size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompressModeUi {
+    /// Quality level (High / Medium / Low / Custom).
+    #[default]
+    Quality,
+    /// Target file size (100 KB … 2 MB).
+    Target,
 }
 
 /// One entry of the M17 page editor working list (T-ORG-03/04).
@@ -966,8 +997,27 @@ pub struct PdfApp {
     /// Merge option: insert a blank page between merged documents.
     /// Default off — the primary button must work untouched (§5.3).
     merge_blank_separator: bool,
-    /// Compress option: prefer a smaller file over quality. Default off.
-    compress_smaller: bool,
+    /// Merge (T-ORG-01, M18): the page selection typed per input
+    /// file (empty = all pages) and the extra quarter-turns per
+    /// file (0–3). `merge_error` is the first parse failure, shown
+    /// in the panel and blocking the run.
+    merge_pages: HashMap<PathBuf, String>,
+    merge_rotate: HashMap<PathBuf, u8>,
+    merge_error: Option<String>,
+    /// Compress (T-CMP-01, M18): quality mode picks a quality level
+    /// (High 85 / Medium 70 / Low 45 / Custom) plus the shared
+    /// options; target mode shrinks towards a target file size
+    /// (T-CMP-02..06). Defaults are the spec defaults (Medium,
+    /// 150 dpi, remove unused objects, keep metadata and
+    /// attachments).
+    compress_mode: CompressModeUi,
+    compress_quality: pdf_core::CompressQuality,
+    compress_custom_quality: u8,
+    compress_max_dpi: u32,
+    compress_remove_unused: bool,
+    compress_keep_metadata: bool,
+    compress_keep_attachments: bool,
+    compress_target: u64,
     /// Protect (T-SEC-01) option state (M9g). The passwords live
     /// here only while the user types them: `start_run` moves them
     /// into the job request and clears these fields, and
@@ -978,6 +1028,16 @@ pub struct PdfApp {
     protect_owner_password: String,
     protect_current_password: String,
     protect_strength: pdf_core::EncryptionStrength,
+    /// Protect (T-SEC-01, M18): which actions the output allows.
+    /// All true by default (the pre-M18 behaviour); unchecking one
+    /// forbids that action in the locked file.
+    protect_allow_print: bool,
+    protect_allow_modify: bool,
+    protect_allow_copy: bool,
+    protect_allow_annotate: bool,
+    protect_allow_fill: bool,
+    protect_allow_accessibility: bool,
+    protect_allow_assemble: bool,
     /// Unlock (T-SEC-02) option state (M9g): the input's current
     /// password. Cleared like the Protect passwords above.
     unlock_password: String,
@@ -988,14 +1048,31 @@ pub struct PdfApp {
     ocr_selected_languages: Vec<String>,
     /// PDF to Images (T-CFP-01..05) option state (M9g): render
     /// resolution and JPEG quality. Defaults are the spec defaults
-    /// (150 dpi, quality 85).
+    /// (150 dpi, quality 85). M18 adds the page selection and the
+    /// mode (render pages vs extract embedded images) for T-CFP-01.
     pdf_images_dpi: f32,
     pdf_images_quality: u8,
-    /// Rotate (T-ORG-09) option state (M9g): Auto-Rotate, or a
-    /// manual quarter-turn. Default is the M8 behaviour: manual
-    /// 90° clockwise, all pages.
-    rotate_auto: bool,
+    pdf_images_selection_text: String,
+    pdf_images_mode: pdf_core::PdfToImagesMode,
+    /// Rotate (T-ORG-09) option state (M9g): Auto-Rotate, a manual
+    /// quarter-turn, or a different quarter-turn per page (M18).
+    /// Default is the M8 behaviour: manual 90° clockwise, all
+    /// pages. `rotate_per_page_angles` is one slot per page of the
+    /// first input (`None` = leave that page unchanged); it is
+    /// re-sized when the first file's page count becomes known.
+    rotate_mode: RotateModeUi,
     rotate_amount: pdf_core::Rotation,
+    rotate_selection_text: String,
+    rotate_scope: pdf_core::RotatePageFilter,
+    rotate_per_page_angles: Vec<Option<pdf_core::Rotation>>,
+    /// Images to PDF (T-C2P-04/11, M18): page size, orientation,
+    /// margins, fit, and the rotation per input file (0–3
+    /// quarter-turns clockwise).
+    images_page_size: pdf_core::ImagesPageSize,
+    images_orientation: pdf_core::ImagesOrientation,
+    images_margin: pdf_core::ImagesMargin,
+    images_fit: pdf_core::ImagesFit,
+    images_rotations: HashMap<PathBuf, u8>,
     /// Cached Tesseract availability for the Rotate page (M11c A3):
     /// `Some(true)` when `tesseract --version` runs, `Some(false)`
     /// when it does not, `None` before the page was ever opened.
@@ -1147,19 +1224,46 @@ impl Default for PdfApp {
             palette_just_opened: false,
             home_search: String::new(),
             merge_blank_separator: false,
-            compress_smaller: false,
+            merge_pages: HashMap::new(),
+            merge_rotate: HashMap::new(),
+            merge_error: None,
+            compress_mode: CompressModeUi::default(),
+            compress_quality: pdf_core::CompressQuality::Medium,
+            compress_custom_quality: 85,
+            compress_max_dpi: 150,
+            compress_remove_unused: true,
+            compress_keep_metadata: true,
+            compress_keep_attachments: true,
+            compress_target: 500 * 1024,
             protect_password: String::new(),
             protect_confirm: String::new(),
             protect_owner_password: String::new(),
             protect_current_password: String::new(),
             protect_strength: pdf_core::EncryptionStrength::default(),
+            protect_allow_print: true,
+            protect_allow_modify: true,
+            protect_allow_copy: true,
+            protect_allow_annotate: true,
+            protect_allow_fill: true,
+            protect_allow_accessibility: true,
+            protect_allow_assemble: true,
             unlock_password: String::new(),
             ocr_available_languages: Vec::new(),
             ocr_selected_languages: vec!["eng".to_string()],
             pdf_images_dpi: 150.0,
             pdf_images_quality: 85,
-            rotate_auto: false,
+            pdf_images_selection_text: String::new(),
+            pdf_images_mode: pdf_core::PdfToImagesMode::default(),
+            rotate_mode: RotateModeUi::default(),
             rotate_amount: pdf_core::Rotation::Cw90,
+            rotate_selection_text: String::new(),
+            rotate_scope: pdf_core::RotatePageFilter::All,
+            rotate_per_page_angles: Vec::new(),
+            images_page_size: pdf_core::ImagesPageSize::default(),
+            images_orientation: pdf_core::ImagesOrientation::default(),
+            images_margin: pdf_core::ImagesMargin::default(),
+            images_fit: pdf_core::ImagesFit::default(),
+            images_rotations: HashMap::new(),
             rotate_tesseract_available: None,
             split_mode_ui: SplitModeUi::default(),
             split_ranges: Vec::new(),
@@ -1633,14 +1737,89 @@ impl PdfApp {
     }
 
     /// Test hook (M9g): set the Rotate mode and manual amount.
+    /// `auto = true` picks Auto-Rotate, otherwise Manual.
     pub fn set_rotate_options_for_test(&mut self, auto: bool, amount: pdf_core::Rotation) {
-        self.rotate_auto = auto;
+        self.rotate_mode = if auto {
+            RotateModeUi::Auto
+        } else {
+            RotateModeUi::Manual
+        };
         self.rotate_amount = amount;
     }
 
-    /// Test hook (M9g): set the Compress "smaller file" option.
+    /// Test hook (M9g + M18): set the Compress quality level.
+    /// Kept under the M9g name so the M9g kittest still compiles:
+    /// `smaller = true` is Low, `false` is Medium.
     pub fn set_compress_smaller_for_test(&mut self, smaller: bool) {
-        self.compress_smaller = smaller;
+        self.compress_mode = CompressModeUi::Quality;
+        self.compress_quality = if smaller {
+            pdf_core::CompressQuality::Low
+        } else {
+            pdf_core::CompressQuality::Medium
+        };
+    }
+
+    /// Test hook (M18): set the Compress mode and quality directly.
+    pub fn set_compress_options_for_test(
+        &mut self,
+        mode: CompressModeUi,
+        quality: pdf_core::CompressQuality,
+        max_dpi: u32,
+        target: u64,
+    ) {
+        self.compress_mode = mode;
+        self.compress_quality = quality;
+        self.compress_max_dpi = max_dpi;
+        self.compress_target = target;
+    }
+
+    /// Test hook (M18): set the Protect restrictions — which of the
+    /// seven actions the output allows, in the order print, modify,
+    /// copy, annotate, fill forms, accessibility extraction,
+    /// assemble.
+    pub fn set_protect_restrictions_for_test(&mut self, allow: [bool; 7]) {
+        self.protect_allow_print = allow[0];
+        self.protect_allow_modify = allow[1];
+        self.protect_allow_copy = allow[2];
+        self.protect_allow_annotate = allow[3];
+        self.protect_allow_fill = allow[4];
+        self.protect_allow_accessibility = allow[5];
+        self.protect_allow_assemble = allow[6];
+    }
+
+    /// Test hook (M18): set the Merge per-file page selections and
+    /// rotations, keyed by file path.
+    pub fn set_merge_options_for_test(
+        &mut self,
+        pages: HashMap<PathBuf, String>,
+        rotations: HashMap<PathBuf, u8>,
+    ) {
+        self.merge_pages = pages;
+        self.merge_rotate = rotations;
+    }
+
+    /// Test hook (M18): set the Rotate page selection, scope and
+    /// per-page angles.
+    pub fn set_rotate_selection_for_test(
+        &mut self,
+        selection: &str,
+        scope: pdf_core::RotatePageFilter,
+        per_page: Vec<Option<pdf_core::Rotation>>,
+    ) {
+        self.rotate_mode = RotateModeUi::PerPage;
+        self.rotate_selection_text = selection.to_string();
+        self.rotate_scope = scope;
+        self.rotate_per_page_angles = per_page;
+    }
+
+    /// Test hook (M18): set the PDF-to-Images selection and mode.
+    pub fn set_pdf_images_selection_for_test(
+        &mut self,
+        selection: &str,
+        mode: pdf_core::PdfToImagesMode,
+    ) {
+        self.pdf_images_selection_text = selection.to_string();
+        self.pdf_images_mode = mode;
     }
 
     /// Split (M17): the first input's known page count, from the
@@ -1683,6 +1862,97 @@ impl PdfApp {
     /// reads the file, so it must never run once per frame. Called
     /// from `show_tool_page` (before the Run button is drawn) and
     /// from `start_run` (second line of defence for direct callers).
+    /// Merge (T-ORG-01, M18): validate the per-file page selections
+    /// typed in the panel. A bad selection (not a page number, a
+    /// reversed range, a page past the end of its file) sets
+    /// `merge_error`, shown in the panel and blocking the run; a
+    /// valid state clears it. Bounds are checked against the known
+    /// page count (`thumb_pages`) when it has arrived; before that,
+    /// only the syntax is checked and the runner re-checks bounds
+    /// (its `resolve` fails the run with the same error).
+    fn refresh_merge_state(&mut self, tool_id: &str) {
+        let files = self.files_for(tool_id);
+        for file in files {
+            let text = self
+                .merge_pages
+                .get(&file.path)
+                .cloned()
+                .unwrap_or_default();
+            match pdf_core::PageSelection::parse(&text) {
+                Ok(selection) => {
+                    if let Some(count) = self.thumb_pages.get(&file.path).copied() {
+                        if let Err(e) = selection.resolve(count, &file.path) {
+                            self.merge_error = Some(format!("{e}"));
+                            return;
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.merge_error = Some(e);
+                    return;
+                }
+            }
+        }
+        self.merge_error = None;
+    }
+
+    /// Merge (T-ORG-01, M18): resolve the panel state to the
+    /// per-file selections and rotations the runner takes. Callers
+    /// must have checked `merge_error` first — a bad selection
+    /// falls back to All here rather than panicking.
+    fn resolve_merge_state(&self, tool_id: &str) -> (Vec<pdf_core::PageSelection>, Vec<u8>) {
+        let files = self.files_for(tool_id);
+        let ranges = files
+            .iter()
+            .map(|f| {
+                self.merge_pages
+                    .get(&f.path)
+                    .and_then(|t| pdf_core::PageSelection::parse(t).ok())
+                    .unwrap_or(pdf_core::PageSelection::All)
+            })
+            .collect();
+        let rotations = files
+            .iter()
+            .map(|f| self.merge_rotate.get(&f.path).copied().unwrap_or(0))
+            .collect();
+        (ranges, rotations)
+    }
+
+    /// Rotate (T-ORG-09, M18): size the per-page angle list to the
+    /// first input's known page count, keeping angles the user
+    /// already set. Before the page count arrives the list stays
+    /// empty (the panel shows no grid yet); the run then turns
+    /// nothing, which `start_run` only reaches after the count is
+    /// known in practice (the metadata worker fills it on upload).
+    fn sync_rotate_per_page(&mut self, tool_id: &str) {
+        let Some(count) = self.split_page_count(tool_id) else {
+            return;
+        };
+        self.rotate_per_page_angles
+            .resize(count as usize, None);
+    }
+
+    /// Merge (T-ORG-01, M18): sort the current tool page's files
+    /// A–Z by file name (case-insensitive), keeping the panel order
+    /// and the run order the same.
+    fn sort_merge_files_az(&mut self, tool_id: &str) {
+        if let Some(files) = self.tool_files.get_mut(tool_id) {
+            files.sort_by(|a, b| {
+                let an = a
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                let bn = b
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                an.cmp(&bn)
+            });
+        }
+    }
+
     fn refresh_split_state(&mut self, tool_id: &str) {
         let lang = self.language();
         let at = i18n::app_strings(lang);
@@ -2180,10 +2450,18 @@ impl PdfApp {
     /// whose `input_types` accept the output's extension are offered.
     /// Tools the registry does not know yet (a sibling is still adding
     /// them) are skipped, never offered broken.
+    /// The "Continue with" actions for a finished run (§5.5): the
+    /// next tools the output file can go to without re-uploading.
+    /// M18: every suggestion is an implemented tool (the old generic
+    /// fallback could offer not-built tools such as the Word editor),
+    /// and the per-tool mappings name the sensible next step for
+    /// each tool instead of any tool that merely accepts the file
+    /// extension.
     fn continue_with_actions(&self, tool_id: &str, result: &JobResult) -> Vec<ContinueAction> {
         let mut out: Vec<ContinueAction> = Vec::new();
         let push_tool = |out: &mut Vec<ContinueAction>, id: &'static str| {
             if tool_by_id(id).is_some()
+                && job::is_implemented(id)
                 && !out
                     .iter()
                     .any(|a| matches!(a, ContinueAction::Tool(t) if *t == id))
@@ -2203,7 +2481,66 @@ impl PdfApp {
                 push_tool(&mut out, "T-SEC-01");
                 out.push(ContinueAction::SaveAs);
             }
+            // After Rotate: the merged file is ready for the same
+            // finishing steps as after Merge.
+            "T-ORG-09" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+            }
+            // After Split: each part can be compressed, protected,
+            // or merged back.
+            "T-ORG-02" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-01");
+            }
+            // After Organize: same finishing steps as after Merge.
+            "T-ORG-03" | "T-ORG-04" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+            }
+            // After Protect: only Unlock — a locked file cannot be
+            // fed to the other tools without unlocking first.
+            "T-SEC-01" => {
+                push_tool(&mut out, "T-SEC-02");
+            }
+            // After Unlock: the file is a plain PDF again.
+            "T-SEC-02" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+            }
+            // After PDF to Images: back to PDF (the round trip),
+            // plus Save for the images themselves.
+            "T-CFP-01" => {
+                push_tool(&mut out, "T-C2P-11");
+                out.push(ContinueAction::SaveAs);
+            }
+            // After Images to PDF: the new PDF is ready for the
+            // usual finishing steps, plus Rotate.
+            "T-C2P-04" | "T-C2P-11" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+                push_tool(&mut out, "T-ORG-09");
+            }
+            // After PDF to Text: only Save — a text file has no
+            // PDF tool to continue to.
+            "T-CFP-06" => {
+                out.push(ContinueAction::SaveAs);
+            }
+            // After OCR: the searchable PDF is ready for the usual
+            // finishing steps.
+            "T-OCR-01" => {
+                push_tool(&mut out, "T-CMP-01");
+                push_tool(&mut out, "T-SEC-01");
+                push_tool(&mut out, "T-ORG-02");
+            }
             // After a PDF-to-Word conversion: the Editor (§5.5 default).
+            // (Not implemented yet, so `push_tool` filters it out
+            // and this arm offers nothing until it is built.)
             "T-CFP-07" => {
                 push_tool(&mut out, "T-EDT-01");
             }
@@ -2377,11 +2714,31 @@ impl PdfApp {
         // disabled by `options_ready`, but direct callers bypass
         // it): Auto-Rotate must not start without Tesseract. The
         // live check runs once per Run press, never per frame.
-        if tool_id == "T-ORG-09" && self.rotate_auto {
+        if tool_id == "T-ORG-09" && self.rotate_mode == RotateModeUi::Auto {
             if let Some(message) = pdf_core::auto_rotate_preflight() {
                 self.notice = message;
                 return false;
             }
+        }
+        // M18 (second line of defence — the button is already
+        // disabled by `options_ready`, but direct callers bypass
+        // it): Merge must have valid per-file page selections, and
+        // Rotate in per-page mode needs its angle list sized to the
+        // first file's page count.
+        let (merge_ranges, merge_rotations) = if tool_id == "T-ORG-01" {
+            self.refresh_merge_state(tool_id);
+            match &self.merge_error {
+                Some(reason) => {
+                    self.notice = reason.clone();
+                    return false;
+                }
+                None => self.resolve_merge_state(tool_id),
+            }
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        if tool_id == "T-ORG-09" && self.rotate_mode == RotateModeUi::PerPage {
+            self.sync_rotate_per_page(tool_id);
         }
         // M17 (second line of defence — the button is already
         // disabled by `options_ready`, but direct callers bypass
@@ -2412,6 +2769,15 @@ impl PdfApp {
                     Some(std::mem::take(&mut self.protect_owner_password))
                 },
                 strength: self.protect_strength,
+                restrictions: pdf_core::ProtectRestrictions {
+                    allow_print: self.protect_allow_print,
+                    allow_modify: self.protect_allow_modify,
+                    allow_copy: self.protect_allow_copy,
+                    allow_annotate: self.protect_allow_annotate,
+                    allow_fill_forms: self.protect_allow_fill,
+                    allow_accessibility: self.protect_allow_accessibility,
+                    allow_assemble: self.protect_allow_assemble,
+                },
                 current_password: if self.protect_current_password.is_empty() {
                     None
                 } else {
@@ -2452,7 +2818,10 @@ impl PdfApp {
             // fixed / every page / max size, plus the per-part
             // compress toggle); the Organize editor feeds the plan.
             // Before M17 both ran on their defaults (a full copy).
-            merge_ranges: Vec::new(),
+            // M18: the Merge panel feeds per-file page selections
+            // and rotations (validated by `refresh_merge_state`).
+            merge_ranges: merge_ranges.clone(),
+            merge_rotations: merge_rotations.clone(),
             split_mode: if tool_id == "T-ORG-02" {
                 Some(self.resolve_split_mode())
             } else {
@@ -2460,13 +2829,24 @@ impl PdfApp {
             },
             split_compress: tool_id == "T-ORG-02" && self.split_compress_each,
             rotate: if tool_id == "T-ORG-09" {
-                Some(if self.rotate_auto {
-                    job::RotateRequest::Auto
-                } else {
-                    job::RotateRequest::Manual {
+                Some(match self.rotate_mode {
+                    RotateModeUi::Auto => job::RotateRequest::Auto,
+                    RotateModeUi::Manual => job::RotateRequest::Manual {
                         amount: self.rotate_amount,
-                        selection: pdf_core::PageSelection::All,
-                    }
+                        selection: pdf_core::PageSelection::parse(&self.rotate_selection_text)
+                            .unwrap_or(pdf_core::PageSelection::All),
+                        filter: self.rotate_scope,
+                    },
+                    RotateModeUi::PerPage => job::RotateRequest::PerPage {
+                        angles: self
+                            .rotate_per_page_angles
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, angle)| {
+                                angle.map(|a| (i as u32 + 1, a))
+                            })
+                            .collect(),
+                    },
                 })
             } else {
                 None
@@ -2478,7 +2858,8 @@ impl PdfApp {
             },
             // M9g: the PDF-to-Images panel supplies resolution (and
             // JPEG quality for JPG); PDF to Text has no panel and
-            // runs on all pages.
+            // runs on all pages. M18: T-CFP-01 also supplies the
+            // page selection and the mode (render vs extract).
             pdf_to_images: if matches!(
                 tool_id,
                 "T-CFP-01" | "T-CFP-02" | "T-CFP-03" | "T-CFP-04" | "T-CFP-05"
@@ -2486,22 +2867,53 @@ impl PdfApp {
                 Some(pdf_core::PdfToImagesOptions {
                     dpi: self.pdf_images_dpi,
                     jpeg_quality: self.pdf_images_quality,
-                    selection: pdf_core::PageSelection::All,
+                    selection: if tool_id == "T-CFP-01" {
+                        pdf_core::PageSelection::parse(&self.pdf_images_selection_text)
+                            .unwrap_or(pdf_core::PageSelection::All)
+                    } else {
+                        pdf_core::PageSelection::All
+                    },
+                    mode: self.pdf_images_mode,
                 })
             } else {
                 None
             },
             pdf_to_text_selection: None,
-            // M9g: the Compress checkbox picks the quality level
-            // (smaller file = Low, otherwise Medium).
+            // M18: the Compress panel supplies the full option set —
+            // quality level (or custom quality) plus max DPI and the
+            // object/metadata/attachment toggles — or a target size.
             compress: if tool_id == "T-CMP-01" {
                 Some(pdf_core::CompressOptions {
-                    quality: if self.compress_smaller {
-                        pdf_core::CompressQuality::Low
-                    } else {
-                        pdf_core::CompressQuality::Medium
-                    },
-                    ..Default::default()
+                    quality: self.compress_quality,
+                    max_dpi: self.compress_max_dpi,
+                    remove_unused_objects: self.compress_remove_unused,
+                    keep_metadata: self.compress_keep_metadata,
+                    keep_attachments: self.compress_keep_attachments,
+                })
+            } else {
+                None
+            },
+            compress_target: if tool_id == "T-CMP-01"
+                && self.compress_mode == CompressModeUi::Target
+            {
+                Some(self.compress_target)
+            } else {
+                None
+            },
+            // M18: the Images-to-PDF panel supplies page size,
+            // orientation, margins, fit and per-file rotations.
+            images_to_pdf: if matches!(tool_id, "T-C2P-04" | "T-C2P-11") {
+                let rotations = self
+                    .files_for(tool_id)
+                    .iter()
+                    .map(|f| self.images_rotations.get(&f.path).copied().unwrap_or(0))
+                    .collect();
+                Some(pdf_core::ImagesToPdfOptions {
+                    page_size: self.images_page_size,
+                    orientation: self.images_orientation,
+                    margin: self.images_margin,
+                    fit: self.images_fit,
+                    rotations,
                 })
             } else {
                 None
@@ -2559,7 +2971,9 @@ impl PdfApp {
                 }
             }
             "T-ORG-09" => {
-                if self.rotate_auto && self.rotate_tesseract_available == Some(false) {
+                if self.rotate_mode == RotateModeUi::Auto
+                    && self.rotate_tesseract_available == Some(false)
+                {
                     Some(i18n::app_strings(lang).tesseract_missing.to_string())
                 } else {
                     None
@@ -2668,6 +3082,13 @@ impl PdfApp {
                                     rotation_results: output.rotation_results.clone(),
                                     rotation_by_file,
                                     notes_by_file,
+                                    // M18: every output path, so
+                                    // "Continue with" can carry the
+                                    // whole batch to the next tool.
+                                    all_paths: outputs
+                                        .iter()
+                                        .map(|o| o.path.clone())
+                                        .collect(),
                                 },
                             );
                             self.notice = i18n::done_notice(self.language(), outputs.len());
@@ -4374,9 +4795,14 @@ impl PdfApp {
         // M17: refresh the Split validation and sync the Organize
         // editor BEFORE the panel draws and the action bar reads
         // `options_ready` — both are cached, so this is cheap when
-        // nothing changed.
+        // nothing changed. M18: same for the Merge validation and
+        // the Rotate per-page angle list.
         if tool_id == "T-ORG-02" {
             self.refresh_split_state(tool_id);
+        } else if tool_id == "T-ORG-01" {
+            self.refresh_merge_state(tool_id);
+        } else if tool_id == "T-ORG-09" && self.rotate_mode == RotateModeUi::PerPage {
+            self.sync_rotate_per_page(tool_id);
         } else if matches!(tool_id, "T-ORG-03" | "T-ORG-04") {
             self.sync_organize_editor(tool_id);
         }
@@ -4417,25 +4843,158 @@ impl PdfApp {
                     // no blank-page parameter.)
                     ui.checkbox(&mut self.merge_blank_separator, t.merge_blank);
                     aligned_label(ui, rtl, t.merge_blank_expl);
+                    // M18: sort A–Z, then one row per file with its
+                    // page selection and extra rotation. The file
+                    // list is cloned first: the rows mutate
+                    // `merge_pages` / `merge_rotate` while drawing.
+                    ui.add_space(8.0);
+                    if ui.button(at.merge_sort_az).clicked() {
+                        self.sort_merge_files_az(tool_id);
+                    }
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.merge_pages_heading);
+                    aligned_label(ui, rtl, at.merge_pages_hint);
+                    let merge_files: Vec<PathBuf> = self
+                        .files_for(tool_id)
+                        .iter()
+                        .map(|f| f.path.clone())
+                        .collect();
+                    for path in merge_files {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            ui.label(&name);
+                            ui.add(
+                                egui::TextEdit::singleline(
+                                    self.merge_pages.entry(path.clone()).or_default(),
+                                )
+                                .desired_width(90.0),
+                            );
+                            let rotation = self.merge_rotate.entry(path.clone()).or_insert(0);
+                            if ui.button(format!("{}°", *rotation * 90)).clicked() {
+                                *rotation = (*rotation + 1) % 4;
+                            }
+                        });
+                    }
+                    if let Some(err) = self.merge_error.clone() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
                 }
                 "T-CMP-01" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
-                    ui.checkbox(&mut self.compress_smaller, t.compress_smaller);
-                    aligned_label(ui, rtl, t.compress_smaller_expl);
+                    // M18: compress by quality level, or shrink
+                    // towards a target size (T-CMP-02..06).
+                    ui.radio_value(&mut self.compress_mode, CompressModeUi::Quality, at.compress_mode_quality);
+                    ui.radio_value(&mut self.compress_mode, CompressModeUi::Target, at.compress_mode_target);
+                    if self.compress_mode == CompressModeUi::Quality {
+                        ui.add_space(4.0);
+                        ui.radio_value(
+                            &mut self.compress_quality,
+                            pdf_core::CompressQuality::High,
+                            at.compress_high,
+                        );
+                        ui.radio_value(
+                            &mut self.compress_quality,
+                            pdf_core::CompressQuality::Medium,
+                            at.compress_medium,
+                        );
+                        ui.radio_value(
+                            &mut self.compress_quality,
+                            pdf_core::CompressQuality::Low,
+                            at.compress_low,
+                        );
+                        let custom_selected =
+                            matches!(self.compress_quality, pdf_core::CompressQuality::Custom(_));
+                        if ui.radio(custom_selected, at.compress_custom).clicked() {
+                            self.compress_quality =
+                                pdf_core::CompressQuality::Custom(self.compress_custom_quality);
+                        }
+                        if custom_selected {
+                            aligned_label(ui, rtl, at.compress_quality_label);
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut self.compress_custom_quality, 10..=100)
+                                        .suffix(at.percent_suffix),
+                                )
+                                .changed()
+                            {
+                                self.compress_quality =
+                                    pdf_core::CompressQuality::Custom(self.compress_custom_quality);
+                            }
+                        }
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, at.compress_dpi_label);
+                        ui.add(
+                            egui::Slider::new(&mut self.compress_max_dpi, 72..=300)
+                                .suffix(at.dpi_suffix)
+                                .step_by(1.0),
+                        );
+                        ui.checkbox(&mut self.compress_remove_unused, at.compress_remove_unused);
+                        ui.checkbox(&mut self.compress_keep_metadata, at.compress_keep_metadata);
+                        ui.checkbox(
+                            &mut self.compress_keep_attachments,
+                            at.compress_keep_attachments,
+                        );
+                    } else {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, at.compress_target_label);
+                        for (bytes, label) in [
+                            (100 * 1024u64, "100 KB"),
+                            (200 * 1024, "200 KB"),
+                            (500 * 1024, "500 KB"),
+                            (1024 * 1024, "1 MB"),
+                            (2 * 1024 * 1024, "2 MB"),
+                        ] {
+                            ui.radio_value(&mut self.compress_target, bytes, label);
+                        }
+                    }
                 }
                 "T-ORG-09" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
-                    // M9g: Auto-Rotate, or a manual quarter-turn.
-                    ui.radio_value(&mut self.rotate_auto, true, at.rotate_auto);
-                    ui.radio_value(&mut self.rotate_auto, false, at.rotate_manual);
-                    if self.rotate_auto {
+                    // M18: one quarter-turn for the selected pages,
+                    // a different quarter-turn per page, or the
+                    // Auto-Rotate detection pipeline.
+                    ui.radio_value(&mut self.rotate_mode, RotateModeUi::Manual, at.rotate_manual);
+                    ui.radio_value(&mut self.rotate_mode, RotateModeUi::PerPage, at.rotate_per_page);
+                    ui.radio_value(&mut self.rotate_mode, RotateModeUi::Auto, at.rotate_auto);
+                    if self.rotate_mode == RotateModeUi::Auto {
                         // M15 (boss point 3): the flow is scan-first
                         // (every page's angle is detected up front),
                         // then one save applies all rotations — say so
                         // on the page, so the batch flow is visible.
                         aligned_label(ui, rtl, at.rotate_auto_expl);
                     }
-                    if !self.rotate_auto {
+                    if self.rotate_mode == RotateModeUi::Manual {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, at.rotate_pages_label);
+                        ui.add(egui::TextEdit::singleline(&mut self.rotate_selection_text));
+                        aligned_label(ui, rtl, at.rotate_scope_label);
+                        ui.radio_value(
+                            &mut self.rotate_scope,
+                            pdf_core::RotatePageFilter::All,
+                            at.rotate_scope_all,
+                        );
+                        ui.radio_value(
+                            &mut self.rotate_scope,
+                            pdf_core::RotatePageFilter::PortraitOnly,
+                            at.rotate_scope_portrait,
+                        );
+                        ui.radio_value(
+                            &mut self.rotate_scope,
+                            pdf_core::RotatePageFilter::LandscapeOnly,
+                            at.rotate_scope_landscape,
+                        );
+                    }
+                    // The manual angle is the angle the per-page
+                    // bulk setters apply, so its radios show in
+                    // both Manual and PerPage modes.
+                    if matches!(
+                        self.rotate_mode,
+                        RotateModeUi::Manual | RotateModeUi::PerPage
+                    ) {
                         ui.add_space(4.0);
                         ui.radio_value(
                             &mut self.rotate_amount,
@@ -4453,11 +5012,87 @@ impl PdfApp {
                             at.rotate_180,
                         );
                     }
+                    if self.rotate_mode == RotateModeUi::PerPage {
+                        // Bulk setters: one click applies the manual
+                        // angle above to all pages, or only the
+                        // portrait / landscape ones (orientations are
+                        // read on click, not every frame).
+                        ui.add_space(4.0);
+                        let first_path = self
+                            .files_for(tool_id)
+                            .first()
+                            .map(|f| f.path.clone());
+                        if ui.button(at.rotate_set_all).clicked() {
+                            for slot in self.rotate_per_page_angles.iter_mut() {
+                                *slot = Some(self.rotate_amount);
+                            }
+                        }
+                        if let Some(first_path) = first_path {
+                            if ui.button(at.rotate_set_portrait).clicked() {
+                                let orientations = pdf_core::page_orientations(&first_path)
+                                    .unwrap_or_default();
+                                for (i, o) in orientations.iter().enumerate() {
+                                    if *o == pdf_core::PageOrientation::Portrait {
+                                        if let Some(slot) =
+                                            self.rotate_per_page_angles.get_mut(i)
+                                        {
+                                            *slot = Some(self.rotate_amount);
+                                        }
+                                    }
+                                }
+                            }
+                            if ui.button(at.rotate_set_landscape).clicked() {
+                                let orientations = pdf_core::page_orientations(&first_path)
+                                    .unwrap_or_default();
+                                for (i, o) in orientations.iter().enumerate() {
+                                    if *o == pdf_core::PageOrientation::Landscape {
+                                        if let Some(slot) =
+                                            self.rotate_per_page_angles.get_mut(i)
+                                        {
+                                            *slot = Some(self.rotate_amount);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // One button per page: — → 90° → 180° → 270° → —.
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, slot) in
+                                self.rotate_per_page_angles.iter_mut().enumerate()
+                            {
+                                let label = match slot {
+                                    None => format!("{}: —", i + 1),
+                                    Some(pdf_core::Rotation::Cw90) => format!("{}: 90°", i + 1),
+                                    Some(pdf_core::Rotation::HalfTurn) => {
+                                        format!("{}: 180°", i + 1)
+                                    }
+                                    Some(pdf_core::Rotation::Ccw90) => {
+                                        format!("{}: 270°", i + 1)
+                                    }
+                                };
+                                if ui.button(label).clicked() {
+                                    *slot = match slot {
+                                        None => Some(pdf_core::Rotation::Cw90),
+                                        Some(pdf_core::Rotation::Cw90) => {
+                                            Some(pdf_core::Rotation::HalfTurn)
+                                        }
+                                        Some(pdf_core::Rotation::HalfTurn) => {
+                                            Some(pdf_core::Rotation::Ccw90)
+                                        }
+                                        Some(pdf_core::Rotation::Ccw90) => None,
+                                    };
+                                }
+                            }
+                        });
+                    }
                     // M11c A3: Auto-Rotate needs Tesseract — say so
                     // on the page itself, next to the picked mode
                     // (same pattern as the OCR panel). Manual turns
                     // need no engine and never show this.
-                    if self.rotate_auto && self.rotate_tesseract_available == Some(false) {
+                    if self.rotate_mode == RotateModeUi::Auto
+                        && self.rotate_tesseract_available == Some(false)
+                    {
                         ui.add_space(4.0);
                         aligned_label(ui, rtl, at.tesseract_missing);
                     }
@@ -4473,6 +5108,40 @@ impl PdfApp {
                             .step_by(1.0),
                     );
                     if tool_id == "T-CFP-01" {
+                        // M18: page selection, render-vs-extract
+                        // mode, and quality presets (Normal 60 /
+                        // Recommended 85 / High 95 — the slider
+                        // below stays as the fine control).
+                        aligned_label(ui, rtl, at.rotate_pages_label);
+                        ui.add(egui::TextEdit::singleline(
+                            &mut self.pdf_images_selection_text,
+                        ));
+                        aligned_label(ui, rtl, at.pdf_images_mode_label);
+                        ui.radio_value(
+                            &mut self.pdf_images_mode,
+                            pdf_core::PdfToImagesMode::RenderPages,
+                            at.pdf_images_mode_render,
+                        );
+                        ui.radio_value(
+                            &mut self.pdf_images_mode,
+                            pdf_core::PdfToImagesMode::ExtractImages,
+                            at.pdf_images_mode_extract,
+                        );
+                        aligned_label(ui, rtl, at.pdf_images_quality_preset_label);
+                        ui.horizontal(|ui| {
+                            for (quality, label) in [
+                                (60u8, at.pdf_images_quality_normal),
+                                (85u8, at.pdf_images_quality_recommended),
+                                (95u8, at.pdf_images_quality_high),
+                            ] {
+                                if ui
+                                    .selectable_label(self.pdf_images_quality == quality, label)
+                                    .clicked()
+                                {
+                                    self.pdf_images_quality = quality;
+                                }
+                            }
+                        });
                         aligned_label(ui, rtl, at.jpeg_quality_label);
                         ui.add(
                             egui::Slider::new(&mut self.pdf_images_quality, 10..=100)
@@ -4519,6 +5188,22 @@ impl PdfApp {
                         pdf_core::EncryptionStrength::Aes128,
                         at.aes128,
                     );
+                    // M18: the seven restrictions — unchecked means
+                    // that action is forbidden in the locked file
+                    // (verified by the engine, which reads the /P
+                    // value back after saving).
+                    ui.add_space(8.0);
+                    aligned_label(ui, rtl, at.protect_restrictions_heading);
+                    ui.checkbox(&mut self.protect_allow_print, at.protect_allow_print);
+                    ui.checkbox(&mut self.protect_allow_modify, at.protect_allow_modify);
+                    ui.checkbox(&mut self.protect_allow_copy, at.protect_allow_copy);
+                    ui.checkbox(&mut self.protect_allow_annotate, at.protect_allow_annotate);
+                    ui.checkbox(&mut self.protect_allow_fill, at.protect_allow_fill);
+                    ui.checkbox(
+                        &mut self.protect_allow_accessibility,
+                        at.protect_allow_accessibility,
+                    );
+                    ui.checkbox(&mut self.protect_allow_assemble, at.protect_allow_assemble);
                 }
                 "T-SEC-02" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
@@ -4664,6 +5349,88 @@ impl PdfApp {
                             aligned_label(ui, rtl, &err);
                         }
                     }
+                "T-C2P-04" | "T-C2P-11" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M18: page size, orientation, margins and fit
+                    // for the pages the images land on, plus one
+                    // rotation per input file (reorder with the
+                    // ^/v buttons on the file list — `order_matters`
+                    // covers these tools since M18).
+                    aligned_label(ui, rtl, at.images_page_size_label);
+                    ui.radio_value(
+                        &mut self.images_page_size,
+                        pdf_core::ImagesPageSize::Fit,
+                        at.images_size_fit,
+                    );
+                    ui.radio_value(
+                        &mut self.images_page_size,
+                        pdf_core::ImagesPageSize::A4,
+                        at.images_size_a4,
+                    );
+                    ui.radio_value(
+                        &mut self.images_page_size,
+                        pdf_core::ImagesPageSize::Letter,
+                        at.images_size_letter,
+                    );
+                    aligned_label(ui, rtl, at.images_orientation_label);
+                    ui.radio_value(
+                        &mut self.images_orientation,
+                        pdf_core::ImagesOrientation::Portrait,
+                        at.images_portrait,
+                    );
+                    ui.radio_value(
+                        &mut self.images_orientation,
+                        pdf_core::ImagesOrientation::Landscape,
+                        at.images_landscape,
+                    );
+                    aligned_label(ui, rtl, at.images_margin_label);
+                    ui.radio_value(
+                        &mut self.images_margin,
+                        pdf_core::ImagesMargin::None,
+                        at.images_margin_none,
+                    );
+                    ui.radio_value(
+                        &mut self.images_margin,
+                        pdf_core::ImagesMargin::Small,
+                        at.images_margin_small,
+                    );
+                    ui.radio_value(
+                        &mut self.images_margin,
+                        pdf_core::ImagesMargin::Big,
+                        at.images_margin_big,
+                    );
+                    aligned_label(ui, rtl, at.images_fit_label);
+                    ui.radio_value(
+                        &mut self.images_fit,
+                        pdf_core::ImagesFit::Fit,
+                        at.images_fit_fit,
+                    );
+                    ui.radio_value(
+                        &mut self.images_fit,
+                        pdf_core::ImagesFit::Fill,
+                        at.images_fit_fill,
+                    );
+                    ui.add_space(4.0);
+                    aligned_label(ui, rtl, at.images_rotation_heading);
+                    let image_files: Vec<PathBuf> = self
+                        .files_for(tool_id)
+                        .iter()
+                        .map(|f| f.path.clone())
+                        .collect();
+                    for path in image_files {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            ui.label(&name);
+                            let rotation = self.images_rotations.entry(path.clone()).or_insert(0);
+                            if ui.button(format!("{}°", *rotation * 90)).clicked() {
+                                *rotation = (*rotation + 1) % 4;
+                            }
+                        });
+                    }
+                }
                 _ => {
                     aligned_label(ui, rtl, t.no_options);
                 }
@@ -5140,7 +5907,7 @@ impl PdfApp {
             rtl,
             &i18n::files_status(lang, files.len(), tool.min_files),
         );
-        let order_matters = tool_id == "T-ORG-01"; // Merge is the defining case (§5.2).
+        let order_matters = matches!(tool_id, "T-ORG-01" | "T-C2P-04" | "T-C2P-11"); // Merge is the defining case (§5.2); Images to PDF since M18 (reorder the pages).
         let mut move_up: Option<usize> = None;
         let mut move_down: Option<usize> = None;
         let mut remove: Option<usize> = None;
@@ -5578,10 +6345,20 @@ impl PdfApp {
                         Some(ContinueAction::Tool(next_id)) => {
                             // Open the next tool with the output file
                             // already added as its input (§5.5): the
-                            // user does not re-upload.
-                            let output_path = result.path.clone();
+                            // user does not re-upload. M18: carry
+                            // every output when the next tool takes
+                            // multiple files (Split → Merge), only
+                            // the first output when it takes one.
+                            let carry_all = tool_by_id(next_id)
+                                .map(|t| t.max_files.is_none_or(|m| m > 1))
+                                .unwrap_or(false);
+                            let output_paths = if carry_all {
+                                result.all_paths.clone()
+                            } else {
+                                vec![result.path.clone()]
+                            };
                             self.open_tool(next_id);
-                            self.add_paths(next_id, vec![output_path]);
+                            self.add_paths(next_id, output_paths);
                         }
                         Some(ContinueAction::SaveAs) => {
                             self.start_save_as(&result);

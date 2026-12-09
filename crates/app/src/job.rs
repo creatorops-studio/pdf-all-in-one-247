@@ -102,24 +102,34 @@ impl JobOutput {
     }
 }
 
-/// What Rotate should do (T-ORG-09): a manual quarter-turn, or the
-/// one-click Auto-Rotate detection pipeline.
+/// What Rotate should do (T-ORG-09): a manual quarter-turn, a
+/// per-page set of quarter-turns (M18), or the one-click Auto-Rotate
+/// detection pipeline.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RotateRequest {
     Manual {
         amount: pdf_core::Rotation,
         selection: pdf_core::PageSelection,
+        /// M18 bulk filter: all selected pages, or only the
+        /// portrait / landscape ones among them.
+        filter: pdf_core::RotatePageFilter,
+    },
+    /// M18 per-page mode: one quarter-turn per listed page (1-based);
+    /// unlisted pages are copied unchanged.
+    PerPage {
+        angles: Vec<(u32, pdf_core::Rotation)>,
     },
     Auto,
 }
 
 /// What Protect should do (T-SEC-01): the new open password, an
 /// optional separate permissions (owner) password, the strength
-/// level, and the current password when the input is already
-/// protected. Passwords live in this request only for the run; the
-/// worker thread drops the whole request when the run ends, and
-/// they are never written to disk or to any log (security.md
-/// cross-cutting rules 1–3).
+/// level, the seven restrictions (M18 — all allowed by default),
+/// and the current password when the input is already protected.
+/// Passwords live in this request only for the run; the worker
+/// thread drops the whole request when the run ends, and they are
+/// never written to disk or to any log (security.md cross-cutting
+/// rules 1–3).
 #[derive(Debug, Clone)]
 pub struct ProtectRequest {
     /// The new open password (non-empty; the UI blocks empty and
@@ -130,6 +140,9 @@ pub struct ProtectRequest {
     /// Encryption strength. Default (when the UI has no panel yet):
     /// the strongest verified level, AES-256.
     pub strength: pdf_core::EncryptionStrength,
+    /// Which of the seven actions the output forbids (M18). All
+    /// allowed by default (the pre-M18 behaviour).
+    pub restrictions: pdf_core::ProtectRestrictions,
     /// The input's current password, when the input is already
     /// protected.
     pub current_password: Option<String>,
@@ -154,6 +167,11 @@ pub struct JobRequest {
     /// order as `inputs`. Shorter than `inputs` means "all pages"
     /// for the missing entries; empty means all pages everywhere.
     pub merge_ranges: Vec<pdf_core::PageSelection>,
+    /// Merge (T-ORG-01, M18): extra quarter-turns clockwise per
+    /// input, in the same order as `inputs`. Shorter than `inputs`
+    /// means 0 for the missing entries; empty means no extra turn
+    /// anywhere.
+    pub merge_rotations: Vec<u8>,
     /// Split (T-ORG-02): how to cut the input. `None` for other tools,
     /// and `None` for Split too — the runner then uses the spec default
     /// (organize-manage.md §T-ORG-02): range mode, a single range
@@ -188,6 +206,15 @@ pub struct JobRequest {
     /// keep metadata and attachments) until the M9 options panel
     /// supplies real options.
     pub compress: Option<pdf_core::CompressOptions>,
+    /// Compress (T-CMP-01, M18): target file size in bytes
+    /// (T-CMP-02..06: 100 KB / 200 KB / 500 KB / 1 MB / 2 MB).
+    /// `Some` runs the target ladder instead of the quality run;
+    /// `None` runs the quality run from `compress`.
+    pub compress_target: Option<u64>,
+    /// Images to PDF (T-C2P-04/11, M18): page size, orientation,
+    /// margins, fit and per-file rotations. `None` means the
+    /// pre-M18 defaults (one page per image, sized to the image).
+    pub images_to_pdf: Option<pdf_core::ImagesToPdfOptions>,
     /// Protect (T-SEC-01): the new password and options. `None`
     /// means "no password supplied yet" — the runner refuses the
     /// run until the M9 options panel supplies one.
@@ -233,7 +260,13 @@ fn run_images_to_pdf(
             let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
         }
     };
-    match pdf_core::images_to_pdf(&input_refs, &tmp_path, &mut on_progress, cancel) {
+    match pdf_core::images_to_pdf_with_options(
+        &input_refs,
+        &req.images_to_pdf.clone().unwrap_or_default(),
+        &tmp_path,
+        &mut on_progress,
+        cancel,
+    ) {
         Ok(outcome) => {
             let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
@@ -286,6 +319,15 @@ pub fn image_output_name(stem: &str, page: u32, total_pages: u32, ext: &str) -> 
     format!("{stem}-{page:0width$}.{ext}")
 }
 
+/// File name of one extracted embedded image (M18, T-CFP-01
+/// extract mode): `<input-name>-img-<index>.<ext>`, the index
+/// zero-padded to the width of the image count — the `-img-` infix
+/// keeps an extracted set distinct from a rendered set.
+pub fn extract_image_name(stem: &str, index: u32, total: u32, ext: &str) -> String {
+    let width = total.to_string().len();
+    format!("{stem}-img-{index:0width$}.{ext}")
+}
+
 /// PDF to Images (T-CFP-01..05, M9c): one image file per selected
 /// page, named per §0.7. The engine writes to temporary files and
 /// the runner renames each into place, so a failed or cancelled run
@@ -319,6 +361,71 @@ fn run_pdf_to_images(
     let options = req.pdf_to_images.clone().unwrap_or_default();
     let info = pdf_core::open_and_validate(input)
         .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+    // M18 extract mode (T-CFP-01): pull the embedded images out
+    // instead of rendering pages. No page is rendered; one output
+    // file per embedded image, named `<stem>-img-<n>.<ext>` (the
+    // `-img-` infix keeps an extracted set distinct from a rendered
+    // set, which uses `<stem>-<page>.<ext>`).
+    if options.mode == pdf_core::PdfToImagesMode::ExtractImages {
+        let tx_progress = tx.clone();
+        let mut on_progress = |done: usize, total: usize| {
+            if total > 0 {
+                let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+            }
+        };
+        let outcome = match pdf_core::extract_embedded_images(input, &mut on_progress, cancel) {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                if matches!(e, pdf_core::Error::Cancelled) || cancel.load(Ordering::SeqCst) {
+                    return Err(RunEnd::Cancelled);
+                }
+                return Err(RunEnd::Failed(map_error_for_input_in(&e, input, lang)));
+            }
+        };
+        if outcome.images.is_empty() {
+            return Err(RunEnd::Failed(
+                i18n::job_strings(lang).extract_no_images.to_string(),
+            ));
+        }
+        let stem = input
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "output".to_string());
+        let total = outcome.images.len();
+        let mut outputs: Vec<JobOutput> = Vec::with_capacity(total);
+        let mut created: Vec<PathBuf> = Vec::new();
+        for (index, image) in outcome.images.iter().enumerate() {
+            let name = extract_image_name(&stem, (index + 1) as u32, total as u32, image.ext);
+            let final_path = resolve_output_path(&req.output_dir, &name);
+            match std::fs::write(&final_path, &image.data) {
+                Ok(()) => {
+                    created.push(final_path.clone());
+                    let size = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+                    outputs.push(JobOutput::plain(
+                        display_name(&final_path),
+                        final_path,
+                        size,
+                        None,
+                    ));
+                }
+                Err(e) => {
+                    for path in &created {
+                        let _ = fs::remove_file(path);
+                    }
+                    return Err(RunEnd::Failed(map_error_in(&pdf_core::Error::Io(e), lang)));
+                }
+            }
+            let _ = tx.send(JobMsg::Progress((index + 1) as f32 / total as f32));
+        }
+        if !outcome.skipped.is_empty() {
+            let note = i18n::job_extract_skipped_note(lang, outcome.skipped.len());
+            if let Some(first) = outputs.first_mut() {
+                first.note = Some(note);
+            }
+        }
+        return Ok(outputs);
+    }
     let pages = options
         .selection
         .resolve(info.page_count as u32, input)
@@ -482,7 +589,13 @@ fn run_compress(
             let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
         }
     };
-    match pdf_core::compress_pdf(input, &options, &tmp_path, &mut on_progress, cancel) {
+    // M18: a target size runs the target ladder instead of the
+    // quality run (T-CMP-02..06); otherwise the quality run.
+    let result = match req.compress_target {
+        Some(target) => pdf_core::compress_pdf_to_target(input, target, &tmp_path, &mut on_progress, cancel),
+        None => pdf_core::compress_pdf(input, &options, &tmp_path, &mut on_progress, cancel),
+    };
+    match result {
         Ok(outcome) => {
             let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
             let mut output = JobOutput::plain(
@@ -630,6 +743,7 @@ fn run_protect(
         &protect.password,
         protect.owner_password.as_deref(),
         protect.strength,
+        &protect.restrictions,
         protect.current_password.as_deref(),
         &tmp_path,
         &mut on_progress,
@@ -643,7 +757,20 @@ fn run_protect(
                 size,
                 Some(outcome.page_count),
             );
-            output.note = Some(i18n::job_protect_note(lang, outcome.strength.name()));
+            // M18: the note names the denied actions when any were
+            // denied, so the panel states the restrictions instead
+            // of only the strength.
+            output.note = Some(if outcome.denied.is_empty() {
+                i18n::job_protect_note(lang, outcome.strength.name())
+            } else {
+                let denied = outcome
+                    .denied
+                    .iter()
+                    .map(|kind| i18n::protect_restriction_name(lang, *kind))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                i18n::job_protect_note_restricted(lang, outcome.strength.name(), &denied)
+            });
             Ok(vec![output])
         }
         Err(e) => Err(run_error(e, input, &tmp_path, cancel, lang)),
@@ -989,6 +1116,9 @@ fn run_merge(
                 .get(i)
                 .cloned()
                 .unwrap_or(pdf_core::PageSelection::All),
+            // M18: extra quarter-turns for this file (0 when the
+            // list is shorter than the inputs).
+            rotation: req.merge_rotations.get(i).copied().unwrap_or(0),
         })
         .collect();
     let options = pdf_core::MergeOptions {
@@ -1181,6 +1311,7 @@ fn run_rotate(
     let rotate = req.rotate.clone().unwrap_or(RotateRequest::Manual {
         amount: pdf_core::Rotation::Cw90,
         selection: pdf_core::PageSelection::All,
+        filter: pdf_core::RotatePageFilter::All,
     });
     // M11c A3: Auto-Rotate needs Tesseract. A missing engine fails
     // the whole job BEFORE any page is processed and BEFORE any
@@ -1232,11 +1363,26 @@ fn run_rotate(
             }
         };
         let result = match &rotate {
-            RotateRequest::Manual { amount, selection } => pdf_core::rotate_pdf(
+            RotateRequest::Manual {
+                amount,
+                selection,
+                filter,
+            } => pdf_core::rotate_pdf(
                 input,
                 &tmp_path,
                 *amount,
                 selection,
+                *filter,
+                &mut on_progress,
+                cancel,
+            )
+            .map(|outcome| (outcome.page_count, outcome.skipped_non_quarter_turn, None)),
+            // M18 per-page mode: each listed page turns by its own
+            // amount; unlisted pages are copied unchanged.
+            RotateRequest::PerPage { angles } => pdf_core::rotate_pdf_per_page(
+                input,
+                &tmp_path,
+                angles,
                 &mut on_progress,
                 cancel,
             )
@@ -1726,6 +1872,7 @@ mod tests {
             output_name: default_output_name(tool_id, Path::new("/tmp/in.pdf")),
             blank_separator: false,
             merge_ranges: Vec::new(),
+            merge_rotations: Vec::new(),
             split_mode: None,
             split_compress: false,
             rotate: None,
@@ -1733,6 +1880,8 @@ mod tests {
             pdf_to_images: None,
             pdf_to_text_selection: None,
             compress: None,
+            compress_target: None,
+            images_to_pdf: None,
             protect: None,
             unlock_password: None,
             ocr: None,
@@ -1796,6 +1945,7 @@ mod tests {
         req.rotate = Some(RotateRequest::Manual {
             amount: pdf_core::Rotation::Cw90,
             selection: pdf_core::PageSelection::All,
+            filter: pdf_core::RotatePageFilter::All,
         });
         match run_to_end(start_job(req)) {
             JobMsg::Done { outputs } => {
@@ -1961,6 +2111,7 @@ mod tests {
         req.rotate = Some(RotateRequest::Manual {
             amount: pdf_core::Rotation::Cw90,
             selection: pdf_core::PageSelection::All,
+            filter: pdf_core::RotatePageFilter::All,
         });
         match run_to_end(start_job(req)) {
             JobMsg::Done { outputs } => {
@@ -1996,6 +2147,7 @@ mod tests {
         req.rotate = Some(RotateRequest::Manual {
             amount: pdf_core::Rotation::Cw90,
             selection: pdf_core::PageSelection::All,
+            filter: pdf_core::RotatePageFilter::All,
         });
 
         // Run 1 — no collision.
@@ -2357,6 +2509,7 @@ mod tests {
             password: "job-test-password".to_string(),
             owner_password: None,
             strength: pdf_core::EncryptionStrength::Aes256,
+            restrictions: pdf_core::ProtectRestrictions::default(),
             current_password: None,
         });
         let protected_path = match run_to_end(start_job(protect_req)) {
@@ -2417,6 +2570,7 @@ mod tests {
                 "job-test-password",
                 None,
                 pdf_core::EncryptionStrength::Aes256,
+                &pdf_core::ProtectRestrictions::default(),
                 None,
                 &protected,
                 &mut progress,

@@ -107,6 +107,18 @@ impl ExportImageFormat {
     }
 }
 
+/// How PDF to Images (T-CFP-01..05) produces its outputs (M18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PdfToImagesMode {
+    /// Render each selected page to one image file (the pre-M18
+    /// behaviour).
+    #[default]
+    RenderPages,
+    /// Extract the images embedded in the file, one file per image
+    /// — no page is rendered (T-CFP-01 extract mode).
+    ExtractImages,
+}
+
 /// Options for [`pdf_to_images`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfToImagesOptions {
@@ -117,6 +129,9 @@ pub struct PdfToImagesOptions {
     pub jpeg_quality: u8,
     /// Pages to export. Default: all pages.
     pub selection: PageSelection,
+    /// Render pages, or extract the embedded images. Default:
+    /// render pages.
+    pub mode: PdfToImagesMode,
 }
 
 impl Default for PdfToImagesOptions {
@@ -125,6 +140,7 @@ impl Default for PdfToImagesOptions {
             dpi: 150.0,
             jpeg_quality: 85,
             selection: PageSelection::All,
+            mode: PdfToImagesMode::RenderPages,
         }
     }
 }
@@ -224,6 +240,200 @@ pub fn pdf_to_images(
             Err(e)
         }
     }
+}
+
+/// One embedded image extracted from a PDF (M18, T-CFP-01
+/// extract mode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractedImage {
+    /// Image bytes: the stored JPEG bytes for a DCTDecode image, PNG
+    /// bytes encoded from the raw pixels otherwise.
+    pub data: Vec<u8>,
+    /// File extension for these bytes (`"jpg"` or `"png"`).
+    pub ext: &'static str,
+    /// 1-based page the image was found on.
+    pub page: u32,
+}
+
+/// Outcome of [`extract_embedded_images`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractImagesOutcome {
+    /// Extracted images, in page order (first use wins when one
+    /// image object is referenced from several pages).
+    pub images: Vec<ExtractedImage>,
+    /// Embedded images that could not be extracted, with reasons
+    /// (unsupported filter or colour model — named, never silently
+    /// dropped).
+    pub skipped: Vec<String>,
+}
+
+/// Extract the images embedded in a PDF (M18, T-CFP-01 extract
+/// mode): one output per embedded image XObject, in page order — no
+/// page is rendered.
+///
+/// - DCTDecode (JPEG) images are written out byte-for-byte as stored
+///   (`.jpg`).
+/// - FlateDecode 8-bit DeviceRGB / DeviceGray images without a
+///   predictor are decoded and re-encoded as PNG (`.png`).
+/// - Anything else (JPX, CCITT, indexed colour, 1/4/16 bpc,
+///   predictors, masks) is skipped and named in `skipped` rather
+///   than risked — the same leave-untouched rule as the compressor.
+/// - A file with no extractable images succeeds with an empty list
+///   (the caller decides whether that is an error); a file with no
+///   embedded images at all reports the same way.
+///
+/// `progress(done, total)` is called after each page is scanned.
+pub fn extract_embedded_images(
+    input: &Path,
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<ExtractImagesOutcome, Error> {
+    use std::collections::HashSet;
+    let info = open_and_validate(input)?;
+    let doc = crate::document::load_validated_document(input)?;
+    let pages = doc.get_pages();
+    let mut images: Vec<ExtractedImage> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut seen: HashSet<lopdf::ObjectId> = HashSet::new();
+    for (number, page_id) in &pages {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Error::Cancelled);
+        }
+        let Ok(list) = doc.get_page_images(*page_id) else {
+            progress(*number as usize, info.page_count);
+            continue;
+        };
+        for image in list {
+            if !seen.insert(image.id) {
+                continue;
+            }
+            match extract_one_image(&doc, &image, *number) {
+                Ok(Some(extracted)) => images.push(extracted),
+                Ok(None) => {}
+                Err(reason) => skipped.push(format!("page {number}: {reason}")),
+            }
+        }
+        progress(*number as usize, info.page_count);
+    }
+    Ok(ExtractImagesOutcome { images, skipped })
+}
+
+/// Extract one embedded image XObject. `Ok(None)` means the object
+/// is not an image after all (defensive); `Err(reason)` names why
+/// it could not be extracted.
+fn extract_one_image(
+    doc: &lopdf::Document,
+    image: &lopdf::xobject::PdfImage,
+    page: u32,
+) -> std::result::Result<Option<ExtractedImage>, String> {
+    if image.width <= 0 || image.height <= 0 {
+        return Ok(None);
+    }
+    let filters = image.filters.clone().unwrap_or_default();
+    if filters.len() == 1 && filters[0] == "DCTDecode" {
+        return Ok(Some(ExtractedImage {
+            data: image.content.to_vec(),
+            ext: "jpg",
+            page,
+        }));
+    }
+    if filters.len() == 1 && filters[0] == "FlateDecode" {
+        return extract_flate_image(doc, image, page).map(Some);
+    }
+    let filter = filters.first().cloned().unwrap_or_default();
+    Err(format!(
+        "{filter} image ({width}x{height}) is not supported for extraction",
+        width = image.width,
+        height = image.height
+    ))
+}
+
+/// Extract a FlateDecode image: decode the raw pixels and encode
+/// them as PNG. Only 8-bit DeviceRGB / DeviceGray without a
+/// predictor are supported (the compressor's leave-untouched rule).
+fn extract_flate_image(
+    doc: &lopdf::Document,
+    image: &lopdf::xobject::PdfImage,
+    page: u32,
+) -> std::result::Result<ExtractedImage, String> {
+    use lopdf::Object;
+    if image.bits_per_component != Some(8) {
+        return Err(format!(
+            "FlateDecode image with {} bits per component is not supported for extraction",
+            image.bits_per_component.unwrap_or(0)
+        ));
+    }
+    let dict = image.origin_dict;
+    if dict.get(b"SMask").is_ok() || dict.get(b"ImageMask").is_ok() {
+        return Err("masked image is not supported for extraction".to_string());
+    }
+    let channels: usize = match image.color_space.as_deref() {
+        Some("DeviceRGB") => 3,
+        Some("DeviceGray") => 1,
+        other => {
+            return Err(format!(
+                "{} image is not supported for extraction",
+                other.unwrap_or("unknown colour space")
+            ));
+        }
+    };
+    // Predictor other than none (1) is not decoded here.
+    if let Ok(parms) = dict.get(b"DecodeParms") {
+        let predictor = match parms {
+            Object::Dictionary(d) => d
+                .get(b"Predictor")
+                .and_then(|p| p.as_i64())
+                .unwrap_or(1),
+            Object::Array(items) => items
+                .first()
+                .and_then(|d| d.as_dict().ok())
+                .and_then(|d| d.get(b"Predictor").ok())
+                .and_then(|p| p.as_i64().ok())
+                .unwrap_or(1),
+            _ => 1,
+        };
+        if predictor != 1 {
+            return Err("FlateDecode image with a predictor is not supported for extraction"
+                .to_string());
+        }
+    }
+    let stream = doc
+        .get_object(image.id)
+        .map_err(|_| "image stream not found".to_string())?
+        .as_stream()
+        .map_err(|_| "image object is not a stream".to_string())?;
+    let raw = stream
+        .decompressed_content()
+        .map_err(|e| format!("could not decompress image data ({e})"))?;
+    let expected = (image.width * image.height * channels as i64) as usize;
+    if raw.len() != expected {
+        return Err(format!(
+            "FlateDecode image has the wrong size ({} bytes, expected {expected})",
+            raw.len()
+        ));
+    }
+    let rgb: Vec<u8> = if channels == 3 {
+        raw
+    } else {
+        raw.iter().flat_map(|g| [*g, *g, *g]).collect()
+    };
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let encoder = PngEncoder::new(&mut buf);
+        encoder
+            .write_image(
+                &rgb,
+                image.width as u32,
+                image.height as u32,
+                ExtendedColorType::Rgb8,
+            )
+            .map_err(|e| format!("PNG encoding failed: {e}"))?;
+    }
+    Ok(ExtractedImage {
+        data: buf.into_inner(),
+        ext: "png",
+        page,
+    })
 }
 
 /// Encode one rendered RGBA bitmap to the target format's bytes.

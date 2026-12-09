@@ -28,6 +28,12 @@
 //! size choice UNDETERMINED, convert-to-pdf.md §6; recorded in
 //! CHANGELOG.md). An image is never cropped.
 //!
+//! M18 options (`ImagesToPdfOptions`): a fixed page size (A4 / US
+//! Letter) with portrait/landscape orientation and margins, fit-vs-
+//! fill placement (Fill crops the overflow with a clip path), and a
+//! manual quarter-turn rotation per input file (applied after the
+//! EXIF orientation).
+//!
 //! Format is detected by content, not by extension (the spec leaves
 //! the extension-mismatch behaviour UNDETERMINED; converting by
 //! detected content is the safer of the two allowed behaviours —
@@ -91,9 +97,127 @@ pub struct ImagesToPdfOutcome {
 
 /// One page of the PDF under construction: an image and its size.
 struct BuiltPage {
-    width_pt: f32,
-    height_pt: f32,
+    /// Full page size in points.
+    page_width_pt: f32,
+    page_height_pt: f32,
+    /// Drawn image rectangle in points (bottom-left origin).
+    draw_x_pt: f32,
+    draw_y_pt: f32,
+    draw_width_pt: f32,
+    draw_height_pt: f32,
+    /// Clip the drawing to the content box (Fill mode): the image is
+    /// drawn larger than the box and must be cropped to it.
+    clip_to_content_box: bool,
+    /// Content box (x, y, w, h) — only read when clipping.
+    content_box: (f32, f32, f32, f32),
     image: BuiltImage,
+}
+
+/// Page size for images-to-PDF output (M18, T-C2P-04/11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImagesPageSize {
+    /// One page per image, sized to the image (the pre-M18
+    /// behaviour).
+    #[default]
+    Fit,
+    /// A4 (595.28 x 841.89 pt).
+    A4,
+    /// US Letter (612 x 792 pt).
+    Letter,
+}
+
+/// Page orientation for fixed page sizes (M18). Ignored for `Fit`
+/// (the page follows the image).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImagesOrientation {
+    #[default]
+    Portrait,
+    Landscape,
+}
+
+/// Page margins for fixed page sizes (M18). Team decision — the
+/// survey could not pin the reference values for Small/Big, so
+/// Small = 36 pt (12.7 mm) and Big = 72 pt (25.4 mm); recorded in
+/// CHANGELOG.md. Ignored for `Fit` (the page is the image, so
+/// there is no margin to take).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImagesMargin {
+    #[default]
+    None,
+    Small,
+    Big,
+}
+
+impl ImagesMargin {
+    /// The margin in points.
+    fn points(self) -> f32 {
+        match self {
+            ImagesMargin::None => 0.0,
+            ImagesMargin::Small => 36.0,
+            ImagesMargin::Big => 72.0,
+        }
+    }
+}
+
+/// How the image fills its page (M18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImagesFit {
+    /// The whole image is visible, centred, letterboxed when its
+    /// aspect differs from the page's.
+    #[default]
+    Fit,
+    /// The image covers the whole content box, centred, cropped by
+    /// a clip path where it overflows.
+    Fill,
+}
+
+/// Options for [`images_to_pdf_with_options`] (M18, T-C2P-04/11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagesToPdfOptions {
+    /// Page size. Default `Fit` (the pre-M18 behaviour).
+    pub page_size: ImagesPageSize,
+    /// Orientation for fixed page sizes. Default Portrait.
+    pub orientation: ImagesOrientation,
+    /// Margins for fixed page sizes. Default None.
+    pub margin: ImagesMargin,
+    /// How the image fills the page. Default Fit.
+    pub fit: ImagesFit,
+    /// Extra quarter-turns clockwise per input file, in input order
+    /// (0..=3 each; a shorter list means 0 for the missing files).
+    /// Applied after the EXIF orientation (M18 manual rotation).
+    pub rotations: Vec<u8>,
+}
+
+impl Default for ImagesToPdfOptions {
+    fn default() -> Self {
+        ImagesToPdfOptions {
+            page_size: ImagesPageSize::Fit,
+            orientation: ImagesOrientation::Portrait,
+            margin: ImagesMargin::None,
+            fit: ImagesFit::Fit,
+            rotations: Vec::new(),
+        }
+    }
+}
+
+impl ImagesToPdfOptions {
+    /// Fixed page size in points, or `None` for `Fit`.
+    fn page_dims(&self) -> Option<(f32, f32)> {
+        let (w, h) = match self.page_size {
+            ImagesPageSize::Fit => return None,
+            ImagesPageSize::A4 => (595.28, 841.89),
+            ImagesPageSize::Letter => (612.0, 792.0),
+        };
+        Some(match self.orientation {
+            ImagesOrientation::Portrait => (w, h),
+            ImagesOrientation::Landscape => (h, w),
+        })
+    }
+
+    /// Extra quarter-turns for input `index` (0 when unset).
+    fn rotation_for(&self, index: usize) -> u8 {
+        self.rotations.get(index).copied().unwrap_or(0) % 4
+    }
 }
 
 /// An embedded image: pixel size and the stream bytes + filter.
@@ -123,8 +247,29 @@ const JPEG_QUALITY: u8 = 90;
 /// processed (converted or reported failed), with `total` the number
 /// of input files. `cancel` is checked before each file; a cancelled
 /// run writes nothing.
+///
+/// M18 options: fixed page size / orientation / margins / fit-fill
+/// and a per-file manual rotation, via
+/// [`images_to_pdf_with_options`]; this wrapper keeps the pre-M18
+/// defaults (one page per image, sized to the image).
 pub fn images_to_pdf(
     inputs: &[&Path],
+    output: &Path,
+    progress: &mut dyn FnMut(usize, usize),
+    cancel: &AtomicBool,
+) -> std::result::Result<ImagesToPdfOutcome, Error> {
+    images_to_pdf_with_options(inputs, &ImagesToPdfOptions::default(), output, progress, cancel)
+}
+
+/// Build one PDF from image files with options (M18, T-C2P-04/11).
+///
+/// Same contract as [`images_to_pdf`], plus the M18 options:
+/// fixed page size (A4 / US Letter) with orientation and margins,
+/// fit-vs-fill placement, and one manual quarter-turn rotation per
+/// input file (applied after the EXIF orientation).
+pub fn images_to_pdf_with_options(
+    inputs: &[&Path],
+    options: &ImagesToPdfOptions,
     output: &Path,
     progress: &mut dyn FnMut(usize, usize),
     cancel: &AtomicBool,
@@ -137,7 +282,7 @@ pub fn images_to_pdf(
         if cancel.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
         }
-        match convert_file(input) {
+        match convert_file(input, options, options.rotation_for(index)) {
             Ok((mut converted, note)) => {
                 pages.append(&mut converted);
                 if let Some(note) = note {
@@ -186,7 +331,13 @@ pub fn images_to_pdf(
 /// Convert one image file to one or more PDF pages. Returns the pages
 /// plus an optional note (e.g. "first frame only"). `Err(reason)` is
 /// a per-file failure, reported — never a panic, never a blank page.
-fn convert_file(input: &Path) -> std::result::Result<(Vec<BuiltPage>, Option<String>), String> {
+/// `rotation` is the manual extra quarter-turns clockwise (M18),
+/// applied after the EXIF orientation.
+fn convert_file(
+    input: &Path,
+    options: &ImagesToPdfOptions,
+    rotation: u8,
+) -> std::result::Result<(Vec<BuiltPage>, Option<String>), String> {
     let len = std::fs::metadata(input)
         .map(|m| m.len())
         .map_err(|e| format!("could not be read ({e})"))?;
@@ -206,16 +357,16 @@ fn convert_file(input: &Path) -> std::result::Result<(Vec<BuiltPage>, Option<Str
         return Err(unsupported_reason(input));
     };
     match format {
-        ImageFormat::Jpeg => convert_jpeg(input),
-        ImageFormat::Png => convert_decoded(input, format).map(|p| (p, None)),
+        ImageFormat::Jpeg => convert_jpeg(input, options, rotation),
+        ImageFormat::Png => convert_decoded(input, format, options, rotation).map(|p| (p, None)),
         ImageFormat::WebP => {
-            convert_decoded(input, format).map(|p| (p, Some(webp_note(input))))
+            convert_decoded(input, format, options, rotation).map(|p| (p, Some(webp_note(input))))
         }
-        ImageFormat::Bmp => convert_decoded(input, format).map(|p| (p, None)),
+        ImageFormat::Bmp => convert_decoded(input, format, options, rotation).map(|p| (p, None)),
         ImageFormat::Gif => {
-            convert_decoded(input, format).map(|p| (p, Some(gif_note(input))))
+            convert_decoded(input, format, options, rotation).map(|p| (p, Some(gif_note(input))))
         }
-        ImageFormat::Tiff => convert_tiff(input),
+        ImageFormat::Tiff => convert_tiff(input, options, rotation),
         // U6 (HEIC) / U7 (SVG): no decoder or renderer for these is in
         // the stack. Report plainly (arch §3.5 E6 fallback), never
         // silently drop the file and never emit a blank page.
@@ -285,8 +436,13 @@ fn webp_note(input: &Path) -> String {
 }
 
 /// Convert a JPEG: passthrough when the stored EXIF orientation is
-/// upright, otherwise decode + apply the orientation + re-encode.
-fn convert_jpeg(input: &Path) -> std::result::Result<(Vec<BuiltPage>, Option<String>), String> {
+/// upright and no manual rotation was asked for; otherwise decode +
+/// apply the orientation + the manual rotation (M18) + re-encode.
+fn convert_jpeg(
+    input: &Path,
+    options: &ImagesToPdfOptions,
+    rotation: u8,
+) -> std::result::Result<(Vec<BuiltPage>, Option<String>), String> {
     let reader = ImageReader::open(input)
         .map_err(|e| format!("could not be read ({e})"))?
         .with_guessed_format()
@@ -298,9 +454,9 @@ fn convert_jpeg(input: &Path) -> std::result::Result<(Vec<BuiltPage>, Option<Str
     let orientation = decoder
         .orientation()
         .unwrap_or(Orientation::NoTransforms);
-    if orientation == Orientation::NoTransforms {
+    if orientation == Orientation::NoTransforms && rotation % 4 == 0 {
         let bytes = std::fs::read(input).map_err(|e| format!("could not be read ({e})"))?;
-        let page = page_for(width_px, height_px, BuiltImage {
+        let page = page_for(width_px, height_px, options, BuiltImage {
             width_px,
             height_px,
             data: bytes,
@@ -311,13 +467,30 @@ fn convert_jpeg(input: &Path) -> std::result::Result<(Vec<BuiltPage>, Option<Str
     let mut image = DynamicImage::from_decoder(decoder)
         .map_err(|e| format!("could not be decoded ({e})"))?;
     image.apply_orientation(orientation);
-    Ok((vec![page_from_rgb(&image)], None))
+    image = rotate_quarter_turns(image, rotation);
+    Ok((vec![page_from_rgb(&image, options)], None))
+}
+
+/// Apply `turns` extra quarter-turns clockwise to a decoded image
+/// (M18 manual rotation). 0 is a no-op.
+fn rotate_quarter_turns(image: DynamicImage, turns: u8) -> DynamicImage {
+    match turns % 4 {
+        0 => image,
+        1 => image.rotate90(),
+        2 => image.rotate180(),
+        _ => image.rotate270(),
+    }
 }
 
 /// Convert a single-frame raster image (PNG/WebP/BMP/GIF) by decoding
 /// it. PNG is stored lossless (FlateDecode, alpha flattened onto
 /// white); the others are re-encoded as JPEG quality 90.
-fn convert_decoded(input: &Path, format: ImageFormat) -> std::result::Result<Vec<BuiltPage>, String> {
+fn convert_decoded(
+    input: &Path,
+    format: ImageFormat,
+    options: &ImagesToPdfOptions,
+    rotation: u8,
+) -> std::result::Result<Vec<BuiltPage>, String> {
     let reader = ImageReader::open(input)
         .map_err(|e| format!("could not be read ({e})"))?
         .with_guessed_format()
@@ -331,17 +504,22 @@ fn convert_decoded(input: &Path, format: ImageFormat) -> std::result::Result<Vec
     let mut image = DynamicImage::from_decoder(decoder)
         .map_err(|e| format!("could not be decoded ({e})"))?;
     image.apply_orientation(orientation);
+    image = rotate_quarter_turns(image, rotation);
     if format == ImageFormat::Png {
-        Ok(vec![page_from_rgb_lossless(&image)])
+        Ok(vec![page_from_rgb_lossless(&image, options)])
     } else {
-        Ok(vec![page_from_rgb(&image)])
+        Ok(vec![page_from_rgb(&image, options)])
     }
 }
 
 /// Convert a TIFF: one page per frame (T-C2P-10), via the `tiff`
 /// crate's frame iteration (the `image` crate's TIFF decoder exposes
 /// only the first frame).
-fn convert_tiff(input: &Path) -> std::result::Result<(Vec<BuiltPage>, Option<String>), String> {
+fn convert_tiff(
+    input: &Path,
+    options: &ImagesToPdfOptions,
+    rotation: u8,
+) -> std::result::Result<(Vec<BuiltPage>, Option<String>), String> {
     let file = std::fs::File::open(input).map_err(|e| format!("could not be read ({e})"))?;
     let mut decoder = tiff::decoder::Decoder::new(file)
         .map_err(|e| format!("could not be decoded ({e})"))?;
@@ -368,7 +546,8 @@ fn convert_tiff(input: &Path) -> std::result::Result<(Vec<BuiltPage>, Option<Str
                 .ok_or_else(|| "decoded TIFF has the wrong size".to_string())?,
         );
         image.apply_orientation(orientation);
-        pages.push(page_from_rgb(&image));
+        image = rotate_quarter_turns(image, rotation);
+        pages.push(page_from_rgb(&image, options));
         match decoder.next_image() {
             Ok(()) => {}
             Err(_) => break,
@@ -493,7 +672,7 @@ fn flatten_rgba(rgba: &[u8]) -> Vec<u8> {
 }
 
 /// One PDF page from a decoded image, re-encoded as JPEG quality 90.
-fn page_from_rgb(image: &DynamicImage) -> BuiltPage {
+fn page_from_rgb(image: &DynamicImage, options: &ImagesToPdfOptions) -> BuiltPage {
     let rgb = image.to_rgb8();
     let (width_px, height_px) = rgb.dimensions();
     let mut buf = Cursor::new(Vec::new());
@@ -509,6 +688,7 @@ fn page_from_rgb(image: &DynamicImage) -> BuiltPage {
     page_for(
         width_px,
         height_px,
+        options,
         BuiltImage {
             width_px,
             height_px,
@@ -520,7 +700,7 @@ fn page_from_rgb(image: &DynamicImage) -> BuiltPage {
 
 /// One PDF page from a decoded image, stored lossless (FlateDecode
 /// RGB): the PNG path, so screenshots and text stay sharp.
-fn page_from_rgb_lossless(image: &DynamicImage) -> BuiltPage {
+fn page_from_rgb_lossless(image: &DynamicImage, options: &ImagesToPdfOptions) -> BuiltPage {
     // Flatten alpha onto white first: RGB8 alone drops the alpha
     // channel and transparent pixels would come out black.
     let rgba = image.to_rgba8();
@@ -529,6 +709,7 @@ fn page_from_rgb_lossless(image: &DynamicImage) -> BuiltPage {
     page_for(
         width_px,
         height_px,
+        options,
         BuiltImage {
             width_px,
             height_px,
@@ -538,29 +719,94 @@ fn page_from_rgb_lossless(image: &DynamicImage) -> BuiltPage {
     )
 }
 
-/// Page size for an image: pixels at 72 dpi, scaled down only to fit
-/// the 14,400 pt PDF page limit.
-fn page_for(width_px: u32, height_px: u32, image: BuiltImage) -> BuiltPage {
-    let scale = (MAX_PAGE_PT / width_px.max(height_px) as f32).min(1.0);
+/// Page geometry for an image (M18): where the image sits on its
+/// page, and how big the page is.
+///
+/// - `Fit` page size: the page is the image's pixel size in points
+///   at 72 dpi, scaled down only to fit the 14,400 pt PDF page limit;
+///   the image fills the page.
+/// - Fixed page size (A4 / US Letter): the page is that size (swapped
+///   for landscape); the image is placed inside the content box (the
+///   page minus the margins), centred. `Fit` scales it to fit inside
+///   the box (letterboxed); `Fill` scales it to cover the box and the
+///   page clips the overflow.
+fn page_for(
+    width_px: u32,
+    height_px: u32,
+    options: &ImagesToPdfOptions,
+    image: BuiltImage,
+) -> BuiltPage {
+    let Some((page_w, page_h)) = options.page_dims() else {
+        // Fit page size (pre-M18 behaviour): the image is the page.
+        let scale = (MAX_PAGE_PT / width_px.max(height_px) as f32).min(1.0);
+        let (w, h) = (width_px as f32 * scale, height_px as f32 * scale);
+        return BuiltPage {
+            page_width_pt: w,
+            page_height_pt: h,
+            draw_x_pt: 0.0,
+            draw_y_pt: 0.0,
+            draw_width_pt: w,
+            draw_height_pt: h,
+            clip_to_content_box: false,
+            content_box: (0.0, 0.0, w, h),
+            image,
+        };
+    };
+    let margin = options.margin.points();
+    let (box_x, box_y) = (margin, margin);
+    let (box_w, box_h) = ((page_w - 2.0 * margin).max(1.0), (page_h - 2.0 * margin).max(1.0));
+    let image_w = width_px as f32;
+    let image_h = height_px as f32;
+    let scale = match options.fit {
+        ImagesFit::Fit => (box_w / image_w).min(box_h / image_h),
+        ImagesFit::Fill => (box_w / image_w).max(box_h / image_h),
+    };
+    let (draw_w, draw_h) = (image_w * scale, image_h * scale);
     BuiltPage {
-        width_pt: width_px as f32 * scale,
-        height_pt: height_px as f32 * scale,
+        page_width_pt: page_w,
+        page_height_pt: page_h,
+        draw_x_pt: box_x + (box_w - draw_w) / 2.0,
+        draw_y_pt: box_y + (box_h - draw_h) / 2.0,
+        draw_width_pt: draw_w,
+        draw_height_pt: draw_h,
+        clip_to_content_box: matches!(options.fit, ImagesFit::Fill),
+        content_box: (box_x, box_y, box_w, box_h),
         image,
     }
 }
 
 /// Write the built pages as a PDF: one page per image, the image
-/// drawn whole to fill its page (`q w 0 0 h 0 0 cm /Im0 Do Q`).
+/// drawn at its computed rectangle (`q w 0 0 h x y cm /Im0 Do Q`).
+/// In Fill mode the drawing is clipped to the content box first
+/// (`x y w h re W n`), so the overflowing part of the image is
+/// cropped instead of spilling onto the margins.
 fn write_pdf(pages: &[BuiltPage], output: &Path) -> std::result::Result<(), Error> {
     let mut doc = Document::with_version("1.7");
     let mut page_ids: Vec<ObjectId> = Vec::with_capacity(pages.len());
     for page in pages {
         let image_id = add_image(&mut doc, &page.image)?;
-        let content = format!(
-            "q {} 0 0 {} 0 0 cm /Im0 Do Q",
-            fmt_num(page.width_pt),
-            fmt_num(page.height_pt)
-        );
+        let content = if page.clip_to_content_box {
+            let (bx, by, bw, bh) = page.content_box;
+            format!(
+                "q {} {} {} {} re W n {} 0 0 {} {} {} cm /Im0 Do Q",
+                fmt_num(bx),
+                fmt_num(by),
+                fmt_num(bw),
+                fmt_num(bh),
+                fmt_num(page.draw_width_pt),
+                fmt_num(page.draw_height_pt),
+                fmt_num(page.draw_x_pt),
+                fmt_num(page.draw_y_pt)
+            )
+        } else {
+            format!(
+                "q {} 0 0 {} {} {} cm /Im0 Do Q",
+                fmt_num(page.draw_width_pt),
+                fmt_num(page.draw_height_pt),
+                fmt_num(page.draw_x_pt),
+                fmt_num(page.draw_y_pt)
+            )
+        };
         let mut content_stream = Stream::new(Dictionary::new(), content.into_bytes());
         let _ = content_stream.compress();
         let content_id = doc.add_object(content_stream);
@@ -572,8 +818,8 @@ fn write_pdf(pages: &[BuiltPage], output: &Path) -> std::result::Result<(), Erro
                 Object::Array(vec![
                     Object::Integer(0),
                     Object::Integer(0),
-                    Object::Real(page.width_pt),
-                    Object::Real(page.height_pt),
+                    Object::Real(page.page_width_pt),
+                    Object::Real(page.page_height_pt),
                 ]),
             );
             d.set(

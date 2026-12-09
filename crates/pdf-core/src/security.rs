@@ -53,11 +53,12 @@
 //!   for V4.
 //! - The V5 file encryption key is 32 random bytes from `getrandom`
 //!   (never a time/pid-derived value).
-//! - Permissions are `Permissions::all()`: the password gates
-//!   opening the file, not what a reader may do with it once open.
-//!   A separate permissions (owner) password is supported — when
-//!   given, it governs permission changes; otherwise the open
-//!   password does.
+//! - Permissions are `Permissions::all()` by default: the password gates
+//!   opening the file, not what a reader may do with it once open —
+//!   unless the caller passes [`ProtectRestrictions`] denying some of
+//!   the seven actions below (M18, T-SEC-01). A separate permissions
+//!   (owner) password is supported — when given, it governs permission
+//!   changes; otherwise the open password does.
 //! - After a password load, lopdf strips `/Encrypt` from the
 //!   trailer (so `is_encrypted()` reads false) but keeps the old
 //!   encryption dictionary object around unreferenced; the engine
@@ -67,7 +68,11 @@
 //! Outputs are verified before delivery: a protected output must
 //! reload with the new password (and refuse a wrong one — checked
 //! by the tests), an unlocked output must reload with a plain load,
-//! unencrypted, with the same page count.
+//! unencrypted, with the same page count. A protected output's
+//! permissions are verified too: the reloaded file's encryption
+//! state must carry exactly the permissions the request asked for
+//! (M18 — the `/P` value in the file itself, as the reader parses
+//! it, not just the value the engine intended to write).
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -103,6 +108,143 @@ impl EncryptionStrength {
     }
 }
 
+/// One of the seven actions a Protect run can forbid (M18,
+/// T-SEC-01 — the same seven restrictions iLovePDF's Protect
+/// offers: print, modify, copy, comment/annotate, fill forms,
+/// extract for accessibility, assemble). Each variant names the
+/// action that is DENIED, so a `ProtectOutcome` can list exactly
+/// what the output forbids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProtectRestriction {
+    /// Printing (low- and high-quality alike).
+    Print,
+    /// Modifying the document contents.
+    Modify,
+    /// Copying or otherwise extracting text and graphics.
+    Copy,
+    /// Adding or modifying text annotations / comments.
+    Annotate,
+    /// Filling in interactive form fields.
+    FillForms,
+    /// Copying text and graphics for assistive technology.
+    AccessibilityExtract,
+    /// Assembling the document (insert, rotate, delete pages).
+    Assemble,
+}
+
+/// Which actions a protected file allows (M18, T-SEC-01). Every
+/// field defaults to `true` — the pre-M18 behaviour (password gates
+/// opening only, every action allowed once open). Setting a field
+/// to `false` clears the matching permission bits in the
+/// encryption dictionary's `/P` value, so a reader that honours
+/// the owner password really refuses the action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtectRestrictions {
+    /// Allow printing the document.
+    pub allow_print: bool,
+    /// Allow modifying the document contents.
+    pub allow_modify: bool,
+    /// Allow copying or otherwise extracting text and graphics.
+    pub allow_copy: bool,
+    /// Allow adding or modifying text annotations / comments.
+    pub allow_annotate: bool,
+    /// Allow filling in interactive form fields.
+    pub allow_fill_forms: bool,
+    /// Allow copying text and graphics for assistive technology.
+    pub allow_accessibility: bool,
+    /// Allow assembling the document (insert, rotate, delete pages).
+    pub allow_assemble: bool,
+}
+
+impl Default for ProtectRestrictions {
+    fn default() -> Self {
+        ProtectRestrictions {
+            allow_print: true,
+            allow_modify: true,
+            allow_copy: true,
+            allow_annotate: true,
+            allow_fill_forms: true,
+            allow_accessibility: true,
+            allow_assemble: true,
+        }
+    }
+}
+
+impl ProtectRestrictions {
+    /// The lopdf permission bits for these restrictions: start from
+    /// every permission and clear one bit per denied action.
+    /// Forbidding printing clears both the print bit and the
+    /// high-quality-print bit — a low-quality-only print is not a
+    /// "no printing" restriction.
+    pub fn permissions(self) -> Permissions {
+        let mut permissions = Permissions::all();
+        if !self.allow_print {
+            permissions.remove(Permissions::PRINTABLE | Permissions::PRINTABLE_IN_HIGH_QUALITY);
+        }
+        if !self.allow_modify {
+            permissions.remove(Permissions::MODIFIABLE);
+        }
+        if !self.allow_copy {
+            permissions.remove(Permissions::COPYABLE);
+        }
+        if !self.allow_annotate {
+            permissions.remove(Permissions::ANNOTABLE);
+        }
+        if !self.allow_fill_forms {
+            permissions.remove(Permissions::FILLABLE);
+        }
+        if !self.allow_accessibility {
+            permissions.remove(Permissions::COPYABLE_FOR_ACCESSIBILITY);
+        }
+        if !self.allow_assemble {
+            permissions.remove(Permissions::ASSEMBLABLE);
+        }
+        permissions
+    }
+
+    /// The denied actions, in the fixed order above — the list the
+    /// result panel reports.
+    pub fn denied(self) -> Vec<ProtectRestriction> {
+        let mut out = Vec::new();
+        if !self.allow_print {
+            out.push(ProtectRestriction::Print);
+        }
+        if !self.allow_modify {
+            out.push(ProtectRestriction::Modify);
+        }
+        if !self.allow_copy {
+            out.push(ProtectRestriction::Copy);
+        }
+        if !self.allow_annotate {
+            out.push(ProtectRestriction::Annotate);
+        }
+        if !self.allow_fill_forms {
+            out.push(ProtectRestriction::FillForms);
+        }
+        if !self.allow_accessibility {
+            out.push(ProtectRestriction::AccessibilityExtract);
+        }
+        if !self.allow_assemble {
+            out.push(ProtectRestriction::Assemble);
+        }
+        out
+    }
+
+    /// Read back from lopdf permission bits (the `/P` value as a
+    /// reader parses it): the inverse of [`ProtectRestrictions::permissions`].
+    pub fn from_permissions(permissions: Permissions) -> Self {
+        ProtectRestrictions {
+            allow_print: permissions.contains(Permissions::PRINTABLE),
+            allow_modify: permissions.contains(Permissions::MODIFIABLE),
+            allow_copy: permissions.contains(Permissions::COPYABLE),
+            allow_annotate: permissions.contains(Permissions::ANNOTABLE),
+            allow_fill_forms: permissions.contains(Permissions::FILLABLE),
+            allow_accessibility: permissions.contains(Permissions::COPYABLE_FOR_ACCESSIBILITY),
+            allow_assemble: permissions.contains(Permissions::ASSEMBLABLE),
+        }
+    }
+}
+
 /// Outcome of a successful Protect run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProtectOutcome {
@@ -110,6 +252,9 @@ pub struct ProtectOutcome {
     pub page_count: usize,
     /// Strength that was applied.
     pub strength: EncryptionStrength,
+    /// The actions this output forbids (empty when nothing is
+    /// denied — the pre-M18 behaviour).
+    pub denied: Vec<ProtectRestriction>,
 }
 
 /// Outcome of a successful Unlock run.
@@ -135,6 +280,8 @@ pub fn is_protected(path: &Path) -> std::result::Result<bool, Error> {
 /// `password` is the new open password (must be non-empty).
 /// `owner_password` is the separate permissions password, when the
 /// user set one — otherwise the open password governs permissions.
+/// `restrictions` denies any of the seven actions (M18); the
+/// default allows everything (the pre-M18 behaviour).
 /// `current_password` opens an already-protected input (required
 /// when the input is protected; a wrong one refuses the run).
 /// The output is a new file; the input is never modified.
@@ -144,6 +291,7 @@ pub fn protect_pdf(
     password: &str,
     owner_password: Option<&str>,
     strength: EncryptionStrength,
+    restrictions: &ProtectRestrictions,
     current_password: Option<&str>,
     output: &Path,
     progress: &mut dyn FnMut(usize, usize),
@@ -193,7 +341,7 @@ pub fn protect_pdf(
         detail: "could not generate random data for encryption".to_string(),
     })?;
     let owner = owner_password.unwrap_or(password);
-    let state = build_state(&doc, strength, password, owner, &key32)
+    let state = build_state(&doc, strength, password, owner, &key32, restrictions)
         .map_err(|e| map_crypto_error(input, e))?;
     if cancel.load(Ordering::SeqCst) {
         return Err(Error::Cancelled);
@@ -207,6 +355,13 @@ pub fn protect_pdf(
     // Note: lopdf's reader strips /Encrypt from the trailer after a
     // password load, so `was_encrypted()` (not `is_encrypted()`) is
     // the check that the file was encrypted when loaded.
+    //
+    // M18: the reload also verifies the permissions the file really
+    // carries — the encryption state's `/P` bits as the reader
+    // parses them must equal the requested restrictions. A mismatch
+    // means the written dictionary does not enforce what the user
+    // asked for, and the run fails rather than delivering a file
+    // whose restrictions are only on paper.
     let check = Document::load_mem_with_password(&bytes, password)
         .map_err(|e| map_load_error(input, e))?;
     if !check.was_encrypted() || check.get_pages().len() != page_count {
@@ -216,11 +371,34 @@ pub fn protect_pdf(
                 .to_string(),
         });
     }
+    match check
+        .encryption_state
+        .as_ref()
+        .map(|state| ProtectRestrictions::from_permissions(state.permissions()))
+    {
+        Some(actual) if actual == *restrictions => {}
+        Some(actual) => {
+            return Err(Error::Unparseable {
+                path: input.to_path_buf(),
+                detail: format!(
+                    "protected output failed verification (permissions do not match the request: denied {actual:?}, expected {restrictions:?})"
+                ),
+            });
+        }
+        None => {
+            return Err(Error::Unparseable {
+                path: input.to_path_buf(),
+                detail: "protected output failed verification (no encryption state on reload)"
+                    .to_string(),
+            });
+        }
+    }
     std::fs::write(output, &bytes).map_err(Error::Io)?;
     progress(1, 1);
     Ok(ProtectOutcome {
         page_count,
         strength,
+        denied: restrictions.denied(),
     })
 }
 
@@ -283,15 +461,41 @@ pub fn unlock_pdf(
     Ok(UnlockOutcome { page_count })
 }
 
+/// Read the restrictions a protected file really enforces (M18):
+/// open it with the password and read the encryption dictionary's
+/// `/P` bits back through the reader's parsed encryption state.
+/// A wrong password fails; an unprotected file fails with
+/// `NotProtected`.
+pub fn read_protections(
+    path: &Path,
+    password: &str,
+) -> std::result::Result<ProtectRestrictions, Error> {
+    check_pdf_magic(path)?;
+    let doc = Document::load_with_password(path, password)
+        .map_err(|e| map_load_error(path, e))?;
+    match doc.encryption_state.as_ref() {
+        Some(state) => Ok(ProtectRestrictions::from_permissions(
+            state.permissions(),
+        )),
+        None => Err(Error::NotProtected {
+            path: path.to_path_buf(),
+        }),
+    }
+}
+
 /// Build the lopdf encryption state for one strength level.
 /// Mirrors spike B's `build_state` (verified against lopdf 0.47.0).
+/// M18: the permissions come from the requested restrictions
+/// instead of the old unconditional `Permissions::all()`.
 fn build_state(
     doc: &Document,
     strength: EncryptionStrength,
     user_pw: &str,
     owner_pw: &str,
     key32: &[u8; 32],
+    restrictions: &ProtectRestrictions,
 ) -> std::result::Result<EncryptionState, lopdf::Error> {
+    let permissions = restrictions.permissions();
     let version = match strength {
         EncryptionStrength::Aes128 => EncryptionVersion::V4 {
             document: doc,
@@ -304,7 +508,7 @@ fn build_state(
             string_filter: b"StdCF".to_vec(),
             owner_password: owner_pw,
             user_password: user_pw,
-            permissions: Permissions::all(),
+            permissions,
         },
         EncryptionStrength::Aes256 => EncryptionVersion::V5 {
             encrypt_metadata: true,
@@ -317,7 +521,7 @@ fn build_state(
             string_filter: b"StdCF".to_vec(),
             owner_password: owner_pw,
             user_password: user_pw,
-            permissions: Permissions::all(),
+            permissions,
         },
     };
     EncryptionState::try_from(version)

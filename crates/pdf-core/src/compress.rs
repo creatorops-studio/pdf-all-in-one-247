@@ -83,6 +83,8 @@ pub enum CompressQuality {
     #[default]
     Medium,
     Low,
+    /// A user-picked JPEG quality (10–100, M18 custom level).
+    Custom(u8),
 }
 
 impl CompressQuality {
@@ -92,6 +94,7 @@ impl CompressQuality {
             CompressQuality::High => 85,
             CompressQuality::Medium => 70,
             CompressQuality::Low => 45,
+            CompressQuality::Custom(q) => q.clamp(10, 100),
         }
     }
 }
@@ -273,7 +276,12 @@ pub fn compress_pdf_to_target(
         }
         if reached {
             let bytes = best.take().expect("just set");
-            return finish(input, bytes, input_size, Some(target), Some(true), output);
+            return finish(input, bytes, input_size, Some(target), Some(true), output).map(
+                |mut outcome| {
+                    outcome.note = Some(format!("target of {target} bytes reached."));
+                    outcome
+                },
+            );
         }
     }
     let bytes = best.expect("ladder is non-empty");

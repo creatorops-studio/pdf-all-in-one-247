@@ -146,10 +146,12 @@ fn merge_with_page_ranges() {
         MergeInput {
             path: base3,
             pages: PageSelection::parse("1-2").unwrap(),
+            rotation: 0,
         },
         MergeInput {
             path: base2,
             pages: PageSelection::parse("2").unwrap(),
+            rotation: 0,
         },
     ];
     let (_dir, output, result) = run_merge(&inputs, &MergeOptions::default());
@@ -264,10 +266,12 @@ fn merge_same_file_twice_with_different_ranges() {
         MergeInput {
             path: base3.clone(),
             pages: PageSelection::parse("1").unwrap(),
+            rotation: 0,
         },
         MergeInput {
             path: base3,
             pages: PageSelection::parse("3").unwrap(),
+            rotation: 0,
         },
     ];
     let (_dir, output, result) = run_merge(&inputs, &MergeOptions::default());
@@ -289,6 +293,7 @@ fn merge_range_past_end_is_error_and_writes_nothing() {
         MergeInput {
             path: base2,
             pages: PageSelection::parse("1-9").unwrap(),
+            rotation: 0,
         },
     ];
     let (_dir, output, result) = run_merge(&inputs, &MergeOptions::default());
@@ -310,6 +315,7 @@ fn merge_empty_range_selection_is_error_and_writes_nothing() {
     let inputs = vec![MergeInput {
         path: base3,
         pages: PageSelection::Ranges(vec![]),
+            rotation: 0,
     }];
     let (_dir, output, result) = run_merge(&inputs, &MergeOptions::default());
     let err = result.expect_err("empty range selection must fail");

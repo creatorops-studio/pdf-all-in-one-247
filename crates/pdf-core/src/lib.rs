@@ -54,9 +54,9 @@ pub mod text;
 pub use document::{DocumentInfo, open_and_validate, page_size_pt};
 pub use error::Error;
 pub use pages::{
-    MergeInput, MergeOptions, MergeOutcome, PageSelection, RotateOutcome, Rotation, SplitMode,
-    extract_pages, merge_pdfs, merge_pdfs_with_options, rotate_pdf, split_plan,
-    split_unselected_pages,
+    MergeInput, MergeOptions, MergeOutcome, PageOrientation, PageSelection, RotateOutcome,
+    RotatePageFilter, Rotation, SplitMode, extract_pages, merge_pdfs, merge_pdfs_with_options,
+    page_orientations, rotate_pdf, rotate_pdf_per_page, split_plan, split_unselected_pages,
 };
 
 /// M8 public API: Auto-Rotate (T-ORG-09 rules 5–13).
@@ -70,10 +70,16 @@ pub use auto_rotate::{
 pub use organize::{OrganizeEntry, OrganizeExtract, OrganizeOutcome, OrganizePlan, organize_pages};
 
 /// M9 public API: Images to PDF (T-C2P-04..11).
-pub use create::{ImageFailure, ImagesToPdfOutcome, images_to_pdf};
+pub use create::{
+    ImageFailure, ImagesFit, ImagesMargin, ImagesOrientation, ImagesPageSize,
+    ImagesToPdfOptions, ImagesToPdfOutcome, images_to_pdf, images_to_pdf_with_options,
+};
 
 /// M9 public API: PDF to Images (T-CFP-01..05) and PDF to Text (T-CFP-12).
-pub use export::{ExportImageFormat, MAX_DPI, MIN_DPI, PdfToImagesOptions, pdf_to_images};
+pub use export::{
+    ExportImageFormat, ExtractImagesOutcome, ExtractedImage, MAX_DPI, MIN_DPI, PdfToImagesMode,
+    PdfToImagesOptions, extract_embedded_images, pdf_to_images,
+};
 pub use text::{PdfToTextOutcome, pdf_to_text};
 
 /// M9 public API: Compress PDF (T-CMP-01..06).
@@ -84,7 +90,8 @@ pub use compress::{
 
 /// M9 public API: Protect / Unlock PDF (T-SEC-01/02).
 pub use security::{
-    EncryptionStrength, ProtectOutcome, UnlockOutcome, is_protected, protect_pdf, unlock_pdf,
+    EncryptionStrength, ProtectOutcome, ProtectRestriction, ProtectRestrictions, UnlockOutcome,
+    is_protected, protect_pdf, read_protections, unlock_pdf,
 };
 
 /// M9 public API: OCR PDF (T-OCR-01).
