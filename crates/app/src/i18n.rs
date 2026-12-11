@@ -482,7 +482,7 @@ pub struct ToolText {
     pub run_label: &'static str,
 }
 
-/// Localised registry strings: all 45 tools plus the palette
+/// Localised registry strings: all 46 tools plus the palette
 /// headings that are not already in [`Strings`]. Category names
 /// reuse `Strings.categories` (same order as
 /// `registry::CATEGORIES`) and the "Most Popular" heading reuses
@@ -490,7 +490,7 @@ pub struct ToolText {
 pub struct RegistryStrings {
     /// (tool id, localised text) for all 45 registry tools, in
     /// registry order.
-    pub tools: [(&'static str, ToolText); 45],
+    pub tools: [(&'static str, ToolText); 46],
     /// "to PDF" direction heading (ui-spec §3.2).
     pub heading_to_pdf: &'static str,
     /// "from PDF" direction heading (ui-spec §3.2).
@@ -521,7 +521,7 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 run_label: "Compress PDF",
             },
         ),
-        // M23: target-size variants (T-CMP-02..06).
+        // M23: target-size variants (T-CMP-02..06); M24 adds T-CMP-07.
         (
             "T-CMP-02",
             ToolText {
@@ -565,6 +565,16 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 one_line: "Shrink a PDF to about 2 MB.",
                 task_sentence: "Shrink a PDF to about 2 MB",
                 run_label: "Compress to 2 MB",
+            },
+        ),
+        // M24: T-CMP-07 Compress for Email (target 10 MB, U-1 resolved).
+        (
+            "T-CMP-07",
+            ToolText {
+                name: "Compress for Email",
+                one_line: "Shrink a PDF to about 10 MB so it fits in an email attachment.",
+                task_sentence: "Shrink a PDF so it fits in an email",
+                run_label: "Compress for Email",
             },
         ),
         (
@@ -936,7 +946,7 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 run_label: "ضغط PDF",
             },
         ),
-        // M23: target-size variants (T-CMP-02..06).
+        // M23: target-size variants (T-CMP-02..06); M24 adds T-CMP-07.
         (
             "T-CMP-02",
             ToolText {
@@ -980,6 +990,16 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 one_line: "قلّص ملف PDF إلى نحو 2 ميغابايت.",
                 task_sentence: "قلّص ملف PDF إلى نحو 2 ميغابايت",
                 run_label: "ضغط إلى 2 ميغابايت",
+            },
+        ),
+        // M24: T-CMP-07 Compress for Email (target 10 MB, U-1 resolved).
+        (
+            "T-CMP-07",
+            ToolText {
+                name: "ضغط للبريد الإلكتروني",
+                one_line: "قلّص ملف PDF إلى نحو 10 ميغابايت ليتسع في مرفق بريد إلكتروني.",
+                task_sentence: "قلّص ملف PDF ليتسع في بريد إلكتروني",
+                run_label: "ضغط للبريد الإلكتروني",
             },
         ),
         (
@@ -1351,7 +1371,7 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 run_label: "PDF-Datei komprimieren",
             },
         ),
-        // M23: target-size variants (T-CMP-02..06).
+        // M23: target-size variants (T-CMP-02..06); M24 adds T-CMP-07.
         (
             "T-CMP-02",
             ToolText {
@@ -1395,6 +1415,16 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 one_line: "Verkleinern Sie eine PDF-Datei auf etwa 2 MB.",
                 task_sentence: "PDF-Datei auf etwa 2 MB verkleinern",
                 run_label: "Auf 2 MB komprimieren",
+            },
+        ),
+        // M24: T-CMP-07 Compress for Email (target 10 MB, U-1 resolved).
+        (
+            "T-CMP-07",
+            ToolText {
+                name: "Für E-Mail komprimieren",
+                one_line: "Verkleinern Sie eine PDF-Datei auf etwa 10 MB, damit sie als E-Mail-Anhang passt.",
+                task_sentence: "PDF-Datei so verkleinern, dass sie als E-Mail-Anhang passt",
+                run_label: "Für E-Mail komprimieren",
             },
         ),
         (
@@ -4922,7 +4952,7 @@ mod tests {
     /// the registry it translates).
     #[test]
     fn registry_table_complete_for_all_tools() {
-        assert_eq!(crate::registry::TOOLS.len(), 45);
+        assert_eq!(crate::registry::TOOLS.len(), 46);
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 let text = tool_text(lang, tool.id)

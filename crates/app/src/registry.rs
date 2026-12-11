@@ -26,7 +26,8 @@
 //! T-ORG-05, T-EDT-03, T-EDT-06) and the 8 M20 tools (T-CFP-07 and
 //! T-C2P-01 become implemented; T-CFP-08, T-CFP-16, T-C2P-02,
 //! T-C2P-03, T-CMP-08, T-C2P-34 are new), the 2 M22 tools (T-SEC-08,
-//! T-SEC-09), and the 5 M23 target-size variants (T-CMP-02..06), 45 in
+//! T-SEC-09), the 5 M23 target-size variants (T-CMP-02..06), and the
+//! M24 Compress for Email variant (T-CMP-07, target 10 MB), 46 in
 //! total. Every entry carries the fields the UI needs: spec id,
 //! display name, category (verified against ui-spec §2.7), one-line
 //! description, task sentence (plain task language, not a restatement
@@ -155,9 +156,9 @@ pub static TOOLS: &[Tool] = &[
     // engine (compress-optimize.md §0: one implementation with a
     // target-size parameter). Each variant fixes its target; the job
     // runner maps the tool id to the target size
-    // (pdf_core::target_size_for_tool). T-CMP-07 (Compress for Email)
-    // stays out: its target is UNDETERMINED (U-1) until the boss
-    // decides a value.
+    // (pdf_core::target_size_for_tool). M24 adds T-CMP-07 (Compress
+    // for Email) the same way, with the 10 MB target the team fixed
+    // to resolve U-1 (see CHANGELOG 2026-12-11).
     Tool {
         id: "T-CMP-02",
         name: "Compress to 100 KB",
@@ -326,6 +327,45 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Compress to 2 MB",
+        glyph: '⤣',
+    },
+    Tool {
+        id: "T-CMP-07",
+        name: "Compress for Email",
+        category: "Optimize & Repair",
+        one_line: "Shrink a PDF to about 10 MB so it fits in an email attachment.",
+        task_sentence: "Shrink a PDF so it fits in an email",
+        keywords: &[
+            "compress",
+            "shrink",
+            "smaller",
+            "reduce",
+            "size",
+            "email",
+            "mail",
+            "attachment",
+            "10 mb",
+            "10mb",
+            "target size",
+            "pdf",
+            "nen",
+            "giam dung luong",
+            "nén",
+            "giảm dung lượng",
+            "nho hon",
+            "gui mail",
+            "gửi mail",
+        ],
+        synonyms: &[
+            "compress for email",
+            "shrink pdf for email",
+            "make pdf small enough to email",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Compress for Email",
         glyph: '⤣',
     },
     Tool {
@@ -2210,7 +2250,7 @@ mod tests {
     /// geometric glyphs (see the `glyph` field docs).
     #[test]
     fn every_tool_has_a_glyph() {
-        assert_eq!(TOOLS.len(), 45);
+        assert_eq!(TOOLS.len(), 46);
         for tool in TOOLS {
             assert!(
                 tool.glyph != ' ' && tool.glyph != '\0',
@@ -2235,6 +2275,7 @@ mod tests {
         ("T-CMP-04", "Optimize & Repair"),
         ("T-CMP-05", "Optimize & Repair"),
         ("T-CMP-06", "Optimize & Repair"),
+        ("T-CMP-07", "Optimize & Repair"),
         ("T-ORG-02", "Organize Pages"),
         ("T-CFP-07", "Convert from PDF"),
         ("T-C2P-04", "Convert to PDF"),
@@ -2626,8 +2667,9 @@ mod tests {
         assert_eq!(all.len(), dedup.len(), "tool shown twice: {all:?}");
         // A query that matches no tool directly still surfaces the
         // category: "optimize" names Optimize & Repair. The group is
-        // capped by the max=8 budget, so T-CMP-13 (9th in registry
-        // order) is cut off here — the full category holds 9 tools.
+        // capped by the max=8 budget, so T-CMP-08 (9th in registry
+        // order, after M24 added T-CMP-07) is cut off here — the full
+        // category holds 10 tools.
         let groups = search_tools_grouped("optimize", 8, &[], &[]);
         let cat = groups
             .iter()
@@ -2636,8 +2678,8 @@ mod tests {
         assert_eq!(
             ids(&cat.tools),
             vec![
-                "T-CMP-01", "T-CMP-02", "T-CMP-03", "T-CMP-04", "T-CMP-05", "T-CMP-06", "T-OCR-01",
-                "T-CMP-08",
+                "T-CMP-01", "T-CMP-02", "T-CMP-03", "T-CMP-04", "T-CMP-05", "T-CMP-06", "T-CMP-07",
+                "T-OCR-01",
             ]
         );
     }

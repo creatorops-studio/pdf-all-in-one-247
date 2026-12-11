@@ -207,7 +207,7 @@ pub struct JobRequest {
     /// supplies real options.
     pub compress: Option<pdf_core::CompressOptions>,
     /// Compress (T-CMP-01, M18): target file size in bytes
-    /// (T-CMP-02..06: 100 KB / 200 KB / 500 KB / 1 MB / 2 MB).
+    /// (T-CMP-02..07: 100 KB / 200 KB / 500 KB / 1 MB / 2 MB / 10 MB).
     /// `Some` runs the target ladder instead of the quality run;
     /// `None` runs the quality run from `compress`.
     pub compress_target: Option<u64>,
@@ -674,7 +674,7 @@ fn run_compress(
         }
     };
     // M18: a target size runs the target ladder instead of the
-    // quality run (T-CMP-02..06); otherwise the quality run.
+    // quality run (T-CMP-02..07); otherwise the quality run.
     // M23: a target-size variant also derives its fixed target from
     // its tool id when the request carries none, so the tool can
     // never silently run as a quality compress.
@@ -1002,6 +1002,7 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-CMP-04"
             | "T-CMP-05"
             | "T-CMP-06"
+            | "T-CMP-07"
     )
 }
 
@@ -1057,6 +1058,7 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-CMP-04" => ("-compressed-500kb", "pdf"),
         "T-CMP-05" => ("-compressed-1mb", "pdf"),
         "T-CMP-06" => ("-compressed-2mb", "pdf"),
+        "T-CMP-07" => ("-compressed-10mb", "pdf"),
         "T-ORG-09" => ("-rotated", "pdf"),    // Rotate
         "T-ORG-03" | "T-ORG-04" => ("-organized", "pdf"), // Organize
         "T-SEC-01" => ("-protected", "pdf"),  // Protect
@@ -2990,7 +2992,7 @@ pub fn start_job_in(req: JobRequest, lang: Language) -> JobHandle {
             "T-CMP-01" => run_compress(&req, &tx, &cancel_worker, lang),
             // M23: the target-size variants run the same compressor
             // with the tool's fixed target (req.compress_target).
-            "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06" => {
+            "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06" | "T-CMP-07" => {
                 run_compress(&req, &tx, &cancel_worker, lang)
             }
             "T-SEC-01" => run_protect(&req, &tx, &cancel_worker, lang),
@@ -3065,6 +3067,7 @@ mod tests {
             ("T-CMP-04", "compressed-500kb", "pdf"),
             ("T-CMP-05", "compressed-1mb", "pdf"),
             ("T-CMP-06", "compressed-2mb", "pdf"),
+            ("T-CMP-07", "compressed-10mb", "pdf"),
             ("T-ORG-09", "rotated", "pdf"),
             ("T-ORG-03", "organized", "pdf"),
             ("T-ORG-04", "organized", "pdf"),
@@ -3930,13 +3933,15 @@ mod tests {
     fn target_size_variants_are_implemented_named_and_mapped() {
         // M23: all five variants are implemented, name their output
         // after their target, and map to the spec's fixed target size
-        // (compress-optimize.md §0; T-CMP-07 stays out — U-1).
+        // (compress-optimize.md §0). M24 adds T-CMP-07 the same way,
+        // with the 10 MB target fixed to resolve U-1.
         for (tool_id, suffix, target) in [
             ("T-CMP-02", "compressed-100kb", 100 * 1024),
             ("T-CMP-03", "compressed-200kb", 200 * 1024),
             ("T-CMP-04", "compressed-500kb", 500 * 1024),
             ("T-CMP-05", "compressed-1mb", 1024 * 1024),
             ("T-CMP-06", "compressed-2mb", 2 * 1024 * 1024),
+            ("T-CMP-07", "compressed-10mb", 10 * 1024 * 1024),
         ] {
             assert!(is_implemented(tool_id), "{tool_id} must be implemented");
             assert_eq!(
@@ -3950,8 +3955,6 @@ mod tests {
                 "{tool_id} target"
             );
         }
-        assert!(!is_implemented("T-CMP-07"), "T-CMP-07 stays unimplemented (U-1)");
-        assert_eq!(pdf_core::target_size_for_tool("T-CMP-07"), None);
         assert_eq!(pdf_core::target_size_for_tool("T-CMP-01"), None);
     }
 
@@ -4002,6 +4005,33 @@ mod tests {
                 );
             }
             other => panic!("target compress job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn start_job_compress_for_email_derives_target_from_tool_id() {
+        // M24: a T-CMP-07 request carrying no explicit target still
+        // runs the 10 MB target ladder (target derived from the tool
+        // id), so a UI/request slip can never silently quality-compress
+        // — and the tool never delivers an oversized file as if the
+        // email target had been met.
+        let dir = unique_temp_dir("cmp-job-email-id");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let req = base_request("T-CMP-07", vec![input], &dir);
+        assert_eq!(req.compress_target, None);
+        match run_to_end(start_job(req)) {
+            JobMsg::Done { outputs } => {
+                assert_eq!(outputs.len(), 1);
+                assert_eq!(outputs[0].name, "in-compressed-10mb.pdf");
+                let note = outputs[0].note.as_ref().expect("size report");
+                assert!(
+                    note.contains("already at or below the target (10485760 bytes)"),
+                    "note: {note}"
+                );
+            }
+            other => panic!("email compress job should succeed, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

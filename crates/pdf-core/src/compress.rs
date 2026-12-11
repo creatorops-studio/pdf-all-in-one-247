@@ -21,9 +21,9 @@
 //! Compress a PDF (T-CMP-01..07, M9d).
 //!
 //! The shared implementation for Compress PDF (T-CMP-01) and its
-//! target-size variants (T-CMP-02..06; T-CMP-07 has no fixed target —
-//! compress-optimize.md §15 U-1, still UNDETERMINED — so no tool id
-//! maps to it). One quality run applies the chosen settings once;
+//! target-size variants (T-CMP-02..07; T-CMP-07 targets 10 MB —
+//! compress-optimize.md §15 U-1, resolved in M24 — see CHANGELOG
+//! 2026-12-11). One quality run applies the chosen settings once;
 //! one target run walks a ladder from mild to strong and stops at
 //! the first setting that reaches the target.
 //!
@@ -127,8 +127,12 @@ impl Default for CompressOptions {
     }
 }
 
-/// Target sizes (bytes) for the target-size variants (T-CMP-02..06).
-/// T-CMP-07 (Compress for Email) has no target here — U-1.
+/// Target sizes (bytes) for the target-size variants (T-CMP-02..07).
+/// T-CMP-07 (Compress for Email) targets 10 MB (10,485,760 bytes) —
+/// U-1 resolved in M24 (see CHANGELOG 2026-12-11): 10 MB is the
+/// largest size that fits every major mail provider (Gmail 25 MB and
+/// Outlook 20 MB both count base64 overhead, so a 25 MB file would
+/// already exceed Gmail; corporate Exchange is often 10 MB).
 pub fn target_size_for_tool(tool_id: &str) -> Option<u64> {
     match tool_id {
         "T-CMP-02" => Some(100 * 1024),
@@ -136,6 +140,7 @@ pub fn target_size_for_tool(tool_id: &str) -> Option<u64> {
         "T-CMP-04" => Some(500 * 1024),
         "T-CMP-05" => Some(1024 * 1024),
         "T-CMP-06" => Some(2 * 1024 * 1024),
+        "T-CMP-07" => Some(10 * 1024 * 1024),
         _ => None,
     }
 }
@@ -148,7 +153,7 @@ pub struct CompressOutcome {
     /// Output file size in bytes.
     pub output_size: u64,
     /// Whether the target was reached — `None` for quality runs
-    /// (T-CMP-01), `Some` for target runs (T-CMP-02..06).
+    /// (T-CMP-01), `Some` for target runs (T-CMP-02..07).
     pub target_reached: Option<bool>,
     /// The target size, for target runs.
     pub target: Option<u64>,
@@ -218,7 +223,7 @@ pub fn compress_pdf(
     finish(input, bytes, input_size, None, None, output)
 }
 
-/// Compress one PDF to a target size (T-CMP-02..06).
+/// Compress one PDF to a target size (T-CMP-02..07).
 ///
 /// Walks the ladder mild → strong and stops at the first setting
 /// that reaches the target. If the input is already at or below the

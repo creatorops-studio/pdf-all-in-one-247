@@ -1234,7 +1234,7 @@ pub struct PdfApp {
     /// Compress (T-CMP-01, M18): quality mode picks a quality level
     /// (High 85 / Medium 70 / Low 45 / Custom) plus the shared
     /// options; target mode shrinks towards a target file size
-    /// (T-CMP-02..06). Defaults are the spec defaults (Medium,
+    /// (T-CMP-02..07). Defaults are the spec defaults (Medium,
     /// 150 dpi, remove unused objects, keep metadata and
     /// attachments).
     compress_mode: CompressModeUi,
@@ -4134,7 +4134,7 @@ impl PdfApp {
             }
             // M23: after a target-size Compress variant: same
             // finishing steps as after Compress.
-            "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06" => {
+            "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06" | "T-CMP-07" => {
                 push_tool(&mut out, "T-SEC-01");
                 out.push(ContinueAction::SaveAs);
             }
@@ -5151,7 +5151,7 @@ impl PdfApp {
                 Some(self.compress_target)
             } else if matches!(
                 tool_id,
-                "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06"
+                "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06" | "T-CMP-07"
             ) {
                 // M23: a target-size variant always runs its fixed
                 // target (the runner also derives it from the tool
@@ -7424,7 +7424,7 @@ impl PdfApp {
                 "T-CMP-01" => {
                     option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
                     // M18: compress by quality level, or shrink
-                    // towards a target size (T-CMP-02..06).
+                    // towards a target size (T-CMP-02..07).
                     ui.radio_value(&mut self.compress_mode, CompressModeUi::Quality, at.compress_mode_quality);
                     ui.radio_value(&mut self.compress_mode, CompressModeUi::Target, at.compress_mode_target);
                     if self.compress_mode == CompressModeUi::Quality {
