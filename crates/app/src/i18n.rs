@@ -482,15 +482,15 @@ pub struct ToolText {
     pub run_label: &'static str,
 }
 
-/// Localised registry strings: all 40 tools plus the palette
+/// Localised registry strings: all 45 tools plus the palette
 /// headings that are not already in [`Strings`]. Category names
 /// reuse `Strings.categories` (same order as
 /// `registry::CATEGORIES`) and the "Most Popular" heading reuses
 /// `Strings.popular_heading`, so they are not duplicated here.
 pub struct RegistryStrings {
-    /// (tool id, localised text) for all 40 registry tools, in
+    /// (tool id, localised text) for all 45 registry tools, in
     /// registry order.
-    pub tools: [(&'static str, ToolText); 40],
+    pub tools: [(&'static str, ToolText); 45],
     /// "to PDF" direction heading (ui-spec §3.2).
     pub heading_to_pdf: &'static str,
     /// "from PDF" direction heading (ui-spec §3.2).
@@ -519,6 +519,52 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 one_line: "Make a PDF smaller so it is easier to send or store.",
                 task_sentence: "Make a PDF smaller",
                 run_label: "Compress PDF",
+            },
+        ),
+        // M23: target-size variants (T-CMP-02..06).
+        (
+            "T-CMP-02",
+            ToolText {
+                name: "Compress to 100 KB",
+                one_line: "Shrink a PDF to about 100 KB.",
+                task_sentence: "Shrink a PDF to about 100 KB",
+                run_label: "Compress to 100 KB",
+            },
+        ),
+        (
+            "T-CMP-03",
+            ToolText {
+                name: "Compress to 200 KB",
+                one_line: "Shrink a PDF to about 200 KB.",
+                task_sentence: "Shrink a PDF to about 200 KB",
+                run_label: "Compress to 200 KB",
+            },
+        ),
+        (
+            "T-CMP-04",
+            ToolText {
+                name: "Compress to 500 KB",
+                one_line: "Shrink a PDF to about 500 KB.",
+                task_sentence: "Shrink a PDF to about 500 KB",
+                run_label: "Compress to 500 KB",
+            },
+        ),
+        (
+            "T-CMP-05",
+            ToolText {
+                name: "Compress to 1 MB",
+                one_line: "Shrink a PDF to about 1 MB.",
+                task_sentence: "Shrink a PDF to about 1 MB",
+                run_label: "Compress to 1 MB",
+            },
+        ),
+        (
+            "T-CMP-06",
+            ToolText {
+                name: "Compress to 2 MB",
+                one_line: "Shrink a PDF to about 2 MB.",
+                task_sentence: "Shrink a PDF to about 2 MB",
+                run_label: "Compress to 2 MB",
             },
         ),
         (
@@ -890,6 +936,52 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 run_label: "ضغط PDF",
             },
         ),
+        // M23: target-size variants (T-CMP-02..06).
+        (
+            "T-CMP-02",
+            ToolText {
+                name: "ضغط إلى 100 كيلوبايت",
+                one_line: "قلّص ملف PDF إلى نحو 100 كيلوبايت.",
+                task_sentence: "قلّص ملف PDF إلى نحو 100 كيلوبايت",
+                run_label: "ضغط إلى 100 كيلوبايت",
+            },
+        ),
+        (
+            "T-CMP-03",
+            ToolText {
+                name: "ضغط إلى 200 كيلوبايت",
+                one_line: "قلّص ملف PDF إلى نحو 200 كيلوبايت.",
+                task_sentence: "قلّص ملف PDF إلى نحو 200 كيلوبايت",
+                run_label: "ضغط إلى 200 كيلوبايت",
+            },
+        ),
+        (
+            "T-CMP-04",
+            ToolText {
+                name: "ضغط إلى 500 كيلوبايت",
+                one_line: "قلّص ملف PDF إلى نحو 500 كيلوبايت.",
+                task_sentence: "قلّص ملف PDF إلى نحو 500 كيلوبايت",
+                run_label: "ضغط إلى 500 كيلوبايت",
+            },
+        ),
+        (
+            "T-CMP-05",
+            ToolText {
+                name: "ضغط إلى 1 ميغابايت",
+                one_line: "قلّص ملف PDF إلى نحو 1 ميغابايت.",
+                task_sentence: "قلّص ملف PDF إلى نحو 1 ميغابايت",
+                run_label: "ضغط إلى 1 ميغابايت",
+            },
+        ),
+        (
+            "T-CMP-06",
+            ToolText {
+                name: "ضغط إلى 2 ميغابايت",
+                one_line: "قلّص ملف PDF إلى نحو 2 ميغابايت.",
+                task_sentence: "قلّص ملف PDF إلى نحو 2 ميغابايت",
+                run_label: "ضغط إلى 2 ميغابايت",
+            },
+        ),
         (
             "T-ORG-02",
             ToolText {
@@ -1257,6 +1349,52 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 one_line: "Verkleinern Sie eine PDF-Datei, damit sie sich leichter versenden oder speichern lässt.",
                 task_sentence: "PDF-Datei verkleinern",
                 run_label: "PDF-Datei komprimieren",
+            },
+        ),
+        // M23: target-size variants (T-CMP-02..06).
+        (
+            "T-CMP-02",
+            ToolText {
+                name: "Auf 100 KB komprimieren",
+                one_line: "Verkleinern Sie eine PDF-Datei auf etwa 100 KB.",
+                task_sentence: "PDF-Datei auf etwa 100 KB verkleinern",
+                run_label: "Auf 100 KB komprimieren",
+            },
+        ),
+        (
+            "T-CMP-03",
+            ToolText {
+                name: "Auf 200 KB komprimieren",
+                one_line: "Verkleinern Sie eine PDF-Datei auf etwa 200 KB.",
+                task_sentence: "PDF-Datei auf etwa 200 KB verkleinern",
+                run_label: "Auf 200 KB komprimieren",
+            },
+        ),
+        (
+            "T-CMP-04",
+            ToolText {
+                name: "Auf 500 KB komprimieren",
+                one_line: "Verkleinern Sie eine PDF-Datei auf etwa 500 KB.",
+                task_sentence: "PDF-Datei auf etwa 500 KB verkleinern",
+                run_label: "Auf 500 KB komprimieren",
+            },
+        ),
+        (
+            "T-CMP-05",
+            ToolText {
+                name: "Auf 1 MB komprimieren",
+                one_line: "Verkleinern Sie eine PDF-Datei auf etwa 1 MB.",
+                task_sentence: "PDF-Datei auf etwa 1 MB verkleinern",
+                run_label: "Auf 1 MB komprimieren",
+            },
+        ),
+        (
+            "T-CMP-06",
+            ToolText {
+                name: "Auf 2 MB komprimieren",
+                one_line: "Verkleinern Sie eine PDF-Datei auf etwa 2 MB.",
+                task_sentence: "PDF-Datei auf etwa 2 MB verkleinern",
+                run_label: "Auf 2 MB komprimieren",
             },
         ),
         (
@@ -4784,7 +4922,7 @@ mod tests {
     /// the registry it translates).
     #[test]
     fn registry_table_complete_for_all_tools() {
-        assert_eq!(crate::registry::TOOLS.len(), 40);
+        assert_eq!(crate::registry::TOOLS.len(), 45);
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 let text = tool_text(lang, tool.id)

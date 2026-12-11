@@ -4132,6 +4132,12 @@ impl PdfApp {
                 push_tool(&mut out, "T-SEC-01");
                 out.push(ContinueAction::SaveAs);
             }
+            // M23: after a target-size Compress variant: same
+            // finishing steps as after Compress.
+            "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06" => {
+                push_tool(&mut out, "T-SEC-01");
+                out.push(ContinueAction::SaveAs);
+            }
             // After Rotate: the merged file is ready for the same
             // finishing steps as after Merge.
             "T-ORG-09" => {
@@ -5143,6 +5149,14 @@ impl PdfApp {
                 && self.compress_mode == CompressModeUi::Target
             {
                 Some(self.compress_target)
+            } else if matches!(
+                tool_id,
+                "T-CMP-02" | "T-CMP-03" | "T-CMP-04" | "T-CMP-05" | "T-CMP-06"
+            ) {
+                // M23: a target-size variant always runs its fixed
+                // target (the runner also derives it from the tool
+                // id as a second line of defence).
+                pdf_core::target_size_for_tool(tool_id)
             } else {
                 None
             },

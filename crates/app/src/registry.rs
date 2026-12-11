@@ -25,7 +25,9 @@
 //! MVP entries — plus the 6 M19 tools (T-EDT-04, T-ORG-25, T-ORG-06,
 //! T-ORG-05, T-EDT-03, T-EDT-06) and the 8 M20 tools (T-CFP-07 and
 //! T-C2P-01 become implemented; T-CFP-08, T-CFP-16, T-C2P-02,
-//! T-C2P-03, T-CMP-08, T-C2P-34 are new), 34 in total. Every entry carries the fields the UI needs: spec id,
+//! T-C2P-03, T-CMP-08, T-C2P-34 are new), the 2 M22 tools (T-SEC-08,
+//! T-SEC-09), and the 5 M23 target-size variants (T-CMP-02..06), 45 in
+//! total. Every entry carries the fields the UI needs: spec id,
 //! display name, category (verified against ui-spec §2.7), one-line
 //! description, task sentence (plain task language, not a restatement
 //! of the tool name), keywords, synonyms, input/output file types, and
@@ -147,6 +149,183 @@ pub static TOOLS: &[Tool] = &[
         min_files: 1,
         max_files: Some(1),
         run_label: "Compress PDF",
+        glyph: '⤣',
+    },
+    // M23: the target-size variants (T-CMP-02..06) share the Compress
+    // engine (compress-optimize.md §0: one implementation with a
+    // target-size parameter). Each variant fixes its target; the job
+    // runner maps the tool id to the target size
+    // (pdf_core::target_size_for_tool). T-CMP-07 (Compress for Email)
+    // stays out: its target is UNDETERMINED (U-1) until the boss
+    // decides a value.
+    Tool {
+        id: "T-CMP-02",
+        name: "Compress to 100 KB",
+        category: "Optimize & Repair",
+        one_line: "Shrink a PDF to about 100 KB.",
+        task_sentence: "Shrink a PDF to about 100 KB",
+        keywords: &[
+            "compress",
+            "shrink",
+            "smaller",
+            "reduce",
+            "size",
+            "100 kb",
+            "100kb",
+            "target size",
+            "pdf",
+            "nen",
+            "giam dung luong",
+            "nén",
+            "giảm dung lượng",
+            "nho hon",
+        ],
+        synonyms: &[
+            "compress to 100 kb",
+            "shrink pdf to 100 kb",
+            "make pdf 100 kb",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Compress to 100 KB",
+        glyph: '⤣',
+    },
+    Tool {
+        id: "T-CMP-03",
+        name: "Compress to 200 KB",
+        category: "Optimize & Repair",
+        one_line: "Shrink a PDF to about 200 KB.",
+        task_sentence: "Shrink a PDF to about 200 KB",
+        keywords: &[
+            "compress",
+            "shrink",
+            "smaller",
+            "reduce",
+            "size",
+            "200 kb",
+            "200kb",
+            "target size",
+            "pdf",
+            "nen",
+            "giam dung luong",
+            "nén",
+            "giảm dung lượng",
+            "nho hon",
+        ],
+        synonyms: &[
+            "compress to 200 kb",
+            "shrink pdf to 200 kb",
+            "make pdf 200 kb",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Compress to 200 KB",
+        glyph: '⤣',
+    },
+    Tool {
+        id: "T-CMP-04",
+        name: "Compress to 500 KB",
+        category: "Optimize & Repair",
+        one_line: "Shrink a PDF to about 500 KB.",
+        task_sentence: "Shrink a PDF to about 500 KB",
+        keywords: &[
+            "compress",
+            "shrink",
+            "smaller",
+            "reduce",
+            "size",
+            "500 kb",
+            "500kb",
+            "target size",
+            "pdf",
+            "nen",
+            "giam dung luong",
+            "nén",
+            "giảm dung lượng",
+            "nho hon",
+        ],
+        synonyms: &[
+            "compress to 500 kb",
+            "shrink pdf to 500 kb",
+            "make pdf 500 kb",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Compress to 500 KB",
+        glyph: '⤣',
+    },
+    Tool {
+        id: "T-CMP-05",
+        name: "Compress to 1 MB",
+        category: "Optimize & Repair",
+        one_line: "Shrink a PDF to about 1 MB.",
+        task_sentence: "Shrink a PDF to about 1 MB",
+        keywords: &[
+            "compress",
+            "shrink",
+            "smaller",
+            "reduce",
+            "size",
+            "1 mb",
+            "1mb",
+            "target size",
+            "pdf",
+            "nen",
+            "giam dung luong",
+            "nén",
+            "giảm dung lượng",
+            "nho hon",
+        ],
+        synonyms: &[
+            "compress to 1 mb",
+            "shrink pdf to 1 mb",
+            "make pdf 1 mb",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Compress to 1 MB",
+        glyph: '⤣',
+    },
+    Tool {
+        id: "T-CMP-06",
+        name: "Compress to 2 MB",
+        category: "Optimize & Repair",
+        one_line: "Shrink a PDF to about 2 MB.",
+        task_sentence: "Shrink a PDF to about 2 MB",
+        keywords: &[
+            "compress",
+            "shrink",
+            "smaller",
+            "reduce",
+            "size",
+            "2 mb",
+            "2mb",
+            "target size",
+            "pdf",
+            "nen",
+            "giam dung luong",
+            "nén",
+            "giảm dung lượng",
+            "nho hon",
+        ],
+        synonyms: &[
+            "compress to 2 mb",
+            "shrink pdf to 2 mb",
+            "make pdf 2 mb",
+        ],
+        input_types: &["pdf"],
+        output_types: &["pdf"],
+        min_files: 1,
+        max_files: Some(1),
+        run_label: "Compress to 2 MB",
         glyph: '⤣',
     },
     Tool {
@@ -2031,7 +2210,7 @@ mod tests {
     /// geometric glyphs (see the `glyph` field docs).
     #[test]
     fn every_tool_has_a_glyph() {
-        assert_eq!(TOOLS.len(), 40);
+        assert_eq!(TOOLS.len(), 45);
         for tool in TOOLS {
             assert!(
                 tool.glyph != ' ' && tool.glyph != '\0',
@@ -2051,6 +2230,11 @@ mod tests {
     const EXPECTED_CATEGORIES: &[(&str, &str)] = &[
         ("T-ORG-01", "Organize Pages"),
         ("T-CMP-01", "Optimize & Repair"),
+        ("T-CMP-02", "Optimize & Repair"),
+        ("T-CMP-03", "Optimize & Repair"),
+        ("T-CMP-04", "Optimize & Repair"),
+        ("T-CMP-05", "Optimize & Repair"),
+        ("T-CMP-06", "Optimize & Repair"),
         ("T-ORG-02", "Organize Pages"),
         ("T-CFP-07", "Convert from PDF"),
         ("T-C2P-04", "Convert to PDF"),
@@ -2441,7 +2625,9 @@ mod tests {
         dedup.dedup();
         assert_eq!(all.len(), dedup.len(), "tool shown twice: {all:?}");
         // A query that matches no tool directly still surfaces the
-        // category: "optimize" names Optimize & Repair.
+        // category: "optimize" names Optimize & Repair. The group is
+        // capped by the max=8 budget, so T-CMP-13 (9th in registry
+        // order) is cut off here — the full category holds 9 tools.
         let groups = search_tools_grouped("optimize", 8, &[], &[]);
         let cat = groups
             .iter()
@@ -2449,7 +2635,10 @@ mod tests {
             .expect("Optimize & Repair group missing");
         assert_eq!(
             ids(&cat.tools),
-            vec!["T-CMP-01", "T-OCR-01", "T-CMP-08", "T-CMP-13"]
+            vec![
+                "T-CMP-01", "T-CMP-02", "T-CMP-03", "T-CMP-04", "T-CMP-05", "T-CMP-06", "T-OCR-01",
+                "T-CMP-08",
+            ]
         );
     }
 

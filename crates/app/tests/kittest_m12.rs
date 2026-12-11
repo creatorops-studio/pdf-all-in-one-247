@@ -309,8 +309,8 @@ fn home_fits_at_800x500() {
     let rendered = harness.state().measurements().browse_cards_rendered;
     eprintln!("M12 Home 800x500: Browse cards rendered, all open: {rendered}");
     assert_eq!(
-        rendered, 40,
-        "all six categories hold 40 tools, got {rendered}"
+        rendered, 45,
+        "all six categories hold 45 tools, got {rendered}"
     );
 }
 

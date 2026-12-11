@@ -17,6 +17,15 @@ first.
 
 ---
 
+## 2026-12-11 — M23: Compress target-size variants T-CMP-02..06 (lệnh coordinator 11/12 15:06, boss lệnh "các phòng ban tự triển khai hết")
+
+- **Phạm vi M23 (không có kế hoạch M23 trong repo — CHANGELOG M22 ghi rõ "CHỈ M22, không code M23"):** 5 tool biến thể nén theo dung lượng đích trong `compress-optimize.md` §0 (một implementation, tham số target-size). Engine đã có sẵn từ M18 (`compress_pdf_to_target`, `target_size_for_tool`); M23 chỉ nối dây (wiring) vào registry + job runner + UI. App từ 40 lên **45 tool**.
+- **5 tool mới:** T-CMP-02 Compress to 100 KB, T-CMP-03 200 KB, T-CMP-04 500 KB, T-CMP-05 1 MB, T-CMP-06 2 MB. Mỗi tool: registry entry (category Optimize & Repair, 1 file PDF, run label riêng), i18n EN/AR/DE, `is_implemented` + dispatch `run_compress`, output name riêng (`-compressed-100kb` … `-compressed-2mb`), continue-with sau khi chạy giống T-CMP-01 (Protect + Save As), panel không có tùy chọn (target cố định — panel T-CMP-01 vẫn giữ chế độ chọn target cho người muốn đổi).
+- **Chống chạy nhầm:** `run_compress` tự suy target từ tool id khi request không mang target (`req.compress_target.or_else(target_size_for_tool)`), nên tool target-size không bao giờ lặng lẽ chạy thành quality compress; `app.rs` cũng set `compress_target` từ tool id khi build request.
+- **Hành vi theo spec (§0 + §2 rule 4):** input đã ≤ target thì giao bản copy + note "already at or below the target (N bytes)"; không đạt target thì giao output nhỏ nhất + note "target of N bytes was not reached — smallest output is M bytes"; không bao giờ fail mà không có output khi nén nhỏ hơn được.
+- **KHÔNG LÀM — T-CMP-07 Compress for Email:** target chưa xác định (U-1 trong `compress-optimize.md` §15: không có con số KB nào trong spec). Tool vẫn `not implemented`; cần boss quyết target (vd 25 MB theo giới hạn Gmail, hoặc để user tự nhập) trước khi làm.
+- **Test mới:** `target_size_variants_are_implemented_named_and_mapped` (5 tool implemented + tên output + map target, T-CMP-07 vẫn out), `start_job_compress_to_100kb_reports_target`, `start_job_compress_variant_derives_target_from_tool_id`; cập nhật count 40 → 45 (registry, i18n, kittest m11d/m12/ui-evidence).
+
 ## 2026-12-10 — M22: PDF to SVG, Digital Signature X.509, Validate Signature, Redact metadata, kéo-thả chữ ký (lệnh boss 9/12 22:36)
 
 - **Lệnh boss 9/12 22:36 (main chat, qua coordinator):** \"Làm tiếp M22 đi em\". App từ 38 lên **40 tool** (PDF to SVG đã có trong registry từ M16 nhưng \"not built yet\", giờ chạy thật; thêm 2 tool mới T-SEC-08 Digital Signature + T-SEC-09 Validate Signature). CHỈ M22, không code M23, không code AI (AI đã loại khỏi v1 theo quyết định boss 4/12). Hai worker trước chết do daemon restart/runtime drain khi đang làm — worker hoàn thiện tiếp tục từ thay đổi chưa commit, không làm lại từ đầu.
