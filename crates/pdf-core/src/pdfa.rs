@@ -48,7 +48,11 @@
 //! - **Part 1 (`b`/`a`):** any transparency (ExtGState `/CA` or
 //!   `/ca` below 1, or an `/SMask`) fails the level — PDF/A-1
 //!   forbids it. Embedded files are stripped (parts 1 and 2
-//!   forbid them; part 3 keeps them).
+//!   forbid them; part 3 keeps them). The XMP packet mirrors the
+//!   Info dictionary (Title/Author/Creator/Producer/CreationDate/
+//!   ModDate) so the two stay equivalent, as ISO 19005-1
+//!   cl. 6.7.3 requires; a field missing from Info is left out,
+//!   never invented.
 //! - **`u` levels:** every font must have a ToUnicode map after
 //!   embedding (generated for WinAnsi-encoded fonts; otherwise the
 //!   level fails).
@@ -58,10 +62,12 @@
 //!
 //! Honest limits (also in CHANGELOG §M20):
 //!
-//! - The output was **not** checked with veraPDF (not available on
-//!   this machine); the built-in verification checks the markers
-//!   above, not full conformance. Users who need a certificate
-//!   should validate the file with veraPDF themselves.
+//! - The output was **verified with veraPDF 1.30.4 on 2026-12-12:
+//!   8/8 PASS** at the level actually produced (1b, 1a→1b, 2b, 2u,
+//!   2a→2u, 3b, 3u, 3a→3u — 0 failed rules, 0 failed checks each).
+//!   The built-in verification checks the markers above, not full
+//!   conformance; users who need a certificate should still
+//!   validate the file with veraPDF themselves.
 //! - Only fonts stored as indirect objects are rewritten (true for
 //!   every producer this app targets — LibreOffice, printpdf,
 //!   lopdf itself). A CID-keyed (Type0) font without an embedded
@@ -114,13 +120,16 @@ impl PdfALevel {
         }
     }
 
-    /// The conformance letter: `b` (basic), `u` (Unicode), `a`
-    /// (accessible).
+    /// The conformance letter, UPPERCASE as ISO 19005-1/2/3
+    /// require in the XMP `pdfaid:conformance` value: `B`
+    /// (basic), `U` (Unicode), `A` (accessible). A lowercase
+    /// letter here made veraPDF fail every level (M20 bug,
+    /// fixed 12/12/2026 — see CHANGELOG).
     pub fn conformance(self) -> char {
         match self {
-            PdfALevel::A1b | PdfALevel::A2b | PdfALevel::A3b => 'b',
-            PdfALevel::A2u | PdfALevel::A3u => 'u',
-            PdfALevel::A1a | PdfALevel::A2a | PdfALevel::A3a => 'a',
+            PdfALevel::A1b | PdfALevel::A2b | PdfALevel::A3b => 'B',
+            PdfALevel::A2u | PdfALevel::A3u => 'U',
+            PdfALevel::A1a | PdfALevel::A2a | PdfALevel::A3a => 'A',
         }
     }
 
@@ -747,16 +756,196 @@ fn current_xmp_date() -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
-fn xmp_packet(level: PdfALevel) -> Vec<u8> {
-    let date = current_xmp_date();
-    format!(
-        "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"PDF All in One 247\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n<pdfaid:part>{}</pdfaid:part>\n<pdfaid:conformance>{}</pdfaid:conformance>\n</rdf:Description>\n<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<dc:format>application/pdf</dc:format>\n</rdf:Description>\n<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n<xmp:CreateDate>{}</xmp:CreateDate>\n<xmp:ModifyDate>{}</xmp:ModifyDate>\n</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n",
+/// Document-information entries copied into the XMP packet so
+/// the two stay equivalent (ISO 19005-1 cl. 6.7.3, Part 1 only).
+/// Every field is optional: a missing Info entry is simply left
+/// out of the XMP, never invented.
+#[derive(Default)]
+struct InfoMeta {
+    title: Option<String>,
+    author: Option<String>,
+    creator: Option<String>,
+    producer: Option<String>,
+    creation_date: Option<String>,
+    mod_date: Option<String>,
+}
+
+/// Decode an Info-dictionary string: UTF-16BE when it carries
+/// the `FE FF` BOM, otherwise the raw bytes as text (ASCII and
+/// PDFDocEncoding agree on the printable range).
+fn decode_info_string(bytes: &[u8]) -> String {
+    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+/// Read the Info-dictionary entries the XMP packet mirrors for
+/// Part 1. A document without an Info dictionary simply yields
+/// all-`None` (the XMP then falls back to the conversion time,
+/// as before).
+fn read_info_meta(doc: &Document) -> InfoMeta {
+    let mut meta = InfoMeta::default();
+    let Ok(Object::Reference(info_id)) = doc.trailer.get(b"Info").cloned() else {
+        return meta;
+    };
+    let Some(info) = resolve_dict(doc, info_id) else {
+        return meta;
+    };
+    let text = |key: &[u8]| -> Option<String> {
+        match info.get(key) {
+            Ok(Object::String(bytes, _)) => Some(decode_info_string(bytes)),
+            _ => None,
+        }
+    };
+    meta.title = text(b"Title");
+    meta.author = text(b"Author");
+    meta.creator = text(b"Creator");
+    meta.producer = text(b"Producer");
+    meta.creation_date = text(b"CreationDate");
+    meta.mod_date = text(b"ModDate");
+    meta
+}
+
+/// Convert a PDF date string (`D:20260101000000Z`,
+/// `D:20260101000000+07'00'`) to the XMP/ISO-8601 form
+/// (`2026-01-01T00:00:00Z`). Returns `None` when the value does
+/// not parse, so the caller can fall back to the conversion time
+/// instead of emitting a malformed date.
+fn pdf_date_to_xmp(raw: &str) -> Option<String> {
+    let s = raw.strip_prefix("D:").unwrap_or(raw);
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 4 {
+        return None;
+    }
+    let num = |i: usize, len: usize| -> Option<u32> {
+        digits.get(i..i + len)?.parse().ok()
+    };
+    let year = num(0, 4)?;
+    let month = num(4, 2).unwrap_or(1);
+    let day = num(6, 2).unwrap_or(1);
+    let hour = num(8, 2).unwrap_or(0);
+    let minute = num(10, 2).unwrap_or(0);
+    let second = num(12, 2).unwrap_or(0);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let rest = &s[digits.len()..];
+    let offset = if rest.starts_with('Z') || rest.is_empty() {
+        "Z".to_string()
+    } else if rest.starts_with(['+', '-']) {
+        let sign = &rest[..1];
+        let odigits: String = rest[1..]
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .collect();
+        if odigits.len() < 2 {
+            return None;
+        }
+        let oh = odigits.get(0..2).unwrap_or("00");
+        let om = odigits.get(2..4).unwrap_or("00");
+        format!("{sign}{oh}:{om}")
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{offset}"
+    ))
+}
+
+/// Escape text for insertion into the XMP packet.
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn xmp_packet(level: PdfALevel, info: &InfoMeta) -> Vec<u8> {
+    let now = current_xmp_date();
+    // Part 1 only (ISO 19005-1 cl. 6.7.3): mirror the Info
+    // dictionary into the XMP — Title/Author/Creator/Producer
+    // and both dates. A field missing from Info is left out of
+    // the XMP; a date that does not parse falls back to the
+    // conversion time. Parts 2/3 keep the previous packet (they
+    // already passed every veraPDF check except the conformance
+    // letter).
+    let (create_date, modify_date) = if level.part() == 1 {
+        (
+            info.creation_date
+                .as_deref()
+                .and_then(pdf_date_to_xmp)
+                .unwrap_or_else(|| now.clone()),
+            info.mod_date
+                .as_deref()
+                .and_then(pdf_date_to_xmp)
+                .unwrap_or_else(|| now.clone()),
+        )
+    } else {
+        (now.clone(), now.clone())
+    };
+    let mut packet = String::new();
+    packet.push_str("<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"PDF All in One 247\">\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n");
+    packet.push_str(&format!(
+        "<pdfaid:part>{}</pdfaid:part>\n<pdfaid:conformance>{}</pdfaid:conformance>\n</rdf:Description>\n",
         level.part(),
-        level.conformance(),
-        date,
-        date
-    )
-    .into_bytes()
+        level.conformance()
+    ));
+    packet.push_str("<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<dc:format>application/pdf</dc:format>\n");
+    if level.part() == 1 {
+        if let Some(title) = &info.title {
+            packet.push_str(&format!(
+                "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>\n",
+                xml_escape(title)
+            ));
+        }
+        if let Some(author) = &info.author {
+            packet.push_str(&format!(
+                "<dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>\n",
+                xml_escape(author)
+            ));
+        }
+    }
+    packet.push_str("</rdf:Description>\n<rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n");
+    if level.part() == 1 {
+        if let Some(creator) = &info.creator {
+            packet.push_str(&format!(
+                "<xmp:CreatorTool>{}</xmp:CreatorTool>\n",
+                xml_escape(creator)
+            ));
+        }
+    }
+    packet.push_str(&format!(
+        "<xmp:CreateDate>{create_date}</xmp:CreateDate>\n<xmp:ModifyDate>{modify_date}</xmp:ModifyDate>\n</rdf:Description>\n"
+    ));
+    if level.part() == 1 {
+        if let Some(producer) = &info.producer {
+            packet.push_str(&format!(
+                "<rdf:Description rdf:about=\"\" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\">\n<pdf:Producer>{}</pdf:Producer>\n</rdf:Description>\n",
+                xml_escape(producer)
+            ));
+        }
+    }
+    packet.push_str("</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n");
+    packet.into_bytes()
 }
 
 /// The catalogue's ObjectId (from the trailer `/Root` reference),
@@ -815,7 +1004,7 @@ fn attempt_level(input_bytes: &[u8], level: PdfALevel) -> Result<(Vec<u8>, PdfAO
         fonts_embedded += 1;
     }
     // 2. `u`/`a` levels need a ToUnicode map on every font.
-    if level.conformance() != 'b' {
+    if level.conformance() != 'B' {
         let fonts = collect_fonts(&doc);
         for font in &fonts {
             if !font.has_tounicode {
@@ -834,7 +1023,7 @@ fn attempt_level(input_bytes: &[u8], level: PdfALevel) -> Result<(Vec<u8>, PdfAO
     }
     // 3. `a` levels need an existing structure tree.
     let cat_id = catalog_id(&doc)?;
-    if level.conformance() == 'a' {
+    if level.conformance() == 'A' {
         let Some(catalog) = resolve_dict(&doc, cat_id) else {
             return Err(Error::Unparseable {
                 path: PathBuf::new(),
@@ -951,8 +1140,11 @@ fn attempt_level(input_bytes: &[u8], level: PdfALevel) -> Result<(Vec<u8>, PdfAO
         Object::String(b"http://www.color.org".to_vec(), StringFormat::Literal),
     );
     let intent_id = doc.add_object(Object::Dictionary(intent));
-    // 7. XMP metadata stream.
-    let packet = xmp_packet(level);
+    // 7. XMP metadata stream (Part 1: mirrored from the Info
+    // dictionary so the two stay equivalent, ISO 19005-1
+    // cl. 6.7.3).
+    let info = read_info_meta(&doc);
+    let packet = xmp_packet(level, &info);
     let mut meta_dict = Dictionary::new();
     meta_dict.set("Type", Object::Name(b"Metadata".to_vec()));
     meta_dict.set("Subtype", Object::Name(b"XML".to_vec()));
@@ -980,7 +1172,7 @@ fn attempt_level(input_bytes: &[u8], level: PdfALevel) -> Result<(Vec<u8>, PdfAO
                 Object::String(b"en-US".to_vec(), StringFormat::Literal),
             );
         }
-        if level.conformance() == 'a' {
+        if level.conformance() == 'A' {
             let mut mark = Dictionary::new();
             mark.set("Marked", Object::Boolean(true));
             catalog.set("MarkInfo", Object::Dictionary(mark));

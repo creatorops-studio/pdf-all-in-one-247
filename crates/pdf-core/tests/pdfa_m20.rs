@@ -122,8 +122,18 @@ fn level_labels_and_ladder() {
     }
     assert_eq!(PdfALevel::from_label("PDF/A-9z"), None);
     assert_eq!(PdfALevel::A2b.part(), 2);
-    assert_eq!(PdfALevel::A2b.conformance(), 'b');
-    assert_eq!(PdfALevel::A3a.conformance(), 'a');
+    assert_eq!(PdfALevel::A2b.conformance(), 'B');
+    assert_eq!(PdfALevel::A3a.conformance(), 'A');
+    // ISO 19005-1/2/3 require the conformance letter UPPERCASE
+    // in the XMP pdfaid:conformance value (veraPDF failed all 8
+    // levels on the lowercase letters, 11/12/2026).
+    for level in PdfALevel::all() {
+        assert!(
+            level.conformance().is_ascii_uppercase(),
+            "{} must report an uppercase conformance letter",
+            level.label()
+        );
+    }
     assert_eq!(
         PdfALevel::A2b.downgrade_ladder(),
         vec![PdfALevel::A2b, PdfALevel::A1a, PdfALevel::A1b]
@@ -169,6 +179,63 @@ fn pdfa_1b_and_3b_carry_their_part() {
         assert_markers(&bytes, level);
         assert_all_fonts_embedded(&out);
     }
+}
+
+#[test]
+fn pdfa_1b_syncs_info_into_xmp() {
+    // ISO 19005-1 cl. 6.7.3: the Info dictionary and the XMP
+    // packet must be equivalent. The fixture's Info is:
+    // Title "Spike B Second Document", Author "Spike B Author",
+    // Creator "spike-b-gen", Producer "spike-b-gen 1.0",
+    // CreationDate/ModDate D:20260101000000Z. veraPDF failed the
+    // 1b output on all six before this sync (11/12/2026).
+    let (out, outcome) = convert(PdfALevel::A1b, false, "1b-xmp-sync");
+    assert_eq!(outcome.level, PdfALevel::A1b);
+    let doc = Document::load(&out).expect("reload output");
+    let cat_id = match doc.trailer.get(b"Root").expect("Root") {
+        Object::Reference(id) => *id,
+        _ => panic!("Root must be a reference"),
+    };
+    let cat = doc.get_dictionary(cat_id).expect("catalog");
+    let meta_id = match cat.get(b"Metadata").expect("Metadata") {
+        Object::Reference(id) => *id,
+        _ => panic!("Metadata must be a reference"),
+    };
+    let stream = doc
+        .get_object(meta_id)
+        .expect("metadata object")
+        .as_stream()
+        .expect("metadata stream");
+    let content = stream.decompressed_content().expect("decompress XMP");
+    let xmp = String::from_utf8_lossy(&content);
+    assert!(
+        xmp.contains("<pdfaid:conformance>B</pdfaid:conformance>"),
+        "conformance must be uppercase B: {xmp}"
+    );
+    assert!(
+        xmp.contains("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Spike B Second Document</rdf:li></rdf:Alt></dc:title>"),
+        "XMP title must mirror Info Title: {xmp}"
+    );
+    assert!(
+        xmp.contains("<dc:creator><rdf:Seq><rdf:li>Spike B Author</rdf:li></rdf:Seq></dc:creator>"),
+        "XMP creator must mirror Info Author (exactly one entry): {xmp}"
+    );
+    assert!(
+        xmp.contains("<xmp:CreatorTool>spike-b-gen</xmp:CreatorTool>"),
+        "XMP CreatorTool must mirror Info Creator: {xmp}"
+    );
+    assert!(
+        xmp.contains("<pdf:Producer>spike-b-gen 1.0</pdf:Producer>"),
+        "XMP Producer must mirror Info Producer: {xmp}"
+    );
+    assert!(
+        xmp.contains("<xmp:CreateDate>2026-01-01T00:00:00Z</xmp:CreateDate>"),
+        "XMP CreateDate must mirror Info CreationDate: {xmp}"
+    );
+    assert!(
+        xmp.contains("<xmp:ModifyDate>2026-01-01T00:00:00Z</xmp:ModifyDate>"),
+        "XMP ModifyDate must mirror Info ModDate: {xmp}"
+    );
 }
 
 #[test]
