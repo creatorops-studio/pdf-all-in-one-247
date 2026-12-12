@@ -43,7 +43,7 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 authors = ["CreatorOps Studio"]
-homepage = "https://creatorops-studio.pages.dev/pdf-all-in-one-247/"
+homepage = "https://creatorops-studio.com/pdf-all-in-one-247/"
 repository = "https://github.com/creatorops-studio/pdf-all-in-one-247"
 
 [profile.dev]
