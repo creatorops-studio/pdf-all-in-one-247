@@ -67,7 +67,9 @@ pub use pages::{
 
 /// M8 public API: Auto-Rotate (T-ORG-09 rules 5–13).
 pub use auto_rotate::{
-    DetectionMethod, OcrAdapter, PageRotationResult, TESSERACT_MISSING_MESSAGE, TesseractCli,
+    DetectionMethod, OSD_CONFIDENCE_THRESHOLD, OSD_MAJORITY_MIN_PAGES, OSD_MAJORITY_MIN_SHARE,
+    OSD_RENDER_DPI, OSD_RETRY_RENDER_DPI, OcrAdapter, PageRotationResult,
+    TESSERACT_MISSING_MESSAGE, TesseractCli,
     apply_rotations, auto_rotate, auto_rotate_preflight, auto_rotate_with_ocr, detect_rotations,
     detect_rotations_with_ocr, resolve_tesseract_binary, tesseract_runs,
 };

@@ -2874,9 +2874,10 @@ pub fn job_ocr_failed_note(lang: Language, n: usize) -> String {
 // Deliberately identical in all three languages (technical codes,
 // units and symbols with no words to translate — the same rule the
 // M11f coverage report records for "AES-256" and file suffixes):
-// * `method_text_vote` / `method_osd` — engine detection-method
-//   codes, like the tool ids. The two outcome words
-//   (`method_unchanged`, `method_failed`) ARE translated.
+// * `method_text_vote` / `method_osd` / `method_osd_retry` — engine
+//   detection-method codes, like the tool ids. The outcome words
+//   (`method_osd_majority`, `method_unchanged`, `method_failed`) ARE
+//   translated.
 // * `rotate_180` ("180°"), `aes128` ("AES-128"), `dpi_suffix`
 //   (" dpi") — number / standard name / unit abbreviation.
 // * `percent_suffix` in German ("%"); Arabic uses "٪" (U+066A,
@@ -2885,7 +2886,7 @@ pub fn job_ocr_failed_note(lang: Language, n: usize) -> String {
 //
 // Plural-sensitive sentences are whole-sentence functions below
 // (arch §6.3), not table fields: `done_notice`,
-// `rotation_unchanged_note`, `only_n_files`, `status_tool`,
+// `rotation_detail_note`, `only_n_files`, `status_tool`,
 // `result_line`, `pages_hidden`, `recent_file_label`.
 // ---------------------------------------------------------------------------
 
@@ -2996,6 +2997,12 @@ pub struct AppStrings {
     pub method_text_vote: &'static str,
     /// `osd` (engine method code — identical in all languages)
     pub method_osd: &'static str,
+    /// `osd-retry` (engine method code — identical in all languages;
+    /// the 300 dpi retry of a weak page reached the threshold)
+    pub method_osd_retry: &'static str,
+    /// `osd-majority` (weak page rotated by the file's confident
+    /// majority angle — the outcome word is translated)
+    pub method_osd_majority: &'static str,
     /// `unchanged`
     pub method_unchanged: &'static str,
     /// `failed`
@@ -3674,6 +3681,8 @@ const APP_EN: AppStrings = AppStrings {
     col_method: "Method",
     method_text_vote: "text-vote",
     method_osd: "osd",
+    method_osd_retry: "osd-retry",
+    method_osd_majority: "osd-majority",
     method_unchanged: "unchanged",
     method_failed: "failed",
     tesseract_missing: "Tesseract is missing, so Auto-Rotate cannot detect page orientation. The app bundles Tesseract — reinstall the app to restore it, or install Tesseract and add it to your PATH.",
@@ -4034,6 +4043,8 @@ const APP_AR: AppStrings = AppStrings {
     col_method: "الطريقة",
     method_text_vote: "text-vote",
     method_osd: "osd",
+    method_osd_retry: "osd-retry",
+    method_osd_majority: "osd-بالأغلبية",
     method_unchanged: "دون تغيير",
     method_failed: "فشل",
     tesseract_missing: "Tesseract مفقود، لذا لا يمكن للتدوير التلقائي كشف اتجاه الصفحة. التطبيق يتضمن Tesseract — أعد تثبيت التطبيق لاستعادته، أو ثبّت Tesseract وأضفه إلى PATH.",
@@ -4394,6 +4405,8 @@ const APP_DE: AppStrings = AppStrings {
     col_method: "Methode",
     method_text_vote: "text-vote",
     method_osd: "osd",
+    method_osd_retry: "osd-retry",
+    method_osd_majority: "osd-Mehrheit",
     method_unchanged: "unverändert",
     method_failed: "fehlgeschlagen",
     tesseract_missing: "Tesseract fehlt, daher kann die automatische Drehung die Seitenausrichtung nicht erkennen. Die App enthält Tesseract — installieren Sie die App neu, um es wiederherzustellen, oder installieren Sie Tesseract und fügen Sie es zu PATH hinzu.",
@@ -4782,56 +4795,142 @@ pub fn status_home(lang: Language, tool_count: usize) -> String {
     fill(app_strings(lang).status_home, &[&n])
 }
 
-/// M11c A4 notice appended to "Done" when some Auto-Rotate pages
-/// could not be rotated, as ONE sentence per language (arch §6.3).
-/// `failed` + `unchanged` is the count left unchanged, `total` the
-/// pages in the whole batch. The leading space separates it from
-/// the "Done …" sentence it follows.
-pub fn rotation_unchanged_note(
-    lang: Language,
-    failed: usize,
-    unchanged: usize,
-    total: usize,
-) -> String {
-    let left = failed + unchanged;
+/// One page the Auto-Rotate note must name explicitly (boss order
+/// 2026-12-17 14:50: the note names every skipped page with its
+/// reason, and every page rotated by the majority fallback).
+/// `file` is `Some(name)` only for a multi-file batch, where a bare
+/// page number would be ambiguous.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RotationNoteEntry {
+    /// Left unchanged: OSD answered but stayed below the confidence
+    /// threshold even after the 300 dpi retry.
+    SkippedLowConfidence {
+        file: Option<String>,
+        page: u32,
+        guessed_angle: u16,
+        confidence: f32,
+    },
+    /// Left unchanged: no method could determine the orientation
+    /// (OSD refusal or a tied text vote).
+    SkippedUndetermined { file: Option<String>, page: u32 },
+    /// Left unchanged: detection failed for this page.
+    Failed { file: Option<String>, page: u32 },
+    /// Rotated to the file's confident majority angle although its
+    /// own OSD confidence stayed below the threshold.
+    Majority {
+        file: Option<String>,
+        page: u32,
+        angle: u16,
+        confidence: f32,
+    },
+}
+
+/// The Auto-Rotate detail note appended to "Done" (M11c A4, extended
+/// by boss order 2026-12-17 14:50): one sentence per entry naming
+/// the page — skipped pages with the reason (low confidence with
+/// the guessed angle and the confidence value, undetermined, or
+/// failed) and majority-rotated pages as such. The old note only
+/// gave counts ("3 of 8 pages left unchanged"), which hid WHICH
+/// pages were still sideways. The leading space separates it from
+/// the "Done …" sentence it follows. Empty entries give an empty
+/// string (no note at all).
+pub fn rotation_detail_note(lang: Language, entries: &[RotationNoteEntry]) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    for entry in entries {
+        out.push(' ');
+        out.push_str(&rotation_note_sentence(lang, entry));
+    }
     match lang {
-        Language::English => {
-            let plural = if total == 1 { "" } else { "s" };
-            format!(
-                " Note: {left} of {total} page{plural} left unchanged ({failed} failed, {unchanged} could not be determined) — see the table below."
-            )
-        }
-        Language::Arabic => {
-            // Non-human plurals take the feminine singular verb
-            // ("بقيت"), so one verb form covers every count; only
-            // the counted noun inflects (1 / 2 / 3–10 / 11+).
-            let pages = match total {
-                1 => "صفحة واحدة".to_string(),
-                2 => "صفحتان".to_string(),
-                3..=10 => format!("{total} صفحات"),
-                _ => format!("{total} صفحة"),
-            };
-            let left_word = match left {
-                1 => "صفحة واحدة".to_string(),
-                2 => "صفحتان".to_string(),
-                3..=10 => format!("{left} صفحات"),
-                _ => format!("{left} صفحة"),
-            };
-            format!(
-                " ملاحظة: {left_word} من {pages} بقيت دون تغيير ({failed} فشلت، {unchanged} تعذّر تحديدها) — انظر الجدول أدناه."
-            )
-        }
-        Language::German => {
-            if total == 1 {
-                format!(
-                    " Hinweis: 1 von 1 Seite blieb unverändert ({failed} fehlgeschlagen, {unchanged} nicht bestimmbar) — siehe Tabelle unten."
-                )
-            } else {
-                format!(
-                    " Hinweis: {left} von {total} Seiten blieben unverändert ({failed} fehlgeschlagen, {unchanged} nicht bestimmbar) — siehe Tabelle unten."
-                )
-            }
-        }
+        Language::English => out.push_str(" See the table below."),
+        Language::Arabic => out.push_str(" انظر الجدول أدناه."),
+        Language::German => out.push_str(" Siehe Tabelle unten."),
+    }
+    out
+}
+
+fn rotation_note_sentence(lang: Language, entry: &RotationNoteEntry) -> String {
+    // "Page 8" / "file.pdf page 8" (batch), per language.
+    let subject = |file: &Option<String>, page: u32| match (lang, file) {
+        (Language::English, None) => format!("Page {page}"),
+        (Language::English, Some(name)) => format!("{name} page {page}"),
+        (Language::Arabic, None) => format!("الصفحة {page}"),
+        (Language::Arabic, Some(name)) => format!("{name} الصفحة {page}"),
+        (Language::German, None) => format!("Seite {page}"),
+        (Language::German, Some(name)) => format!("{name} Seite {page}"),
+    };
+    match entry {
+        RotationNoteEntry::SkippedLowConfidence {
+            file,
+            page,
+            guessed_angle,
+            confidence,
+        } => match lang {
+            Language::English => format!(
+                "{} was left unchanged — orientation confidence too low (best guess {guessed_angle}°, confidence {confidence:.2}, below {:.2}).",
+                subject(file, *page),
+                pdf_core::OSD_CONFIDENCE_THRESHOLD
+            ),
+            Language::Arabic => format!(
+                "{} بقيت دون تغيير — ثقة الاتجاه منخفضة جداً (أفضل تخمين {guessed_angle}°، الثقة {confidence:.2}، أقل من {:.2}).",
+                subject(file, *page),
+                pdf_core::OSD_CONFIDENCE_THRESHOLD
+            ),
+            Language::German => format!(
+                "{} blieb unverändert — Konfidenz der Ausrichtung zu niedrig (beste Schätzung {guessed_angle}°, Konfidenz {confidence:.2}, unter {:.2}).",
+                subject(file, *page),
+                pdf_core::OSD_CONFIDENCE_THRESHOLD
+            ),
+        },
+        RotationNoteEntry::SkippedUndetermined { file, page } => match lang {
+            Language::English => format!(
+                "{} was left unchanged — its orientation could not be determined.",
+                subject(file, *page)
+            ),
+            Language::Arabic => format!(
+                "{} بقيت دون تغيير — تعذّر تحديد اتجاهها.",
+                subject(file, *page)
+            ),
+            Language::German => format!(
+                "{} blieb unverändert — ihre Ausrichtung konnte nicht bestimmt werden.",
+                subject(file, *page)
+            ),
+        },
+        RotationNoteEntry::Failed { file, page } => match lang {
+            Language::English => format!(
+                "{} was left unchanged — detection failed for this page.",
+                subject(file, *page)
+            ),
+            Language::Arabic => format!(
+                "{} بقيت دون تغيير — فشل الكشف لهذه الصفحة.",
+                subject(file, *page)
+            ),
+            Language::German => format!(
+                "{} blieb unverändert — die Erkennung ist für diese Seite fehlgeschlagen.",
+                subject(file, *page)
+            ),
+        },
+        RotationNoteEntry::Majority {
+            file,
+            page,
+            angle,
+            confidence,
+        } => match lang {
+            Language::English => format!(
+                "{} was rotated to {angle}° by majority vote of the other pages (its own confidence was {confidence:.2}).",
+                subject(file, *page)
+            ),
+            Language::Arabic => format!(
+                "{} دُوّرت إلى {angle}° بأغلبية الصفحات الأخرى (ثقتها الخاصة كانت {confidence:.2}).",
+                subject(file, *page)
+            ),
+            Language::German => format!(
+                "{} wurde per Mehrheitsentscheid der anderen Seiten auf {angle}° gedreht (eigene Konfidenz {confidence:.2}).",
+                subject(file, *page)
+            ),
+        },
     }
 }
 
@@ -5569,7 +5668,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 342] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 344] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -5623,6 +5722,8 @@ mod tests {
                 ("col_method", t.col_method),
                 ("method_text_vote", t.method_text_vote),
                 ("method_osd", t.method_osd),
+                ("method_osd_retry", t.method_osd_retry),
+                ("method_osd_majority", t.method_osd_majority),
                 ("method_unchanged", t.method_unchanged),
                 ("method_failed", t.method_failed),
                 ("tesseract_missing", t.tesseract_missing),
@@ -6021,12 +6122,13 @@ mod tests {
         // English row (a copy-paste of the English text would pass
         // the non-empty check but is not a translation) — except
         // the documented identicals: engine codes (`text-vote`,
-        // `osd`), the number-only `180°`, the standard name
+        // `osd`, `osd-retry`), the number-only `180°`, the standard name
         // `AES-128`, the unit suffix ` dpi`, and (German only)
         // the `%` suffix.
-        let identical_in_all: [&str; 8] = [
+        let identical_in_all: [&str; 9] = [
             "method_text_vote",
             "method_osd",
+            "method_osd_retry",
             "rotate_180",
             "aes128",
             "dpi_suffix",
@@ -6089,21 +6191,66 @@ mod tests {
             tool_not_built_m9(Language::English, "Split PDF"),
             "Split PDF is not built yet — it arrives with M9."
         );
+        // Boss order 2026-12-17 14:50: the note names each skipped /
+        // majority page with its reason, in all three languages.
+        assert_eq!(rotation_detail_note(Language::English, &[]), "");
         assert_eq!(
-            rotation_unchanged_note(Language::English, 1, 2, 8),
-            " Note: 3 of 8 pages left unchanged (1 failed, 2 could not be determined) — see the table below."
+            rotation_detail_note(
+                Language::English,
+                &[RotationNoteEntry::SkippedLowConfidence {
+                    file: None,
+                    page: 8,
+                    guessed_angle: 270,
+                    confidence: 0.22,
+                }]
+            ),
+            " Page 8 was left unchanged — orientation confidence too low (best guess 270°, confidence 0.22, below 2.00). See the table below."
         );
         assert_eq!(
-            rotation_unchanged_note(Language::English, 0, 1, 1),
-            " Note: 1 of 1 page left unchanged (0 failed, 1 could not be determined) — see the table below."
+            rotation_detail_note(
+                Language::English,
+                &[
+                    RotationNoteEntry::Majority {
+                        file: Some("scan.pdf".to_string()),
+                        page: 5,
+                        angle: 270,
+                        confidence: 1.20,
+                    },
+                    RotationNoteEntry::Failed {
+                        file: Some("scan.pdf".to_string()),
+                        page: 6,
+                    },
+                    RotationNoteEntry::SkippedUndetermined {
+                        file: None,
+                        page: 7,
+                    },
+                ]
+            ),
+            " scan.pdf page 5 was rotated to 270° by majority vote of the other pages (its own confidence was 1.20). scan.pdf page 6 was left unchanged — detection failed for this page. Page 7 was left unchanged — its orientation could not be determined. See the table below."
         );
         assert_eq!(
-            rotation_unchanged_note(Language::Arabic, 1, 2, 8),
-            " ملاحظة: 3 صفحات من 8 صفحات بقيت دون تغيير (1 فشلت، 2 تعذّر تحديدها) — انظر الجدول أدناه."
+            rotation_detail_note(
+                Language::Arabic,
+                &[RotationNoteEntry::SkippedLowConfidence {
+                    file: None,
+                    page: 12,
+                    guessed_angle: 270,
+                    confidence: 1.63,
+                }]
+            ),
+            " الصفحة 12 بقيت دون تغيير — ثقة الاتجاه منخفضة جداً (أفضل تخمين 270°، الثقة 1.63، أقل من 2.00). انظر الجدول أدناه."
         );
         assert_eq!(
-            rotation_unchanged_note(Language::German, 0, 1, 1),
-            " Hinweis: 1 von 1 Seite blieb unverändert (0 fehlgeschlagen, 1 nicht bestimmbar) — siehe Tabelle unten."
+            rotation_detail_note(
+                Language::German,
+                &[RotationNoteEntry::Majority {
+                    file: None,
+                    page: 3,
+                    angle: 90,
+                    confidence: 0.85,
+                }]
+            ),
+            " Seite 3 wurde per Mehrheitsentscheid der anderen Seiten auf 90° gedreht (eigene Konfidenz 0.85). Siehe Tabelle unten."
         );
         assert_eq!(
             only_n_files(Language::English, 1),

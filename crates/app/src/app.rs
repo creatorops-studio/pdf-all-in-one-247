@@ -74,9 +74,10 @@ pub struct JobResult {
     pub pages: Option<usize>,
     /// Per-page Auto-Rotate results (M11c B, C5b): the rows of the
     /// results table. `None` for every other tool. Copied from
-    /// `JobOutput` in `poll_channels`; confidence is `None` for the
-    /// TextVote/Unchanged/Failed methods (U-20 still open — the
-    /// table shows "—" there, it never invents a number).
+    /// `JobOutput` in `poll_channels`; confidence is `None` for
+    /// TextVote/Failed pages and OSD refusals (U-20 still open — the
+    /// table shows "—" there, it never invents a number), and the
+    /// best (still low) confidence for weak/majority pages.
     /// Single-file runs render the old 4-column table from this
     /// field alone, so their behaviour is unchanged by M11e.
     pub rotation_results: Option<Vec<pdf_core::PageRotationResult>>,
@@ -1115,6 +1116,8 @@ fn rotation_method_label(lang: Language, method: pdf_core::DetectionMethod) -> &
     match method {
         pdf_core::DetectionMethod::TextVote => t.method_text_vote,
         pdf_core::DetectionMethod::Osd => t.method_osd,
+        pdf_core::DetectionMethod::OsdRetry => t.method_osd_retry,
+        pdf_core::DetectionMethod::OsdMajority => t.method_osd_majority,
         pdf_core::DetectionMethod::Unchanged => t.method_unchanged,
         pdf_core::DetectionMethod::Failed => t.method_failed,
     }
@@ -2417,6 +2420,35 @@ impl PdfApp {
             RotateModeUi::Manual
         };
         self.rotate_amount = amount;
+    }
+
+    /// Test hook (Auto-Rotate fix evidence, boss order 2026-12-17
+    /// 14:50): put a finished Auto-Rotate result with synthetic
+    /// per-page rows (osd / osd-retry / osd-majority / unchanged)
+    /// and its notice on the Rotate screen, so a kittest can assert
+    /// and screenshot the results table without a real scan whose
+    /// OSD confidences would be machine-dependent. The rows are
+    /// synthetic; the rendering path is the real one.
+    pub fn set_rotation_result_for_test(
+        &mut self,
+        rows: Vec<pdf_core::PageRotationResult>,
+        notice: String,
+    ) {
+        self.open_tool("T-ORG-09");
+        self.notice = notice;
+        self.results.insert(
+            "T-ORG-09",
+            JobResult {
+                output_name: "scan-rotated.pdf".to_string(),
+                path: PathBuf::from("scan-rotated.pdf"),
+                output_size: 0,
+                pages: Some(rows.len()),
+                rotation_results: Some(rows),
+                rotation_by_file: None,
+                notes_by_file: None,
+                all_paths: vec![PathBuf::from("scan-rotated.pdf")],
+            },
+        );
     }
 
     /// Test hook (M9g + M18): set the Compress quality level.
@@ -5695,39 +5727,79 @@ impl PdfApp {
                                 },
                             );
                             self.notice = i18n::done_notice(self.language(), outputs.len());
-                            // M11c A4: when some pages could not be
-                            // rotated, say so in the notice — a plain
-                            // "Done" would hide that those pages are
-                            // still sideways. Counts span the whole
-                            // batch, like the merged table (M11e).
-                            // (A missing engine never reaches here:
-                            // A3 fails the job before it starts.)
-                            let mut failed = 0usize;
-                            let mut unchanged = 0usize;
-                            let mut total = 0usize;
+                            // M11c A4 + boss order 2026-12-17 14:50:
+                            // name every page that could not be
+                            // rotated (with the reason: low
+                            // confidence + guessed angle + value,
+                            // undetermined, or failed) and every
+                            // page rotated by majority vote, in the
+                            // notice — a plain "Done" (or the old
+                            // count-only note) would hide WHICH
+                            // pages are still sideways. Entries span
+                            // the whole batch, like the merged table
+                            // (M11e); the file name is included only
+                            // for a multi-file batch. (A missing
+                            // engine never reaches here: A3 fails
+                            // the job before it starts.)
+                            let rotation_files = outputs
+                                .iter()
+                                .filter(|o| o.rotation_results.is_some())
+                                .count();
+                            let mut entries: Vec<i18n::RotationNoteEntry> = Vec::new();
                             for output in &outputs {
                                 if let Some(rows) = &output.rotation_results {
-                                    total += rows.len();
-                                    failed += rows
-                                        .iter()
-                                        .filter(|r| r.method == pdf_core::DetectionMethod::Failed)
-                                        .count();
-                                    unchanged += rows
-                                        .iter()
-                                        .filter(|r| {
-                                            r.method == pdf_core::DetectionMethod::Unchanged
-                                        })
-                                        .count();
+                                    let file = if rotation_files > 1 {
+                                        Some(output.name.clone())
+                                    } else {
+                                        None
+                                    };
+                                    for row in rows {
+                                        use pdf_core::DetectionMethod as M;
+                                        match row.method {
+                                            M::Unchanged => match (
+                                                row.guessed_rotation,
+                                                row.confidence,
+                                            ) {
+                                                (Some(guessed_angle), Some(confidence)) => {
+                                                    entries.push(
+                                                        i18n::RotationNoteEntry::SkippedLowConfidence {
+                                                            file: file.clone(),
+                                                            page: row.page,
+                                                            guessed_angle,
+                                                            confidence,
+                                                        },
+                                                    )
+                                                }
+                                                _ => entries.push(
+                                                    i18n::RotationNoteEntry::SkippedUndetermined {
+                                                        file: file.clone(),
+                                                        page: row.page,
+                                                    },
+                                                ),
+                                            },
+                                            M::Failed => entries.push(
+                                                i18n::RotationNoteEntry::Failed {
+                                                    file: file.clone(),
+                                                    page: row.page,
+                                                },
+                                            ),
+                                            M::OsdMajority => entries.push(
+                                                i18n::RotationNoteEntry::Majority {
+                                                    file: file.clone(),
+                                                    page: row.page,
+                                                    angle: row.rotation,
+                                                    confidence: row.confidence.unwrap_or(0.0),
+                                                },
+                                            ),
+                                            M::TextVote | M::Osd | M::OsdRetry => {}
+                                        }
+                                    }
                                 }
                             }
-                            if failed + unchanged > 0 {
-                                self.notice.push_str(&i18n::rotation_unchanged_note(
-                                    self.language(),
-                                    failed,
-                                    unchanged,
-                                    total,
-                                ));
-                            }
+                            self.notice.push_str(&i18n::rotation_detail_note(
+                                self.language(),
+                                &entries,
+                            ));
                         }
                         // A successful Run is the event that records
                         // the tool in Recently Used and the output in
@@ -10193,8 +10265,11 @@ impl PdfApp {
                     // Auto-Rotate runs carry rows; every other tool has
                     // None, so the table never appears there. Confidence
                     // shows "—" when there is none (U-20 still open — no
-                    // number is invented for text-vote / unchanged / failed
-                    // pages).
+                    // number is invented for text-vote / failed pages or
+                    // OSD refusals); weak and majority pages show their
+                    // best (still low) confidence, and the method column
+                    // marks osd-retry / osd-majority pages (boss order
+                    // 2026-12-17 14:50).
                     //
                     // M11e: a batch run renders ONE merged table with a
                     // File column (Page | File | Final angle |

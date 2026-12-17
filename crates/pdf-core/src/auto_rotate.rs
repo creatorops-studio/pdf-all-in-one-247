@@ -51,6 +51,28 @@
 //!    rotation is applied only when the OSD confidence is >= 2.0
 //!    (spike A §2, tesseract 5.3.4); below that, or when OSD refuses to
 //!    answer ("Too few characters"), the page is left unchanged.
+//!
+//!    **Retry at 300 dpi (boss order 2026-12-17 14:50, after two real
+//!    scans each lost one page):** a page whose 150 dpi confidence is
+//!    below 2.0 is re-rendered grayscale at 300 dpi and OSD runs once
+//!    more on that page only. Measured on the boss's files, the two
+//!    lost pages had the correct angle at 150 dpi but confidence
+//!    0.22 / 1.63; at 300 dpi they measured 2.41 / 8.44 — over the
+//!    threshold, same angle. A retry at or over 2.0 decides the page
+//!    (method `OsdRetry`); a retry still below 2.0 keeps the
+//!    best-guess angle and the better of the two confidences for the
+//!    majority fallback and the results table. An OSD refusal (no
+//!    answer at all) is not retried: there is no guess to improve and
+//!    blank pages would pay a second render for nothing.
+//!
+//!    **Majority fallback (same boss order):** after every page of a
+//!    file is detected, if the confidently detected pages (OSD
+//!    confidence >= 2.0, retry included) that share one final angle
+//!    are at least 80% of all pages and at least 3 pages, a weak page
+//!    whose best-guess angle equals that majority angle is rotated to
+//!    it (method `OsdMajority`). A weak page guessing a different
+//!    angle is never rotated by the majority — in particular a
+//!    majority angle of 0 never rotates a page guessing non-zero.
 //! 3. **No answer** (rule 5d): the page is left unchanged.
 //!
 //! One bad page never aborts the job (rule 11): it is reported
@@ -95,6 +117,25 @@ pub const OSD_CONFIDENCE_THRESHOLD: f32 = 2.0;
 /// Render resolution for OSD, in dpi (spec §2.7: ~150 dpi grayscale).
 pub const OSD_RENDER_DPI: f32 = 150.0;
 
+/// Render resolution for the one OSD retry of a weak page, in dpi
+/// (boss order 2026-12-17 14:50; see the module doc). Only pages
+/// below [`OSD_CONFIDENCE_THRESHOLD`] at [`OSD_RENDER_DPI`] pay the
+/// larger render, so strong pages keep the 150 dpi speed.
+pub const OSD_RETRY_RENDER_DPI: f32 = 300.0;
+
+/// Majority-fallback share: confidently detected pages sharing one
+/// final angle must be at least this fraction of ALL pages of the
+/// file (boss order 2026-12-17 14:50).
+pub const OSD_MAJORITY_MIN_SHARE: f32 = 0.8;
+
+/// Majority-fallback floor: at least this many confidently detected
+/// pages must share the majority angle. With the 80%-of-all-pages
+/// rule this is belt-and-braces (a weak page can only exist when
+/// confident pages are under 100%, and 2 confident + 1 weak is 67%),
+/// but it keeps a tiny file from ever majority-rotating a page if
+/// the share rule is ever loosened.
+pub const OSD_MAJORITY_MIN_PAGES: usize = 3;
+
 /// Which detection method decided a page's rotation (T-ORG-09 rule 12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetectionMethod {
@@ -102,6 +143,13 @@ pub enum DetectionMethod {
     TextVote,
     /// Tesseract OSD answered (scanned / textless page).
     Osd,
+    /// The 150 dpi OSD answer was below the confidence threshold and
+    /// the 300 dpi retry reached it (boss order 2026-12-17 14:50).
+    OsdRetry,
+    /// The page stayed below the threshold even after the retry, but
+    /// its best-guess angle matched the file's confident majority
+    /// angle, so the majority angle was applied (same boss order).
+    OsdMajority,
     /// No method yielded an answer, or the answer was below the
     /// confidence threshold: the page was left unchanged.
     Unchanged,
@@ -120,10 +168,25 @@ pub struct PageRotationResult {
     /// stored value unchanged for `Unchanged`/`Failed` pages).
     pub rotation: u16,
     /// Detection confidence for the page: `Some(tesseract OSD
-    /// confidence)` for `Osd` pages, `None` for `TextVote`,
-    /// `Unchanged`, and `Failed` pages (U-20 is still open — a text
-    /// vote has no natural confidence, so none is invented).
+    /// confidence)` for `Osd` / `OsdRetry` pages; for a weak page
+    /// (`Unchanged` after OSD answered below the threshold, or
+    /// `OsdMajority`) the better of the 150 dpi and 300 dpi
+    /// confidences, so the results table and note can name the
+    /// number that kept the page from rotating on its own. `None`
+    /// for `TextVote` and `Failed` pages and for pages OSD refused
+    /// to answer (U-20 is still open — a text vote has no natural
+    /// confidence, so none is invented).
     pub confidence: Option<f32>,
+    /// The best-guess final `/Rotate` from OSD when the answer was
+    /// below the threshold (the guess the majority fallback compared
+    /// against, and the angle the note names for a skipped page).
+    /// `Some(rotation)` for `Osd` / `OsdRetry` / `OsdMajority` pages,
+    /// `None` when OSD never answered (text vote, refusal, failure).
+    pub guessed_rotation: Option<u16>,
+    /// The first-pass 150 dpi OSD confidence when the 300 dpi retry
+    /// ran; `None` when no retry ran. Lets the results table / log
+    /// show what the retry improved from.
+    pub initial_confidence: Option<f32>,
     /// Which detection method produced the answer.
     pub method: DetectionMethod,
 }
@@ -389,11 +452,14 @@ pub fn detect_rotations_with_ocr(
     // ~1.05 s per page, ~93% of a scanned page's detect time, and
     // the text-vote path is 7 ms for 4 pages once PDFium is warm
     // (the 1.4 s cold cost is the one-time PDFium bind, paid once
-    // per process, usually by the first thumbnail render). Lower
-    // OSD DPI is NOT an option: at 100 dpi the confidence collapses
-    // to 0.20 (below the 2.0 threshold, so the page would silently
-    // stay unrotated) and at 75/50 dpi the answer itself is wrong
-    // (270°/0° instead of 90°) — measured, not guessed. So the
+    // per process, usually by the first thumbnail render). Lowering
+    // the OSD DPI is NOT an option: at 100 dpi the confidence
+    // collapses to 0.20 (below the 2.0 threshold, so the page would
+    // silently stay unrotated) and at 75/50 dpi the answer itself is
+    // wrong (270°/0° instead of 90°) — measured, not guessed. (That
+    // measurement is about lowering DPI for speed; the 300 dpi retry
+    // of a weak page, boss order 2026-12-17 14:50, goes the other
+    // way and only for pages already below the threshold.) So the
     // fix is concurrency: up to 4 worker threads detect pages in
     // parallel (each OSD spawn is its own process; the PDFium
     // renders serialize on the gateway lock, 44 ms each). A
@@ -473,7 +539,62 @@ pub fn detect_rotations_with_ocr(
             None => return Err(Error::Cancelled),
         }
     }
+    // Majority fallback (boss order 2026-12-17 14:50): one pass over
+    // the whole file's rows, after every page (retry included) is
+    // detected — see `apply_majority_fallback`.
+    apply_majority_fallback(&mut results);
     Ok(results)
+}
+
+/// Majority fallback (boss order 2026-12-17 14:50): if the
+/// confidently detected pages (method `Osd` / `OsdRetry`, i.e. OSD
+/// confidence >= [`OSD_CONFIDENCE_THRESHOLD`]) that share one final
+/// angle are at least [`OSD_MAJORITY_MIN_SHARE`] of ALL pages and at
+/// least [`OSD_MAJORITY_MIN_PAGES`] pages, every weak page
+/// (`Unchanged` with a best guess) whose guess equals that angle is
+/// rotated to it and re-marked `OsdMajority`, keeping its own low
+/// confidence on the row so the table shows why it needed help.
+///
+/// Never applied when the weak page guesses a different angle — so a
+/// majority angle of 0 never rotates a page guessing non-zero, and a
+/// minority guess is never overridden. Text-vote pages do not count
+/// toward the majority (the boss rule is stated on OSD confidence),
+/// and pages with no guess (OSD refusal, tie, failure) are never
+/// majority-rotated. At most one angle can reach 80%, so the
+/// majority angle, when it exists, is unique.
+fn apply_majority_fallback(results: &mut [PageRotationResult]) {
+    let total = results.len();
+    if total == 0 {
+        return;
+    }
+    let mut confident = [0usize; 4];
+    for row in results.iter() {
+        if matches!(
+            row.method,
+            DetectionMethod::Osd | DetectionMethod::OsdRetry
+        ) {
+            confident[(row.rotation / 90) as usize] += 1;
+        }
+    }
+    let (best_idx, &best_count) = confident
+        .iter()
+        .enumerate()
+        .max_by_key(|&(_, &count)| count)
+        .expect("four cardinal buckets");
+    if best_count < OSD_MAJORITY_MIN_PAGES
+        || (best_count as f32) < OSD_MAJORITY_MIN_SHARE * total as f32
+    {
+        return;
+    }
+    let majority_angle = (best_idx as u16) * 90;
+    for row in results.iter_mut() {
+        if row.method == DetectionMethod::Unchanged
+            && row.guessed_rotation == Some(majority_angle)
+        {
+            row.rotation = majority_angle;
+            row.method = DetectionMethod::OsdMajority;
+        }
+    }
 }
 
 /// Phase 2 of Auto-Rotate (M15): apply the preset `rotations`
@@ -545,12 +666,16 @@ fn detect_page_rotation(
         page: number,
         rotation: stored_norm,
         confidence: None,
+        guessed_rotation: None,
+        initial_confidence: None,
         method: DetectionMethod::Unchanged,
     };
     let failed = || PageRotationResult {
         page: number,
         rotation: stored_norm,
         confidence: None,
+        guessed_rotation: None,
+        initial_confidence: None,
         method: DetectionMethod::Failed,
     };
     // A stored /Rotate that is not a multiple of 90 is unsupported:
@@ -571,6 +696,8 @@ fn detect_page_rotation(
                     page: number,
                     rotation: theta,
                     confidence: None,
+                    guessed_rotation: None,
+                    initial_confidence: None,
                     method: DetectionMethod::TextVote,
                 };
             }
@@ -581,7 +708,7 @@ fn detect_page_rotation(
     }
 
     // 2. Tesseract OSD (textless / scanned pages only).
-    let png = match render_page_gray_png(input, number - 1) {
+    let png = match render_page_gray_png(input, number - 1, OSD_RENDER_DPI) {
         Ok(path) => path,
         Err(_) => return failed(),
     };
@@ -589,21 +716,73 @@ fn detect_page_rotation(
     let _ = std::fs::remove_file(&png);
     match outcome {
         Err(_) => failed(), // Detector unavailable (e.g. binary missing).
-        Ok(None) => unchanged(), // OSD refused to answer.
+        Ok(None) => unchanged(), // OSD refused to answer (not retried).
         Ok(Some((orientation, confidence))) => {
-            if confidence < OSD_CONFIDENCE_THRESHOLD {
-                unchanged()
-            } else {
-                // OSD measures the DISPLAYED orientation O, so
-                // delta = (360 − O) mod 360 and the final stored value
-                // is (stored + delta) mod 360 (rule 8).
-                let delta = (360 - orientation) % 360;
-                PageRotationResult {
+            // OSD measures the DISPLAYED orientation O, so
+            // delta = (360 − O) mod 360 and the final stored value
+            // is (stored + delta) mod 360 (rule 8).
+            let target = |o: u16| (stored_norm + (360 - o) % 360) % 360;
+            if confidence >= OSD_CONFIDENCE_THRESHOLD {
+                let rotation = target(orientation);
+                return PageRotationResult {
                     page: number,
-                    rotation: (stored_norm + delta) % 360,
+                    rotation,
                     confidence: Some(confidence),
+                    guessed_rotation: Some(rotation),
+                    initial_confidence: None,
                     method: DetectionMethod::Osd,
+                };
+            }
+            // Weak page (boss order 2026-12-17 14:50): one retry at
+            // 300 dpi, this page only. A retry that reaches the
+            // threshold decides the page; anything else (still weak,
+            // refusal, detector/render error) keeps the best guess
+            // and the better confidence for the majority fallback
+            // and the results table — the page is never failed by a
+            // retry when the first pass already produced a guess.
+            let retry = render_page_gray_png(input, number - 1, OSD_RETRY_RENDER_DPI)
+                .and_then(|png| {
+                    let outcome = ocr.detect_orientation(&png);
+                    let _ = std::fs::remove_file(&png);
+                    outcome
+                });
+            match retry {
+                Ok(Some((retry_orientation, retry_confidence)))
+                    if retry_confidence >= OSD_CONFIDENCE_THRESHOLD =>
+                {
+                    let rotation = target(retry_orientation);
+                    PageRotationResult {
+                        page: number,
+                        rotation,
+                        confidence: Some(retry_confidence),
+                        guessed_rotation: Some(rotation),
+                        initial_confidence: Some(confidence),
+                        method: DetectionMethod::OsdRetry,
+                    }
                 }
+                Ok(Some((retry_orientation, retry_confidence)))
+                    if retry_confidence >= confidence =>
+                {
+                    // Still weak, but the 300 dpi guess is at least
+                    // as confident (a tie goes to the higher
+                    // resolution): it becomes the best guess.
+                    PageRotationResult {
+                        page: number,
+                        rotation: stored_norm,
+                        confidence: Some(retry_confidence),
+                        guessed_rotation: Some(target(retry_orientation)),
+                        initial_confidence: Some(confidence),
+                        method: DetectionMethod::Unchanged,
+                    }
+                }
+                _ => PageRotationResult {
+                    page: number,
+                    rotation: stored_norm,
+                    confidence: Some(confidence),
+                    guessed_rotation: Some(target(orientation)),
+                    initial_confidence: Some(confidence),
+                    method: DetectionMethod::Unchanged,
+                },
             }
         }
     }
@@ -651,10 +830,15 @@ fn snap_to_cardinal(angle: f32) -> u16 {
     (((norm + 45.0) / 90.0).floor() as u16 % 4) * 90
 }
 
-/// Render one page grayscale at [`OSD_RENDER_DPI`] to a PNG in the
-/// temp dir, for OSD. The caller deletes the file.
-fn render_page_gray_png(input: &Path, page_index: u32) -> std::result::Result<PathBuf, String> {
-    let bitmap = render_page_rgba(input, page_index, OSD_RENDER_DPI)
+/// Render one page grayscale at `dpi` ([`OSD_RENDER_DPI`] for the
+/// first pass, [`OSD_RETRY_RENDER_DPI`] for the weak-page retry) to a
+/// PNG in the temp dir, for OSD. The caller deletes the file.
+fn render_page_gray_png(
+    input: &Path,
+    page_index: u32,
+    dpi: f32,
+) -> std::result::Result<PathBuf, String> {
+    let bitmap = render_page_rgba(input, page_index, dpi)
         .map_err(|e| format!("render failed: {e:?}"))?;
     let rgba = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.rgba)
         .ok_or_else(|| "rendered bitmap has the wrong byte length".to_string())?;
@@ -672,4 +856,77 @@ static OSD_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 fn temp_png_path() -> PathBuf {
     let n = OSD_TMP_COUNTER.fetch_add(1, Ordering::SeqCst);
     std::env::temp_dir().join(format!("pdf247-osd-{}-{n}.png", std::process::id()))
+}
+
+#[cfg(test)]
+mod majority_tests {
+    use super::*;
+
+    fn row(page: u32, rotation: u16, method: DetectionMethod, guess: Option<u16>) -> PageRotationResult {
+        PageRotationResult {
+            page,
+            rotation,
+            confidence: match method {
+                DetectionMethod::Osd | DetectionMethod::OsdRetry => Some(10.0),
+                DetectionMethod::Unchanged if guess.is_some() => Some(1.0),
+                _ => None,
+            },
+            guessed_rotation: guess,
+            initial_confidence: None,
+            method,
+        }
+    }
+
+    #[test]
+    fn text_vote_pages_do_not_count_toward_the_majority() {
+        // 4 text-vote pages at 270 + 1 weak guess-matching page: the
+        // boss rule is stated on OSD confidence, so no majority.
+        let mut rows: Vec<_> = (1..=4)
+            .map(|p| row(p, 270, DetectionMethod::TextVote, None))
+            .collect();
+        rows.push(row(5, 0, DetectionMethod::Unchanged, Some(270)));
+        apply_majority_fallback(&mut rows);
+        assert_eq!(rows[4].method, DetectionMethod::Unchanged);
+        assert_eq!(rows[4].rotation, 0);
+    }
+
+    #[test]
+    fn retry_pages_count_and_failed_pages_are_never_rotated() {
+        // 12 confident (mixed Osd/OsdRetry) of 15 = 80%: the weak
+        // guess-matching page and only it is majority-rotated; the
+        // failed page and the no-guess page stay put.
+        let mut rows: Vec<_> = (1..=12)
+            .map(|p| {
+                let method = if p % 2 == 0 {
+                    DetectionMethod::OsdRetry
+                } else {
+                    DetectionMethod::Osd
+                };
+                row(p, 270, method, Some(270))
+            })
+            .collect();
+        rows.push(row(13, 0, DetectionMethod::Unchanged, Some(270)));
+        rows.push(row(14, 0, DetectionMethod::Failed, None));
+        rows.push(row(15, 0, DetectionMethod::Unchanged, None));
+        apply_majority_fallback(&mut rows);
+        assert_eq!(rows[12].method, DetectionMethod::OsdMajority);
+        assert_eq!(rows[12].rotation, 270);
+        assert_eq!(rows[13].method, DetectionMethod::Failed);
+        assert_eq!(rows[13].rotation, 0);
+        assert_eq!(rows[14].method, DetectionMethod::Unchanged);
+        assert_eq!(rows[14].rotation, 0);
+    }
+
+    #[test]
+    fn split_confident_angles_have_no_majority() {
+        // 3 confident at 270 + 2 confident at 90 + 1 weak: no angle
+        // reaches 80% of 6, so nothing is majority-rotated.
+        let mut rows: Vec<_> = (1..=3)
+            .map(|p| row(p, 270, DetectionMethod::Osd, Some(270)))
+            .collect();
+        rows.extend((4..=5).map(|p| row(p, 90, DetectionMethod::Osd, Some(90))));
+        rows.push(row(6, 0, DetectionMethod::Unchanged, Some(270)));
+        apply_majority_fallback(&mut rows);
+        assert_eq!(rows[5].method, DetectionMethod::Unchanged);
+    }
 }

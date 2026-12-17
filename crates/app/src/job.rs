@@ -73,9 +73,10 @@ pub struct JobOutput {
     /// Output page count, where the tool produces pages.
     pub pages: Option<usize>,
     /// Per-page Auto-Rotate results (T-ORG-09 auto mode only).
-    /// `None` for every other tool. Confidence is `None` for the
-    /// TextVote/Unchanged/Failed methods (U-20 still open — the UI
-    /// shows "—" there, it never invents a number).
+    /// `None` for every other tool. Confidence is `None` for
+    /// TextVote/Failed pages and OSD refusals (U-20 still open — the
+    /// UI shows "—" there, it never invents a number); weak/majority
+    /// pages carry their best (still low) confidence.
     pub rotation_results: Option<Vec<pdf_core::PageRotationResult>>,
     /// Pages manual Rotate left unchanged because their stored
     /// /Rotate is not a multiple of 90° (U-04). Empty otherwise.
