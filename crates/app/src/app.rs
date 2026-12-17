@@ -4166,7 +4166,7 @@ impl PdfApp {
             }
             // After Delete / Extract / Crop / Header & Footer: the
             // trimmed file can be compressed, protected, or merged.
-            "T-ORG-06" | "T-ORG-05" | "T-EDT-03" | "T-EDT-06" => {
+            "T-ORG-06" | "T-ORG-05" | "T-EDT-03" | "T-EDT-06" | "T-ORG-07" | "T-ORG-08" | "T-ORG-11" => {
                 push_tool(&mut out, "T-CMP-01");
                 push_tool(&mut out, "T-SEC-01");
                 push_tool(&mut out, "T-ORG-01");

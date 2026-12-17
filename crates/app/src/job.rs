@@ -241,7 +241,7 @@ pub struct JobRequest {
     /// `None` means "no pages chosen yet" — the runner refuses
     /// the run until the options panel supplies a selection.
     pub delete_selection: Option<pdf_core::PageSelection>,
-    /// Extract Pages (T-ORG-05, M19): the pages to pull out and
+/// Extract Pages (T-ORG-05, M19): the pages to pull out and
     /// whether each gets its own file. `None` means "no pages
     /// chosen yet" — the runner refuses the run until the options
     /// panel supplies a selection.
@@ -1003,6 +1003,9 @@ pub fn is_implemented(tool_id: &str) -> bool {
             | "T-CMP-05"
             | "T-CMP-06"
             | "T-CMP-07"
+            | "T-ORG-07"
+            | "T-ORG-08"
+            | "T-ORG-11"
     )
 }
 
@@ -1068,6 +1071,9 @@ pub fn default_output_name(tool_id: &str, first_input: &Path) -> String {
         "T-ORG-25" => ("-numbered", "pdf"),   // Page Numbers
         "T-ORG-06" => ("-deleted", "pdf"),    // Delete Pages
         "T-ORG-05" => ("-extracted", "pdf"),  // Extract Pages
+        "T-ORG-07" => ("-blank-page", "pdf"), // Add Blank Page
+        "T-ORG-08" => ("-reversed", "pdf"),   // Reverse Pages
+        "T-ORG-11" => ("-mixed", "pdf"),      // Alternate & Mix
         "T-EDT-03" => ("-cropped", "pdf"),    // Crop
         "T-EDT-06" => ("-header-footer", "pdf"), // Header & Footer
         "T-CFP-07" => ("-word", "docx"),      // PDF to Word
@@ -2538,6 +2544,100 @@ fn run_delete(
     }
 }
 
+/// M25 organize defaults (organize-manage.md T-ORG-07/08/11):
+/// blank page after the last page at the last page's size; exact
+/// page reversal; round-robin interleave with step 1, continuing
+/// with the remaining sources when one runs out. All three reduce
+/// to an OrganizePlan over the existing engine — page content,
+/// size, orientation and rotation are preserved losslessly.
+fn run_m25_organize(
+    req: &JobRequest,
+    tx: &std::sync::mpsc::Sender<JobMsg>,
+    cancel: &AtomicBool,
+    lang: Language,
+) -> Result<RunOk, RunEnd> {
+    let strings = i18n::job_strings(lang);
+    if req.inputs.is_empty() {
+        return Err(RunEnd::Failed(strings.delete_needs_one.to_string()));
+    }
+    if req.tool_id != "T-ORG-11" && req.inputs.len() != 1 {
+        return Err(RunEnd::Failed(
+            strings.delete_needs_exactly_one.to_string(),
+        ));
+    }
+    if req.tool_id == "T-ORG-11" && req.inputs.len() < 2 {
+        return Err(RunEnd::Failed(strings.delete_needs_one.to_string()));
+    }
+    let mut counts: Vec<u32> = Vec::with_capacity(req.inputs.len());
+    for input in &req.inputs {
+        let info = pdf_core::open_and_validate(input)
+            .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, input, lang)))?;
+        counts.push(info.page_count as u32);
+    }
+    let main: Vec<pdf_core::OrganizeEntry> = match req.tool_id {
+        "T-ORG-07" => {
+            let mut entries: Vec<_> = (1..=counts[0])
+                .map(|p| pdf_core::OrganizeEntry::page(0, p))
+                .collect();
+            let blank = pdf_core::OrganizeEntry::blank_like(&req.inputs[0], counts[0])
+                .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, &req.inputs[0], lang)))?;
+            entries.push(blank);
+            entries
+        }
+        "T-ORG-08" => (1..=counts[0])
+            .rev()
+            .map(|p| pdf_core::OrganizeEntry::page(0, p))
+            .collect(),
+        _ => {
+            // T-ORG-11 round-robin, step 1.
+            let mut entries = Vec::new();
+            let mut next = vec![1u32; counts.len()];
+            loop {
+                let mut progressed = false;
+                for file in 0..counts.len() {
+                    if next[file] <= counts[file] {
+                        entries.push(pdf_core::OrganizeEntry::page(file, next[file]));
+                        next[file] += 1;
+                        progressed = true;
+                    }
+                }
+                if !progressed {
+                    break;
+                }
+            }
+            entries
+        }
+    };
+    let plan = pdf_core::OrganizePlan {
+        main,
+        extracts: Vec::new(),
+    };
+    let final_path = resolve_output_path(&req.output_dir, &req.output_name);
+    let tmp_path = req
+        .output_dir
+        .join(format!(".pdf-all-in-one-247-{}.tmp", temp_suffix()));
+    let input_refs: Vec<&Path> = req.inputs.iter().map(|p| p.as_path()).collect();
+    let tx_progress = tx.clone();
+    let mut on_progress = |done: usize, total: usize| {
+        if total > 0 {
+            let _ = tx_progress.send(JobMsg::Progress(done as f32 / total as f32));
+        }
+    };
+    match pdf_core::organize_pages(&input_refs, &plan, &tmp_path, &mut on_progress, cancel) {
+        Ok(outcome) => {
+            let size = finish_output_in(&tmp_path, &final_path, lang).map_err(RunEnd::Failed)?;
+            Ok(vec![JobOutput::plain(
+                display_name(&final_path),
+                final_path,
+                size,
+                Some(outcome.page_count),
+            )])
+        }
+        Err(e) => Err(run_error(e, &req.inputs[0], &tmp_path, cancel, lang)),
+    }
+}
+
+
 /// Extract Pages (T-ORG-05, M19): pull the selected pages out —
 /// one file holding all of them (in document order, each page
 /// once), or one file per page. No selection in the request means
@@ -3002,6 +3102,9 @@ pub fn start_job_in(req: JobRequest, lang: Language) -> JobHandle {
             "T-ORG-25" => run_page_numbers(&req, &tx, &cancel_worker, lang),
             "T-ORG-06" => run_delete(&req, &tx, &cancel_worker, lang),
             "T-ORG-05" => run_extract(&req, &tx, &cancel_worker, lang),
+            "T-ORG-07" | "T-ORG-08" | "T-ORG-11" => {
+                run_m25_organize(&req, &tx, &cancel_worker, lang)
+            }
             "T-EDT-03" => run_crop(&req, &tx, &cancel_worker, lang),
             "T-EDT-06" => run_header_footer(&req, &tx, &cancel_worker, lang),
             "T-CFP-07" | "T-CFP-08" | "T-CFP-16" => {
@@ -3925,6 +4028,62 @@ mod tests {
                 assert_eq!(outputs[0].pages, Some(1));
             }
             other => panic!("compress job should succeed, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+#[test]
+    fn m25_organize_defaults_blank_reverse_alternate() {
+        // M25 spec vectors at the defaults: blank after last page
+        // (3 -> 4 pages), reverse keeps count, alternate A(3)+B(2)
+        // interleaves to 5 pages; names carry the operation suffix.
+        for (tool, inputs, pages, name) in [
+            ("T-ORG-07", vec!["spike-b-base-3page.pdf"], 4usize, "in-blank-page.pdf"),
+            ("T-ORG-08", vec!["spike-b-base-3page.pdf"], 3, "in-reversed.pdf"),
+            (
+                "T-ORG-11",
+                vec!["spike-b-base-3page.pdf", "spike-b-base-2page.pdf"],
+                5,
+                "in-mixed.pdf",
+            ),
+        ] {
+            assert!(is_implemented(tool));
+            let dir = unique_temp_dir("m25-job");
+            let paths: Vec<PathBuf> = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let dst = dir.join(format!("in{i}.pdf"));
+                    std::fs::copy(fixture(f), &dst).unwrap();
+                    dst
+                })
+                .collect();
+            let req = base_request(tool, paths, &dir);
+            match run_to_end(start_job(req)) {
+                JobMsg::Done { outputs } => {
+                    assert_eq!(outputs.len(), 1, "{tool}");
+                    assert_eq!(outputs[0].name, name, "{tool}");
+                    assert_eq!(outputs[0].pages, Some(pages), "{tool}");
+                    assert_eq!(
+                        pdf_core::open_and_validate(&outputs[0].path)
+                            .unwrap()
+                            .page_count,
+                        pages,
+                        "{tool}"
+                    );
+                }
+                other => panic!("{tool} should succeed, got {:?}", other),
+            }
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        // Alternate & Mix refuses a single file (spec: >= 2 sources).
+        let dir = unique_temp_dir("m25-guard");
+        let input = dir.join("in.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &input).unwrap();
+        let req = base_request("T-ORG-11", vec![input], &dir);
+        match run_to_end(start_job(req)) {
+            JobMsg::Failed { .. } => {}
+            other => panic!("single-file mix must fail, got {:?}", other),
         }
         std::fs::remove_dir_all(&dir).ok();
     }

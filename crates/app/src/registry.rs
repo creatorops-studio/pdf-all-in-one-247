@@ -27,7 +27,7 @@
 //! T-C2P-01 become implemented; T-CFP-08, T-CFP-16, T-C2P-02,
 //! T-C2P-03, T-CMP-08, T-C2P-34 are new), the 2 M22 tools (T-SEC-08,
 //! T-SEC-09), the 5 M23 target-size variants (T-CMP-02..06), and the
-//! M24 Compress for Email variant (T-CMP-07, target 10 MB), 46 in
+//! M24 Compress for Email variant (T-CMP-07, target 10 MB), 49 in
 //! total. Every entry carries the fields the UI needs: spec id,
 //! display name, category (verified against ui-spec §2.7), one-line
 //! description, task sentence (plain task language, not a restatement
@@ -1531,6 +1531,40 @@ pub static TOOLS: &[Tool] = &[
         run_label: "Convert to PDF",
         glyph: 'S',
     },
+    // M25 — organize defaults (boss order 17/12: department work).
+    Tool {
+        id: "T-ORG-07",
+        name: "Add Blank Page",
+        category: "Organize Pages",
+        one_line: "Add a blank page at the end of a PDF, the same size as the last page.",
+        task_sentence: "Add a blank page to a PDF",
+        keywords: &["blank","empty","page","insert","add","pdf","trang trong","them trang","trang trắng","thêm trang"],
+        synonyms: &["add blank page","insert empty page","append blank page"],
+        input_types: &["pdf"], output_types: &["pdf"], min_files: 1, max_files: Some(1),
+        run_label: "Add Blank Page", glyph: '▭',
+    },
+    Tool {
+        id: "T-ORG-08",
+        name: "Reverse Pages",
+        category: "Organize Pages",
+        one_line: "Flip the order of all pages in a PDF.",
+        task_sentence: "Reverse the pages of a PDF",
+        keywords: &["reverse","flip","order","pages","pdf","dao trang","dao nguoc","đảo trang","đảo ngược"],
+        synonyms: &["reverse pdf pages","flip page order","invert pages"],
+        input_types: &["pdf"], output_types: &["pdf"], min_files: 1, max_files: Some(1),
+        run_label: "Reverse Pages", glyph: '⇅',
+    },
+    Tool {
+        id: "T-ORG-11",
+        name: "Alternate & Mix",
+        category: "Organize Pages",
+        one_line: "Weave pages from two or more PDFs together in turn.",
+        task_sentence: "Mix pages from PDFs in turn",
+        keywords: &["alternate","mix","interleave","weave","pages","pdf","tron trang","xen ke","trộn trang","xen kẽ"],
+        synonyms: &["alternate pdf pages","interleave pdfs","mix pdf pages"],
+        input_types: &["pdf"], output_types: &["pdf"], min_files: 2, max_files: None,
+        run_label: "Alternate & Mix", glyph: '≋',
+    },
 ];
 
 /// The six Most Popular tools, in the fixed order of ui-spec §4.5.
@@ -2250,7 +2284,7 @@ mod tests {
     /// geometric glyphs (see the `glyph` field docs).
     #[test]
     fn every_tool_has_a_glyph() {
-        assert_eq!(TOOLS.len(), 46);
+        assert_eq!(TOOLS.len(), 49);
         for tool in TOOLS {
             assert!(
                 tool.glyph != ' ' && tool.glyph != '\0',
@@ -2314,6 +2348,9 @@ mod tests {
         ("T-CMP-13", "Optimize & Repair"),
         ("T-VEW-02", "Organize Pages"),
         ("T-C2P-35", "Convert to PDF"),
+        ("T-ORG-07", "Organize Pages"),
+        ("T-ORG-08", "Organize Pages"),
+        ("T-ORG-11", "Organize Pages"),
     ];
 
     #[test]

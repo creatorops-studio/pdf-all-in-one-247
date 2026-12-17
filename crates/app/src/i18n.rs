@@ -482,15 +482,15 @@ pub struct ToolText {
     pub run_label: &'static str,
 }
 
-/// Localised registry strings: all 46 tools plus the palette
+/// Localised registry strings: all 49 tools plus the palette
 /// headings that are not already in [`Strings`]. Category names
 /// reuse `Strings.categories` (same order as
 /// `registry::CATEGORIES`) and the "Most Popular" heading reuses
 /// `Strings.popular_heading`, so they are not duplicated here.
 pub struct RegistryStrings {
-    /// (tool id, localised text) for all 45 registry tools, in
+    /// (tool id, localised text) for all 49 registry tools, in
     /// registry order.
-    pub tools: [(&'static str, ToolText); 46],
+    pub tools: [(&'static str, ToolText); 49],
     /// "to PDF" direction heading (ui-spec §3.2).
     pub heading_to_pdf: &'static str,
     /// "from PDF" direction heading (ui-spec §3.2).
@@ -919,6 +919,33 @@ const REGISTRY_EN: RegistryStrings = RegistryStrings {
                 run_label: "Convert to PDF",
             },
         ),
+        (
+            "T-ORG-07",
+            ToolText {
+                name: "Add Blank Page",
+                one_line: "Add a blank page at the end of a PDF, the same size as the last page.",
+                task_sentence: "Add a blank page to a PDF",
+                run_label: "Add Blank Page",
+            },
+        ),
+        (
+            "T-ORG-08",
+            ToolText {
+                name: "Reverse Pages",
+                one_line: "Flip the order of all pages in a PDF.",
+                task_sentence: "Reverse the pages of a PDF",
+                run_label: "Reverse Pages",
+            },
+        ),
+        (
+            "T-ORG-11",
+            ToolText {
+                name: "Alternate & Mix",
+                one_line: "Weave pages from two or more PDFs together in turn.",
+                task_sentence: "Mix pages from PDFs in turn",
+                run_label: "Alternate & Mix",
+            },
+        ),
     ],
     heading_to_pdf: "to PDF",
     heading_from_pdf: "from PDF",
@@ -1344,6 +1371,33 @@ const REGISTRY_AR: RegistryStrings = RegistryStrings {
                 run_label: "تحويل إلى PDF",
             },
         ),
+        (
+            "T-ORG-07",
+            ToolText {
+                name: "إضافة صفحة فارغة",
+                one_line: "أضف صفحة فارغة في النهاية بنفس حجم الصفحة الأخيرة.",
+                task_sentence: "أضف صفحة فارغة إلى PDF",
+                run_label: "إضافة صفحة فارغة",
+            },
+        ),
+        (
+            "T-ORG-08",
+            ToolText {
+                name: "عكس الصفحات",
+                one_line: "اعكس ترتيب جميع صفحات ملف PDF.",
+                task_sentence: "اعكس صفحات ملف PDF",
+                run_label: "عكس الصفحات",
+            },
+        ),
+        (
+            "T-ORG-11",
+            ToolText {
+                name: "التناوب والدمج",
+                one_line: "انسج صفحات ملفين أو أكثر من PDF بالتناوب.",
+                task_sentence: "ادمج صفحات PDF بالتناوب",
+                run_label: "التناوب والدمج",
+            },
+        ),
     ],
     heading_to_pdf: "إلى PDF",
     heading_from_pdf: "من PDF",
@@ -1767,6 +1821,33 @@ const REGISTRY_DE: RegistryStrings = RegistryStrings {
                 one_line: "Wandeln Sie gescannte Seiten und Fotos in eine PDF-Datei um.",
                 task_sentence: "Seiten in eine PDF-Datei scannen",
                 run_label: "In PDF umwandeln",
+            },
+        ),
+        (
+            "T-ORG-07",
+            ToolText {
+                name: "Leere Seite hinzufügen",
+                one_line: "Füge am Ende eine leere Seite in der Größe der letzten Seite hinzu.",
+                task_sentence: "Füge eine leere Seite zu einem PDF hinzu",
+                run_label: "Leere Seite hinzufügen",
+            },
+        ),
+        (
+            "T-ORG-08",
+            ToolText {
+                name: "Seiten umkehren",
+                one_line: "Kehre die Reihenfolge aller Seiten eines PDFs um.",
+                task_sentence: "Kehre die Seiten eines PDFs um",
+                run_label: "Seiten umkehren",
+            },
+        ),
+        (
+            "T-ORG-11",
+            ToolText {
+                name: "Abwechseln & Mischen",
+                one_line: "Verwebe Seiten aus zwei oder mehr PDFs abwechselnd.",
+                task_sentence: "Mische PDF-Seiten abwechselnd",
+                run_label: "Abwechseln & Mischen",
             },
         ),
     ],
@@ -4952,7 +5033,7 @@ mod tests {
     /// the registry it translates).
     #[test]
     fn registry_table_complete_for_all_tools() {
-        assert_eq!(crate::registry::TOOLS.len(), 46);
+        assert_eq!(crate::registry::TOOLS.len(), 49);
         for tool in crate::registry::TOOLS {
             for lang in ALL_LANGS {
                 let text = tool_text(lang, tool.id)

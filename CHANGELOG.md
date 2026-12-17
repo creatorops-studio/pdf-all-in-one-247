@@ -17,6 +17,14 @@ first.
 
 ---
 
+## 2026-12-17 — M25: Add Blank Page, Reverse Pages, Alternate & Mix (boss lệnh làm việc các phòng ban 17/12 08:23)
+
+- **Phạm vi:** 3 tool Organize theo mặc định spec (`organize-manage.md` T-ORG-07/08/11), app 46 → **49 tool**. T-ORG-07: 1 trang trống sau trang cuối, cùng kích thước trang cuối. T-ORG-08: đảo ngược toàn bộ thứ tự trang. T-ORG-11: trộn round-robin step 1 từ ≥2 file, file hết trang thì tiếp tục với file còn lại. Cả 3 giảm về `OrganizePlan` trên engine sẵn có — nội dung/kích thước/hướng/rotation giữ nguyên lossless, không sửa engine. Registry + i18n EN/AR/DE + output suffix (`-blank-page`/`-reversed`/`-mixed`) + continue-with như Delete/Extract. Panel tùy chọn (vị trí/số trang trống, step trộn) chưa làm — mặc định spec chạy ngay, ghi rõ giới hạn.
+- **KHÔNG LÀM:** Smart redact AI; sửa text gốc trong Edit; publish/cài máy boss (chờ cổng test đầy đủ + lệnh coordinator).
+- **Kiểm thử:** test mới `m25_organize_defaults_blank_reverse_alternate` (blank 3→4 trang, reverse giữ 3, alternate 3+2→5, tên output, guard trộn 1 file bị từ chối) PASS; app lib **89/89 PASS**. Quét secret trên diff: sạch (0 hit).
+
+---
+
 ## 2026-12-12 — Fix PDF/A: conformance HOA + đồng bộ Info↔XMP cho Part 1 (lệnh fix PDF/A theo bằng chứng veraPDF 11/12; boss lệnh tự quyết 12/12 11:09 "các phòng ban tự triển khai hết")
 
 - **Lý do:** kiểm chứng veraPDF 1.30.4 ngày 11/12 trên engine M20 (bằng chứng `~/workspace/your_files/PDF-M11-test-evidence/VERIFY-M20-M22/pdfa/VERAPDF-RESULTS.md`): **0/8 PASS**. Hai lỗi đã xác định ở mức byte: (1) `pdfaid:conformance` ghi chữ thường ("b"/"u") trong khi ISO 19005-1/2/3 yêu cầu HOA ("B"/"U"/"A") — lỗi duy nhất khiến 2b/2u/3b/3u FAIL (mỗi mức chỉ sai 1 check); (2) Part 1: XMP mới tạo có CreateDate/ModifyDate = giờ convert và thiếu dc:title/dc:creator/pdf:Producer/xmp:CreatorTool, trong khi Info dict giữ giá trị gốc — vi phạm ISO 19005-1 cl. 6.7.3 (6 rule fail ở 1b).
