@@ -382,6 +382,22 @@ pub enum StampSizeUi {
     Large,
 }
 
+/// Where the M26 Add Blank Page panel (T-ORG-07) inserts the
+/// blank pages. `Before`/`After` take the page number from the
+/// panel's text field; the default is the spec default, at the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlankPositionUi {
+    /// Before the first page.
+    Start,
+    /// Before the typed page.
+    Before,
+    /// After the typed page.
+    After,
+    /// After the last page.
+    #[default]
+    End,
+}
+
 /// One entry of the M17 page editor working list (T-ORG-03/04).
 #[derive(Debug, Clone, PartialEq)]
 pub enum OrganizeEditorEntry {
@@ -1348,6 +1364,19 @@ pub struct PdfApp {
     /// as a range, plus one-file vs one-file-per-page.
     extract_pages_text: String,
     extract_per_page: bool,
+    /// Add Blank Page (T-ORG-07, M26) option state. Defaults are
+    /// the spec defaults: at the end, one blank page, same size as
+    /// the neighbouring page — opening the tool and pressing Run
+    /// does exactly what M25 did.
+    blank_position: BlankPositionUi,
+    blank_page_text: String,
+    blank_count_text: String,
+    blank_size: job::BlankPageSize,
+    /// Alternate & Mix (T-ORG-11, M26) option state. Defaults are
+    /// the spec defaults: step 1, continue with the remaining
+    /// files when one runs out.
+    mix_step_text: String,
+    mix_stop_when_exhausted: bool,
     /// Crop (T-EDT-03, M19): margins in millimetres (0 = no crop
     /// until the user defines one, per the spec) and the pages to
     /// crop (empty = all pages).
@@ -1719,6 +1748,12 @@ impl Default for PdfApp {
             delete_pages_text: String::new(),
             extract_pages_text: String::new(),
             extract_per_page: false,
+            blank_position: BlankPositionUi::default(),
+            blank_page_text: "1".to_string(),
+            blank_count_text: "1".to_string(),
+            blank_size: job::BlankPageSize::default(),
+            mix_step_text: "1".to_string(),
+            mix_stop_when_exhausted: false,
             crop_top_text: "0".to_string(),
             crop_bottom_text: "0".to_string(),
             crop_left_text: "0".to_string(),
@@ -3375,6 +3410,59 @@ impl PdfApp {
         pdf_core::PageSelection::parse(&self.extract_pages_text)
     }
 
+    /// Add Blank Page (M26): resolve the panel state to runner
+    /// options. The count must be a whole number in
+    /// 1..=MAX_BLANK_PAGES; a Before/After page must be a whole
+    /// number from 1, and within the document when its page count
+    /// is already known (the runner re-checks against the real
+    /// file either way).
+    fn resolve_blank_page(&self) -> Result<job::BlankPageOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let count: u32 = match self.blank_count_text.trim().parse() {
+            Ok(n) if (1..=job::MAX_BLANK_PAGES).contains(&n) => n,
+            _ => return Err(at.blank_bad_count.to_string()),
+        };
+        let page = |text: &str| -> Result<u32, String> {
+            match text.trim().parse::<u32>() {
+                Ok(n) if n >= 1 => match self.split_page_count("T-ORG-07") {
+                    Some(total) if n > total => Err(at.blank_bad_page.to_string()),
+                    _ => Ok(n),
+                },
+                _ => Err(at.blank_bad_page.to_string()),
+            }
+        };
+        let position = match self.blank_position {
+            BlankPositionUi::Start => job::BlankPagePosition::Start,
+            BlankPositionUi::Before => {
+                job::BlankPagePosition::Before(page(&self.blank_page_text)?)
+            }
+            BlankPositionUi::After => job::BlankPagePosition::After(page(&self.blank_page_text)?),
+            BlankPositionUi::End => job::BlankPagePosition::End,
+        };
+        Ok(job::BlankPageOptions {
+            position,
+            count,
+            size: self.blank_size,
+        })
+    }
+
+    /// Alternate & Mix (M26): resolve the panel state to runner
+    /// options. The step must be a whole number in
+    /// 1..=MAX_MIX_STEP; a step larger than a file's page count is
+    /// allowed (that file contributes all its pages in its first
+    /// turn, per the spec edge case).
+    fn resolve_alternate_mix(&self) -> Result<job::AlternateMixOptions, String> {
+        let at = crate::i18n::app_strings(self.language());
+        let step: u32 = match self.mix_step_text.trim().parse() {
+            Ok(n) if (1..=job::MAX_MIX_STEP).contains(&n) => n,
+            _ => return Err(at.mix_bad_step.to_string()),
+        };
+        Ok(job::AlternateMixOptions {
+            step,
+            stop_when_exhausted: self.mix_stop_when_exhausted,
+        })
+    }
+
     /// Crop (M19): resolve the four margins and the page range.
     /// Margins must be numbers 0 or larger; a negative or
     /// non-numeric margin is rejected with the localised reason.
@@ -4976,6 +5064,21 @@ impl PdfApp {
                 return false;
             }
         }
+        // M26 (second line of defence, as above): Add Blank Page
+        // and Alternate & Mix refuse to start with an invalid panel
+        // state (bad position page, count or step).
+        if tool_id == "T-ORG-07" {
+            if let Err(reason) = self.resolve_blank_page() {
+                self.notice = reason;
+                return false;
+            }
+        }
+        if tool_id == "T-ORG-11" {
+            if let Err(reason) = self.resolve_alternate_mix() {
+                self.notice = reason;
+                return false;
+            }
+        }
         let protect = if tool_id == "T-SEC-01" {
             Some(job::ProtectRequest {
                 password: std::mem::take(&mut self.protect_password),
@@ -5296,6 +5399,21 @@ impl PdfApp {
             } else {
                 None
             },
+            // M26: Add Blank Page and Alternate & Mix feed the
+            // runner from their panels; the resolvers above already
+            // validated the state, so `.ok()` here cannot fail in
+            // practice. Reverse Pages has no options beyond the
+            // output name.
+            blank_page: if tool_id == "T-ORG-07" {
+                self.resolve_blank_page().ok()
+            } else {
+                None
+            },
+            alternate_mix: if tool_id == "T-ORG-11" {
+                self.resolve_alternate_mix().ok()
+            } else {
+                None
+            },
         };
         self.job = Some(RunningJob {
             tool_id,
@@ -5403,6 +5521,10 @@ impl PdfApp {
                 }
             },
             "T-ORG-05" => self.resolve_extract_selection().err(),
+            // M26: a bad position page / blank count / mix step
+            // keeps Run disabled with the localised reason.
+            "T-ORG-07" => self.resolve_blank_page().err(),
+            "T-ORG-11" => self.resolve_alternate_mix().err(),
             "T-EDT-03" => self.resolve_crop().err(),
             "T-EDT-06" => self.resolve_header_footer().err(),
             // M21: Redact / Edit / Sign refuse to start with
@@ -8473,6 +8595,58 @@ impl PdfApp {
                         at.extract_mode_per_page,
                     );
                     if let Some(err) = self.resolve_extract_selection().err() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
+                }
+                "T-ORG-07" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M26: Add Blank Page (T-ORG-07) — position,
+                    // count and size. Defaults are the spec
+                    // defaults (at the end, one page, neighbouring
+                    // size), so Run works immediately.
+                    aligned_label(ui, rtl, at.blank_position_label);
+                    ui.radio_value(&mut self.blank_position, BlankPositionUi::Start, at.blank_pos_start);
+                    ui.radio_value(&mut self.blank_position, BlankPositionUi::Before, at.blank_pos_before);
+                    ui.radio_value(&mut self.blank_position, BlankPositionUi::After, at.blank_pos_after);
+                    ui.radio_value(&mut self.blank_position, BlankPositionUi::End, at.blank_pos_end);
+                    if matches!(
+                        self.blank_position,
+                        BlankPositionUi::Before | BlankPositionUi::After
+                    ) {
+                        ui.text_edit_singleline(&mut self.blank_page_text);
+                    }
+                    aligned_label(ui, rtl, at.blank_count_label);
+                    ui.text_edit_singleline(&mut self.blank_count_text);
+                    aligned_label(ui, rtl, at.blank_size_label);
+                    ui.radio_value(
+                        &mut self.blank_size,
+                        job::BlankPageSize::Neighbour,
+                        at.blank_size_neighbour,
+                    );
+                    ui.radio_value(&mut self.blank_size, job::BlankPageSize::A4, at.images_size_a4);
+                    ui.radio_value(
+                        &mut self.blank_size,
+                        job::BlankPageSize::Letter,
+                        at.images_size_letter,
+                    );
+                    if let Some(err) = self.resolve_blank_page().err() {
+                        ui.add_space(4.0);
+                        aligned_label(ui, rtl, &err);
+                    }
+                }
+                "T-ORG-11" => {
+                    option_group_heading(ui, rtl, &tool_name, category_color(tool.category));
+                    // M26: Alternate & Mix (T-ORG-11) — interleave
+                    // step and what happens when a file runs out.
+                    // Defaults are the spec defaults (step 1,
+                    // continue), so Run works immediately.
+                    aligned_label(ui, rtl, at.mix_step_label);
+                    ui.text_edit_singleline(&mut self.mix_step_text);
+                    aligned_label(ui, rtl, at.mix_exhausted_label);
+                    ui.radio_value(&mut self.mix_stop_when_exhausted, false, at.mix_continue);
+                    ui.radio_value(&mut self.mix_stop_when_exhausted, true, at.mix_stop);
+                    if let Some(err) = self.resolve_alternate_mix().err() {
                         ui.add_space(4.0);
                         aligned_label(ui, rtl, &err);
                     }

@@ -2094,6 +2094,12 @@ pub struct JobStrings {
     pub headerfooter_needs_one: &'static str,
     /// M19 — `Header & Footer needs exactly one input file.`
     pub headerfooter_needs_exactly_one: &'static str,
+    /// M26 — `The blank pages cannot be inserted there: choose a page from 1 to {}.` (`{}` = page count)
+    pub blank_bad_position: &'static str,
+    /// M26 — `The number of blank pages must be a whole number from 1 to 1000.`
+    pub blank_bad_count: &'static str,
+    /// M26 — `The number of pages per turn must be a whole number from 1 to 10000.`
+    pub mix_bad_step: &'static str,
     /// Note: `{} could not be converted ({}).`
     /// (`{}` = file name, `{}` = engine reason, untranslated)
     pub image_convert_failed: &'static str,
@@ -2244,6 +2250,9 @@ const JOB_EN: JobStrings = JobStrings {
     crop_needs_exactly_one: "Crop needs exactly one input file.",
     headerfooter_needs_one: "Header & Footer needs one input file.",
     headerfooter_needs_exactly_one: "Header & Footer needs exactly one input file.",
+    blank_bad_position: "The blank pages cannot be inserted there: choose a page from 1 to {}.",
+    blank_bad_count: "The number of blank pages must be a whole number from 1 to 1000.",
+    mix_bad_step: "The number of pages per turn must be a whole number from 1 to 10000.",
     image_convert_failed: "{} could not be converted ({}).",
     compress_note: "Compressed from {} bytes to {} bytes ({}% smaller).",
     ocr_none_needed: "No page needed recognition — every page already has text.",
@@ -2345,6 +2354,9 @@ const JOB_AR: JobStrings = JobStrings {
     crop_needs_exactly_one: "القص يحتاج إلى ملف إدخال واحد بالضبط.",
     headerfooter_needs_one: "الترويسة والتذييل تحتاج إلى ملف إدخال واحد.",
     headerfooter_needs_exactly_one: "الترويسة والتذييل تحتاج إلى ملف إدخال واحد بالضبط.",
+    blank_bad_position: "لا يمكن إدراج الصفحات الفارغة هناك: اختر صفحة من 1 إلى {}.",
+    blank_bad_count: "يجب أن يكون عدد الصفحات الفارغة عددًا صحيحًا من 1 إلى 1000.",
+    mix_bad_step: "يجب أن يكون عدد الصفحات في كل دور عددًا صحيحًا من 1 إلى 10000.",
     image_convert_failed: "تعذّر تحويل \"{}\" ({}).",
     compress_note: "تم الضغط من {} بايت إلى {} بايت (أصغر بنسبة {}٪).",
     ocr_none_needed: "لا صفحة تحتاج إلى تعرف — كل صفحة تحتوي على نص بالفعل.",
@@ -2446,6 +2458,9 @@ const JOB_DE: JobStrings = JobStrings {
     crop_needs_exactly_one: "Zuschneiden benötigt genau eine Eingabedatei.",
     headerfooter_needs_one: "Kopf- und Fußzeile benötigt eine Eingabedatei.",
     headerfooter_needs_exactly_one: "Kopf- und Fußzeile benötigt genau eine Eingabedatei.",
+    blank_bad_position: "Die leeren Seiten können dort nicht eingefügt werden: Wählen Sie eine Seite von 1 bis {}.",
+    blank_bad_count: "Die Anzahl der leeren Seiten muss eine ganze Zahl von 1 bis 1000 sein.",
+    mix_bad_step: "Die Seitenzahl pro Durchgang muss eine ganze Zahl von 1 bis 10000 sein.",
     image_convert_failed: "\"{}\" konnte nicht umgewandelt werden ({}).",
     compress_note: "Von {} Byte auf {} Byte komprimiert ({} % kleiner).",
     ocr_none_needed: "Keine Seite musste erkannt werden — jede Seite enthält bereits Text.",
@@ -3325,6 +3340,36 @@ pub struct AppStrings {
     pub extract_mode_per_page: &'static str,
     /// M19 — `Choose the pages to extract first.`
     pub extract_no_pages: &'static str,
+    /// M26 — `Insert blank pages:`
+    pub blank_position_label: &'static str,
+    /// M26 — `At the start`
+    pub blank_pos_start: &'static str,
+    /// M26 — `Before page:`
+    pub blank_pos_before: &'static str,
+    /// M26 — `After page:`
+    pub blank_pos_after: &'static str,
+    /// M26 — `At the end`
+    pub blank_pos_end: &'static str,
+    /// M26 — `Number of blank pages:`
+    pub blank_count_label: &'static str,
+    /// M26 — `Blank page size:`
+    pub blank_size_label: &'static str,
+    /// M26 — `Same size as the neighbouring page`
+    pub blank_size_neighbour: &'static str,
+    /// M26 — `The page number must be a whole number from 1 to the last page.`
+    pub blank_bad_page: &'static str,
+    /// M26 — `The number of blank pages must be a whole number from 1 to 1000.`
+    pub blank_bad_count: &'static str,
+    /// M26 — `Pages taken from each file in turn:`
+    pub mix_step_label: &'static str,
+    /// M26 — `When a file runs out of pages:`
+    pub mix_exhausted_label: &'static str,
+    /// M26 — `Continue with the remaining files`
+    pub mix_continue: &'static str,
+    /// M26 — `Stop (leave out the remaining pages)`
+    pub mix_stop: &'static str,
+    /// M26 — `The number of pages per turn must be a whole number from 1 to 10000.`
+    pub mix_bad_step: &'static str,
     /// M19 — `Top margin (mm):`
     pub crop_top_label: &'static str,
     /// M19 — `Bottom margin (mm):`
@@ -3796,6 +3841,21 @@ const APP_EN: AppStrings = AppStrings {
     extract_mode_one: "One file with all selected pages",
     extract_mode_per_page: "One file per page",
     extract_no_pages: "Choose the pages to extract first.",
+    blank_position_label: "Insert blank pages:",
+    blank_pos_start: "At the start",
+    blank_pos_before: "Before page:",
+    blank_pos_after: "After page:",
+    blank_pos_end: "At the end",
+    blank_count_label: "Number of blank pages:",
+    blank_size_label: "Blank page size:",
+    blank_size_neighbour: "Same size as the neighbouring page",
+    blank_bad_page: "The page number must be a whole number from 1 to the last page.",
+    blank_bad_count: "The number of blank pages must be a whole number from 1 to 1000.",
+    mix_step_label: "Pages taken from each file in turn:",
+    mix_exhausted_label: "When a file runs out of pages:",
+    mix_continue: "Continue with the remaining files",
+    mix_stop: "Stop (leave out the remaining pages)",
+    mix_bad_step: "The number of pages per turn must be a whole number from 1 to 10000.",
     crop_top_label: "Top margin (mm):",
     crop_bottom_label: "Bottom margin (mm):",
     crop_left_label: "Left margin (mm):",
@@ -4141,6 +4201,21 @@ const APP_AR: AppStrings = AppStrings {
     extract_mode_one: "ملف واحد بكل الصفحات المحددة",
     extract_mode_per_page: "ملف لكل صفحة",
     extract_no_pages: "اختر الصفحات المراد استخراجها أولاً.",
+    blank_position_label: "إدراج الصفحات الفارغة:",
+    blank_pos_start: "في البداية",
+    blank_pos_before: "قبل الصفحة:",
+    blank_pos_after: "بعد الصفحة:",
+    blank_pos_end: "في النهاية",
+    blank_count_label: "عدد الصفحات الفارغة:",
+    blank_size_label: "حجم الصفحة الفارغة:",
+    blank_size_neighbour: "نفس حجم الصفحة المجاورة",
+    blank_bad_page: "يجب أن يكون رقم الصفحة عددًا صحيحًا من 1 إلى الصفحة الأخيرة.",
+    blank_bad_count: "يجب أن يكون عدد الصفحات الفارغة عددًا صحيحًا من 1 إلى 1000.",
+    mix_step_label: "عدد الصفحات المأخوذة من كل ملف في كل دور:",
+    mix_exhausted_label: "عندما تنفد صفحات أحد الملفات:",
+    mix_continue: "المتابعة بالملفات المتبقية",
+    mix_stop: "التوقف (ترك الصفحات المتبقية)",
+    mix_bad_step: "يجب أن يكون عدد الصفحات في كل دور عددًا صحيحًا من 1 إلى 10000.",
     crop_top_label: "الهامش العلوي (مم):",
     crop_bottom_label: "الهامش السفلي (مم):",
     crop_left_label: "الهامش الأيسر (مم):",
@@ -4486,6 +4561,21 @@ const APP_DE: AppStrings = AppStrings {
     extract_mode_one: "Eine Datei mit allen ausgewählten Seiten",
     extract_mode_per_page: "Eine Datei pro Seite",
     extract_no_pages: "Wählen Sie zuerst die zu extrahierenden Seiten.",
+    blank_position_label: "Leere Seiten einfügen:",
+    blank_pos_start: "Am Anfang",
+    blank_pos_before: "Vor Seite:",
+    blank_pos_after: "Nach Seite:",
+    blank_pos_end: "Am Ende",
+    blank_count_label: "Anzahl der leeren Seiten:",
+    blank_size_label: "Größe der leeren Seite:",
+    blank_size_neighbour: "Gleiche Größe wie die Nachbarseite",
+    blank_bad_page: "Die Seitenzahl muss eine ganze Zahl von 1 bis zur letzten Seite sein.",
+    blank_bad_count: "Die Anzahl der leeren Seiten muss eine ganze Zahl von 1 bis 1000 sein.",
+    mix_step_label: "Seiten, die abwechselnd aus jeder Datei genommen werden:",
+    mix_exhausted_label: "Wenn eine Datei keine Seiten mehr hat:",
+    mix_continue: "Mit den übrigen Dateien fortfahren",
+    mix_stop: "Stoppen (die übrigen Seiten auslassen)",
+    mix_bad_step: "Die Seitenzahl pro Durchgang muss eine ganze Zahl von 1 bis 10000 sein.",
     crop_top_label: "Oberer Rand (mm):",
     crop_bottom_label: "Unterer Rand (mm):",
     crop_left_label: "Linker Rand (mm):",
@@ -5231,7 +5321,7 @@ mod tests {
     /// `job.rs` used before M11f.
     #[test]
     fn job_table_complete() {
-        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 95] {
+        fn fields(t: &JobStrings) -> [(&'static str, &'static str); 98] {
             [
                 ("not_pdf", t.not_pdf),
                 ("unparseable", t.unparseable),
@@ -5291,6 +5381,9 @@ mod tests {
                 ("crop_needs_exactly_one", t.crop_needs_exactly_one),
                 ("headerfooter_needs_one", t.headerfooter_needs_one),
                 ("headerfooter_needs_exactly_one", t.headerfooter_needs_exactly_one),
+                ("blank_bad_position", t.blank_bad_position),
+                ("blank_bad_count", t.blank_bad_count),
+                ("mix_bad_step", t.mix_bad_step),
                 ("image_convert_failed", t.image_convert_failed),
                 ("compress_note", t.compress_note),
                 ("ocr_none_needed", t.ocr_none_needed),
@@ -5476,7 +5569,7 @@ mod tests {
     /// the wording `app.rs` used before M11f.
     #[test]
     fn app_table_complete() {
-        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 327] {
+        fn fields(t: &AppStrings) -> [(&'static str, &'static str); 342] {
             [
                 ("job_still_running", t.job_still_running),
                 ("tool_not_built_m9", t.tool_not_built_m9),
@@ -5703,6 +5796,21 @@ mod tests {
                 ("extract_mode_one", t.extract_mode_one),
                 ("extract_mode_per_page", t.extract_mode_per_page),
                 ("extract_no_pages", t.extract_no_pages),
+                ("blank_position_label", t.blank_position_label),
+                ("blank_pos_start", t.blank_pos_start),
+                ("blank_pos_before", t.blank_pos_before),
+                ("blank_pos_after", t.blank_pos_after),
+                ("blank_pos_end", t.blank_pos_end),
+                ("blank_count_label", t.blank_count_label),
+                ("blank_size_label", t.blank_size_label),
+                ("blank_size_neighbour", t.blank_size_neighbour),
+                ("blank_bad_page", t.blank_bad_page),
+                ("blank_bad_count", t.blank_bad_count),
+                ("mix_step_label", t.mix_step_label),
+                ("mix_exhausted_label", t.mix_exhausted_label),
+                ("mix_continue", t.mix_continue),
+                ("mix_stop", t.mix_stop),
+                ("mix_bad_step", t.mix_bad_step),
                 ("crop_top_label", t.crop_top_label),
                 ("crop_bottom_label", t.crop_bottom_label),
                 ("crop_left_label", t.crop_left_label),

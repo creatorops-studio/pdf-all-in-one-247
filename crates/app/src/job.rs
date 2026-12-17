@@ -148,6 +148,93 @@ pub struct ProtectRequest {
     pub current_password: Option<String>,
 }
 
+/// Where Add Blank Page (T-ORG-07, M26) inserts the blank pages.
+/// Page numbers are 1-based and refer to the input document
+/// (organize-manage.md §T-ORG-07).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlankPagePosition {
+    /// Before the first page.
+    Start,
+    /// Before page N (1..=page count).
+    Before(u32),
+    /// After page N (1..=page count).
+    After(u32),
+    /// After the last page (the spec default).
+    #[default]
+    End,
+}
+
+/// The size of the inserted blank pages (T-ORG-07, M26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlankPageSize {
+    /// Same size as the neighbouring page — the page before the
+    /// insertion, or the first page when inserting at the start
+    /// (the spec default).
+    #[default]
+    Neighbour,
+    /// A4 portrait (595.28 x 841.89 pt, as in pdf-core create.rs).
+    A4,
+    /// US Letter portrait (612 x 792 pt).
+    Letter,
+}
+
+/// Add Blank Page (T-ORG-07, M26): position, count and size.
+/// The default is the spec default (and the whole of M25): one
+/// blank page after the last page, at the last page's size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlankPageOptions {
+    pub position: BlankPagePosition,
+    /// How many blank pages to insert (1..=MAX_BLANK_PAGES).
+    pub count: u32,
+    pub size: BlankPageSize,
+}
+
+impl Default for BlankPageOptions {
+    fn default() -> Self {
+        BlankPageOptions {
+            position: BlankPagePosition::End,
+            count: 1,
+            size: BlankPageSize::Neighbour,
+        }
+    }
+}
+
+/// Most blank pages one Add Blank Page run may insert (M26).
+/// A larger count is refused, in the panel and in the runner, so a
+/// mistyped number cannot produce a huge document.
+pub const MAX_BLANK_PAGES: u32 = 1000;
+
+/// Alternate & Mix (T-ORG-11, M26): how many pages to take from
+/// each source in turn, and what happens when a source runs out.
+/// The default is the spec default (and the whole of M25): step 1,
+/// continue with the remaining sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlternateMixOptions {
+    /// Pages taken from each source per turn (1..=MAX_MIX_STEP).
+    /// A step larger than a source's page count is fine: that
+    /// source contributes all its pages in its first turn
+    /// (spec edge case).
+    pub step: u32,
+    /// `false` (default): keep cycling over the sources that
+    /// still have pages. `true`: stop before the first round in
+    /// which some source has no pages left, leaving the remaining
+    /// pages of the longer sources out of the output.
+    pub stop_when_exhausted: bool,
+}
+
+impl Default for AlternateMixOptions {
+    fn default() -> Self {
+        AlternateMixOptions {
+            step: 1,
+            stop_when_exhausted: false,
+        }
+    }
+}
+
+/// Largest interleave step one Alternate & Mix run may use (M26).
+/// A larger step is refused, in the panel and in the runner.
+pub const MAX_MIX_STEP: u32 = 10000;
+
 /// Everything a job needs, decided before the worker thread starts.
 #[derive(Debug, Clone)]
 pub struct JobRequest {
@@ -300,6 +387,14 @@ pub struct JobRequest {
     /// certificate yet" — the runner refuses the run until the
     /// options panel supplies one.
     pub digital_sign: Option<pdf_core::DigitalSignOptions>,
+    /// Add Blank Page (T-ORG-07, M26): position, count, size.
+    /// `None` means the spec defaults (one blank page after the
+    /// last page, at the last page's size) — the M25 behaviour.
+    pub blank_page: Option<BlankPageOptions>,
+    /// Alternate & Mix (T-ORG-11, M26): interleave step and what
+    /// happens when a source runs out. `None` means the spec
+    /// defaults (step 1, continue) — the M25 behaviour.
+    pub alternate_mix: Option<AlternateMixOptions>,
 }
 
 /// Extract Pages (T-ORG-05, M19): which pages to pull out, and
@@ -2544,12 +2639,18 @@ fn run_delete(
     }
 }
 
-/// M25 organize defaults (organize-manage.md T-ORG-07/08/11):
-/// blank page after the last page at the last page's size; exact
-/// page reversal; round-robin interleave with step 1, continuing
-/// with the remaining sources when one runs out. All three reduce
+/// M25 organize tools (organize-manage.md T-ORG-07/08/11), with
+/// the M26 options panels for T-ORG-07 and T-ORG-11: blank pages
+/// at the chosen position/count/size (default: one after the last
+/// page at the last page's size); exact page reversal (no options
+/// beyond the output name); round-robin interleave with the chosen
+/// step, continuing with the remaining sources when one runs out
+/// or stopping there (default: step 1, continue). All three reduce
 /// to an OrganizePlan over the existing engine — page content,
-/// size, orientation and rotation are preserved losslessly.
+/// size, orientation and rotation are preserved losslessly. The
+/// runner re-checks every option (position within the document,
+/// count/step in range) so a request built without the panel
+/// cannot insert past the end or produce a huge document.
 fn run_m25_organize(
     req: &JobRequest,
     tx: &std::sync::mpsc::Sender<JobMsg>,
@@ -2576,12 +2677,53 @@ fn run_m25_organize(
     }
     let main: Vec<pdf_core::OrganizeEntry> = match req.tool_id {
         "T-ORG-07" => {
-            let mut entries: Vec<_> = (1..=counts[0])
+            let options = req.blank_page.unwrap_or_default();
+            if options.count == 0 || options.count > MAX_BLANK_PAGES {
+                return Err(RunEnd::Failed(strings.blank_bad_count.to_string()));
+            }
+            let total = counts[0];
+            // Where the blanks land (index into the page list) and
+            // which existing page the Neighbour size copies: the
+            // page before the insertion, or the first page when
+            // inserting at the start (spec rule 3).
+            let (insert_at, neighbour) = match options.position {
+                BlankPagePosition::Start => (0usize, 1u32),
+                BlankPagePosition::Before(page) if (1..=total).contains(&page) => {
+                    ((page - 1) as usize, page.saturating_sub(1).max(1))
+                }
+                BlankPagePosition::After(page) if (1..=total).contains(&page) => {
+                    (page as usize, page)
+                }
+                BlankPagePosition::End => (total as usize, total),
+                _ => {
+                    return Err(RunEnd::Failed(
+                        strings
+                            .blank_bad_position
+                            .replace("{}", &total.to_string()),
+                    ));
+                }
+            };
+            let blank = match options.size {
+                BlankPageSize::Neighbour => {
+                    pdf_core::OrganizeEntry::blank_like(&req.inputs[0], neighbour).map_err(|e| {
+                        RunEnd::Failed(map_error_for_input_in(&e, &req.inputs[0], lang))
+                    })?
+                }
+                BlankPageSize::A4 => pdf_core::OrganizeEntry::Blank {
+                    width_pt: 595.28,
+                    height_pt: 841.89,
+                },
+                BlankPageSize::Letter => pdf_core::OrganizeEntry::Blank {
+                    width_pt: 612.0,
+                    height_pt: 792.0,
+                },
+            };
+            let mut entries: Vec<_> = (1..=total)
                 .map(|p| pdf_core::OrganizeEntry::page(0, p))
                 .collect();
-            let blank = pdf_core::OrganizeEntry::blank_like(&req.inputs[0], counts[0])
-                .map_err(|e| RunEnd::Failed(map_error_for_input_in(&e, &req.inputs[0], lang)))?;
-            entries.push(blank);
+            for offset in 0..options.count as usize {
+                entries.insert(insert_at + offset, blank.clone());
+            }
             entries
         }
         "T-ORG-08" => (1..=counts[0])
@@ -2589,13 +2731,29 @@ fn run_m25_organize(
             .map(|p| pdf_core::OrganizeEntry::page(0, p))
             .collect(),
         _ => {
-            // T-ORG-11 round-robin, step 1.
+            // T-ORG-11 round-robin: take `step` pages from each
+            // source in turn. Continue (default): an exhausted
+            // source drops out and the rest keep cycling. Stop:
+            // end before the first round in which some source has
+            // no pages left, so the output holds only whole rounds
+            // (A3+B2 step 1 stops after A1 B1 A2 B2).
+            let options = req.alternate_mix.unwrap_or_default();
+            if options.step == 0 || options.step > MAX_MIX_STEP {
+                return Err(RunEnd::Failed(strings.mix_bad_step.to_string()));
+            }
             let mut entries = Vec::new();
             let mut next = vec![1u32; counts.len()];
             loop {
+                if options.stop_when_exhausted
+                    && (0..counts.len()).any(|file| next[file] > counts[file])
+                {
+                    break;
+                }
                 let mut progressed = false;
                 for file in 0..counts.len() {
-                    if next[file] <= counts[file] {
+                    let remaining = counts[file].saturating_sub(next[file] - 1);
+                    let take = remaining.min(options.step);
+                    for _ in 0..take {
                         entries.push(pdf_core::OrganizeEntry::page(file, next[file]));
                         next[file] += 1;
                         progressed = true;
@@ -3421,6 +3579,8 @@ mod tests {
             sign_invite: None,
             svg: None,
             digital_sign: None,
+            blank_page: None,
+            alternate_mix: None,
         }
     }
 
@@ -4084,6 +4244,227 @@ mod tests {
         match run_to_end(start_job(req)) {
             JobMsg::Failed { .. } => {}
             other => panic!("single-file mix must fail, got {:?}", other),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// M26: the page texts of an output, in order ("" for a blank
+    /// page, which has no content stream). The spike-b fixtures
+    /// name their pages: 3page = one/two/three, 2page = four/five.
+    fn m26_page_texts(path: &Path) -> Vec<String> {
+        let doc = lopdf::Document::load(path).unwrap();
+        let mut pages: Vec<(u32, lopdf::ObjectId)> = doc.get_pages().into_iter().collect();
+        pages.sort();
+        pages
+            .iter()
+            .map(|(_, id)| {
+                let content = doc.get_page_content(*id);
+                let text = String::from_utf8_lossy(&content).into_owned();
+                match (text.find('('), text.find(')')) {
+                    (Some(a), Some(b)) if a < b => text[a + 1..b].to_string(),
+                    _ => String::new(),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn m26_blank_page_options_position_count_size() {
+        // Spec vectors (organize-manage.md T-ORG-07): 1 blank after
+        // page 2 of 3 -> one, two, blank, three at page 2's size;
+        // 2 blanks at the start of 2 -> blank, blank, four, five;
+        // A4 and Letter sizes run and size the blank page.
+        let dir = unique_temp_dir("m26-blank");
+        let three = dir.join("three.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &three).unwrap();
+        let two = dir.join("two.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &two).unwrap();
+        let run = |input: &Path, options: BlankPageOptions| {
+            let mut req = base_request("T-ORG-07", vec![input.to_path_buf()], &dir);
+            req.blank_page = Some(options);
+            match run_to_end(start_job(req)) {
+                JobMsg::Done { outputs } => outputs[0].path.clone(),
+                other => panic!("blank page job should succeed, got {:?}", other),
+            }
+        };
+        let out = run(
+            &three,
+            BlankPageOptions {
+                position: BlankPagePosition::After(2),
+                count: 1,
+                size: BlankPageSize::Neighbour,
+            },
+        );
+        assert_eq!(
+            m26_page_texts(&out),
+            [
+                "Spike B page one alpha",
+                "Spike B page two bravo",
+                "",
+                "Spike B page three charlie"
+            ]
+        );
+        assert_eq!(
+            pdf_core::page_size_pt(&out, 3).unwrap(),
+            pdf_core::page_size_pt(&three, 2).unwrap(),
+            "neighbour size copies page 2"
+        );
+        let out = run(
+            &two,
+            BlankPageOptions {
+                position: BlankPagePosition::Start,
+                count: 2,
+                size: BlankPageSize::Neighbour,
+            },
+        );
+        assert_eq!(
+            m26_page_texts(&out),
+            ["", "", "Spike B page four delta", "Spike B page five echo"]
+        );
+        // Before page 1 is the start; the blank copies page 1.
+        let out = run(
+            &two,
+            BlankPageOptions {
+                position: BlankPagePosition::Before(1),
+                count: 1,
+                size: BlankPageSize::Neighbour,
+            },
+        );
+        assert_eq!(m26_page_texts(&out)[0], "");
+        assert_eq!(pdf_core::open_and_validate(&out).unwrap().page_count, 3);
+        for (size, width, height) in [
+            (BlankPageSize::A4, 595.28f32, 841.89f32),
+            (BlankPageSize::Letter, 612.0, 792.0),
+        ] {
+            let out = run(
+                &two,
+                BlankPageOptions {
+                    position: BlankPagePosition::End,
+                    count: 1,
+                    size,
+                },
+            );
+            assert_eq!(pdf_core::open_and_validate(&out).unwrap().page_count, 3);
+            let (w, h) = pdf_core::page_size_pt(&out, 3).unwrap();
+            assert!(
+                (w - width).abs() < 0.5 && (h - height).abs() < 0.5,
+                "{size:?} blank is {w}x{h}, expected {width}x{height}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn m26_alternate_mix_options_step_and_stop() {
+        // A = one/two/three, B = four/five. Step 2 continue:
+        // A1 A2 B1 B2 A3 (5 pages). Step 1 stop-when-exhausted:
+        // A1 B1 A2 B2 (4 pages, A3 left out). A step larger than
+        // either source takes each source whole in its first turn.
+        let dir = unique_temp_dir("m26-mix");
+        let a = dir.join("a.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &a).unwrap();
+        let b = dir.join("b.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &b).unwrap();
+        let run = |options: AlternateMixOptions| {
+            let mut req = base_request("T-ORG-11", vec![a.clone(), b.clone()], &dir);
+            req.alternate_mix = Some(options);
+            match run_to_end(start_job(req)) {
+                JobMsg::Done { outputs } => m26_page_texts(&outputs[0].path),
+                other => panic!("mix job should succeed, got {:?}", other),
+            }
+        };
+        assert_eq!(
+            run(AlternateMixOptions {
+                step: 2,
+                stop_when_exhausted: false
+            }),
+            [
+                "Spike B page one alpha",
+                "Spike B page two bravo",
+                "Spike B page four delta",
+                "Spike B page five echo",
+                "Spike B page three charlie"
+            ]
+        );
+        assert_eq!(
+            run(AlternateMixOptions {
+                step: 1,
+                stop_when_exhausted: true
+            }),
+            [
+                "Spike B page one alpha",
+                "Spike B page four delta",
+                "Spike B page two bravo",
+                "Spike B page five echo"
+            ]
+        );
+        assert_eq!(
+            run(AlternateMixOptions {
+                step: 99,
+                stop_when_exhausted: false
+            }),
+            [
+                "Spike B page one alpha",
+                "Spike B page two bravo",
+                "Spike B page three charlie",
+                "Spike B page four delta",
+                "Spike B page five echo"
+            ]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn m26_organize_options_guards_refuse_bad_values() {
+        // The runner itself refuses (not only the panel): a position
+        // past the end of the document, page 0, a blank count of 0
+        // or over the cap, a mix step of 0 or over the cap.
+        let dir = unique_temp_dir("m26-guard");
+        let a = dir.join("a.pdf");
+        std::fs::copy(fixture("spike-b-base-3page.pdf"), &a).unwrap();
+        let b = dir.join("b.pdf");
+        std::fs::copy(fixture("spike-b-base-2page.pdf"), &b).unwrap();
+        for options in [
+            BlankPageOptions {
+                position: BlankPagePosition::After(99),
+                ..Default::default()
+            },
+            BlankPageOptions {
+                position: BlankPagePosition::Before(0),
+                ..Default::default()
+            },
+            BlankPageOptions {
+                count: 0,
+                ..Default::default()
+            },
+            BlankPageOptions {
+                count: MAX_BLANK_PAGES + 1,
+                ..Default::default()
+            },
+        ] {
+            let mut req = base_request("T-ORG-07", vec![a.clone()], &dir);
+            req.blank_page = Some(options);
+            match run_to_end(start_job(req)) {
+                JobMsg::Failed { .. } => {}
+                other => panic!("{options:?} must fail, got {:?}", other),
+            }
+        }
+        for options in [
+            AlternateMixOptions {
+                step: 0,
+                stop_when_exhausted: false,
+            },
+            AlternateMixOptions {
+                step: MAX_MIX_STEP + 1,
+                stop_when_exhausted: false,
+            },
+        ] {
+            let mut req = base_request("T-ORG-11", vec![a.clone(), b.clone()], &dir);
+            req.alternate_mix = Some(options);
+            match run_to_end(start_job(req)) {
+                JobMsg::Failed { .. } => {}
+                other => panic!("{options:?} must fail, got {:?}", other),
+            }
         }
         std::fs::remove_dir_all(&dir).ok();
     }

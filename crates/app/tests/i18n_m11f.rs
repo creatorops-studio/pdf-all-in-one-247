@@ -112,6 +112,8 @@ fn base_request(tool_id: &'static str, inputs: Vec<PathBuf>, dir: &Path) -> JobR
         sign_invite: None,
         svg: None,
         digital_sign: None,
+        blank_page: None,
+        alternate_mix: None,
     }
 }
 
